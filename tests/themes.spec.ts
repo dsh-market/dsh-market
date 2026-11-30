@@ -217,6 +217,21 @@ describe('setEntryDisabled', () => {
     expect(entry.fiber).toBeUndefined()
   })
 
+  it('treats a disposed fiber object (uid=null, state=DISPOSED) as stopped without retrying (#1317)', async () => {
+    const updates: (boolean | null)[] = []
+    const entry: LoaderEntry = {
+      options: { id: 'dsh-pocket', name: 'dsh-pocket' },
+      fiber: { uid: 4, state: 2 },
+      update: async (next) => {
+        updates.push(next.disabled)
+        entry.fiber = next.disabled ? { uid: null, state: 4 } : { uid: 5, state: 2 }
+      },
+    }
+    const manager = createThemeManager(hostWith([entry]), 'web', new Set())
+    expect(await manager.setEntryDisabled('dsh-pocket', true, true)).toBe(true)
+    expect(updates).toEqual([true])
+  })
+
   it('matches a subpath entry named after the package', async () => {
     // aegis → aegis/extensions/dsh/index.js, toolshrink → toolshrink/harness
     const { entry, updates } = makeEntry({ id: 'aegis-method-pack', name: 'aegis/extensions/dsh/index.js' })

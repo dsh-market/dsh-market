@@ -346,4 +346,11 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: the real install chain', () => {
     // The other fixture is untouched by its neighbour's removal.
     expect(reallyLive(B)).toBe(true)
   }, 600_000)
+
+  it('reinstalling right after uninstall starts the plugin instead of adopting a disposed fiber (#1317)', async () => {
+    const result = await install(A)
+    expect(result.status).toBe(200)
+    expect(reallyLive(A)).toBe(true)
+    expect((await state()).activation[A]?.state).toBe('live')
+  }, 600_000)
 })

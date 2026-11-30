@@ -142,6 +142,24 @@ let hotTreeClass: unknown | null | undefined
 // Cordis declares FiberState as a const enum, so the installed host exposes its numeric values.
 const FAILED_FIBER_STATE: FiberState.FAILED = 3
 
+/**
+ * Whether a loader entry's fiber is alive (not failed, disposed, or unloading).
+ *
+ * `cordis-plugin-loader` keeps the disposed or failed `Fiber` instance on
+ * `entry.fiber` instead of clearing it to `undefined` (`uid` becomes `null`
+ * and `state` becomes FAILED=3 / DISPOSED=4 / UNLOADING=5). Checking only
+ * `entry.fiber !== undefined` treated stopped and failed entries as live
+ * (#1317). Test fakes and older loaders that omit `state`/`uid` (`fiber: {}`)
+ * still count as live.
+ */
+export function isLiveFiber(fiber: unknown): boolean {
+  if (fiber === null || typeof fiber !== 'object') return false
+  const candidate = fiber as { uid?: number | null; state?: number }
+  if (candidate.uid === null) return false
+  if (typeof candidate.state === 'number' && candidate.state >= FAILED_FIBER_STATE) return false
+  return true
+}
+
 /** The parts of a loader entry used for reporting activation and unmounting. */
 interface HotEntry {
   readonly id?: string

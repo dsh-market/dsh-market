@@ -2147,6 +2147,62 @@ describe('install flow', () => {
     expect(Date.now() - started).toBeLessThan(2000)
   })
 
+  it('does not adopt or report as live a loader entry whose fiber is disposed or failed (#1317)', async () => {
+    // cordis-plugin-loader keeps the disposed Fiber object on `entry.fiber`
+    // (uid: null, state: 4) instead of clearing it to undefined. Treating
+    // `entry.fiber !== undefined` as live falsely adopted the stopped row on
+    // reinstall and reported the plugin live while it never ran.
+    bed.dispose()
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    bed = createTestbed({ hostReplayWaitMs: 0 })
+    bed.loaderEntries.push({
+      options: { id: 'dsh-loop', name: 'dsh-loop', disabled: true } as never,
+      fiber: { uid: null, state: 4 },
+      update: vi.fn(),
+    })
+    hot.failNext = true
+    const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+    expect(r.status).toBe(200)
+    expect(r.json.hot).toBe(false)
+    expect(r.json.activation['dsh-loop'].state).not.toBe('live')
+    // Consuming `failNext` proves the route attempted a fresh hotMount rather
+    // than adopting the disposed loader entry.
+    expect(hot.failNext).toBe(false)
+  })
+
+  it('waits for the profile watcher to drop the uninstalled entry before uninstall returns (#1317)', async () => {
+    bed.dispose()
+    fake.repos['github:o/dsh-patchy'] = {
+      name: 'dsh-patchy',
+      manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } }, main: 'lib/index.js' },
+      artifacts: ['lib/index.js', 'cordis.patch.yml'],
+    }
+    bed = createTestbed({ hostReplayWaitMs: 2000 })
+    const hostEntry = {
+      options: { id: 'dsh-patchy', name: 'dsh-patchy' } as never,
+      fiber: { uid: 7, state: 2 } as { uid: number | null; state: number },
+      update: vi.fn(async (next: { disabled?: boolean | null }) => {
+        if (next.disabled === true) hostEntry.fiber = { uid: null, state: 4 }
+      }),
+    }
+    bed.loaderEntries.push(profileHmr(), hostEntry)
+    const installed = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-patchy' })
+    expect(installed.status).toBe(200)
+    let dropped = false
+    const dropTimer = setTimeout(() => {
+      const idx = bed.loaderEntries.indexOf(hostEntry)
+      if (idx !== -1) bed.loaderEntries.splice(idx, 1)
+      dropped = true
+    }, 350)
+    try {
+      const removed = await bed.dispatch('POST', '/dsh-market/uninstall', { name: 'dsh-patchy' })
+      expect(removed.status).toBe(200)
+      expect(dropped).toBe(true)
+    } finally {
+      clearTimeout(dropTimer)
+    }
+  })
+
   it('reports restart only when the host replay itself failed (#551)', async () => {
     bed.dispose()
     fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }

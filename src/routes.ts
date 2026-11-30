@@ -27,7 +27,7 @@ import { setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
 import {
-  buildEnvFromUnknown, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, listHotMounts, listLiveHotMounts, resetHotState,
+  buildEnvFromUnknown, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
   MAX_BLOCKED, MAX_BLOCKED_NAME, MAX_FAVORITES, MAX_NOTE, MAX_UPDATE_EXEMPT,
   mountClientOnlyDeps, purgeMarketState, readMarketState, recordInstalled, recordUpdated, writeMarketState,
   type BrokenReason, type MarketState,
@@ -1849,7 +1849,7 @@ export function mountMarketRoutes(
   function liveNames(): Set<string> {
     const live = new Set(listLiveHotMounts())
     for (const entry of host.loader.entries()) {
-      if (entry.fiber === undefined) continue
+      if (!isLiveFiber(entry.fiber)) continue
       if (entry.options.name !== undefined) {
         live.add(entry.options.name)
         // A SUBPATH entry is up, and its package is therefore up — but the
@@ -1903,7 +1903,7 @@ export function mountMarketRoutes(
       try {
         disabled = entry.disabled === true
       } catch { /* an expression that cannot be evaluated is not a switch */ }
-      return { disabled, live: entry.fiber !== undefined }
+      return { disabled, live: isLiveFiber(entry.fiber) }
     })
   }
 
@@ -9256,6 +9256,32 @@ export function mountMarketRoutes(
               // left to do, and an unclean file is reported above rather than
               // turned into a silent retry loop on every start.
               else rowJournal.finish(config.profile, name)
+              // When the host runs its own profile HMR watcher, wait for it to
+              // drop the uninstalled bundle's loader entry (and evict its ESM
+              // modules) before returning. Returning while chokidar is still in
+              // its write-finish debounce lets an immediate reinstall coalesce
+              // the remove+add into a no-op, leaving the disabled entry behind
+              // and preventing the reinstalled version from loading (#1317).
+              if (!hostActivation) {
+                const ownedSet = new Set(ownedRows)
+                const hasHostLoaderEntry = (): boolean => [...host.loader.entries()].some(entry => {
+                  const id = loaderEntryId(entry)
+                  const bare = id.split(':').pop() ?? id
+                  if (bare.startsWith('mkt-')) return false
+                  const entryName = entry.options.name
+                  if (typeof entryName === 'string' && (entryName === name || packageOfEntryName(entryName) === name)) return true
+                  return ownedSet.has(bare)
+                })
+                const replayWaitMs = hasHostLoaderEntry()
+                  ? (config.hostReplayWaitMs ?? (liveNames().has(PROFILE_HMR_ENTRY) ? PROFILE_HMR_REPLAY_WAIT_MS : 0))
+                  : 0
+                if (replayWaitMs > 0) {
+                  const waitUntil = Date.now() + replayWaitMs
+                  while (hasHostLoaderEntry() && Date.now() < waitUntil && !disposed) {
+                    await new Promise(resolve => setTimeout(resolve, 250))
+                  }
+                }
+              }
               // The disable list must not keep a removed plugin: a later
               // reinstall starts enabled. Group memberships follow the same
               // rule so no group toggle ever targets a ghost member.
