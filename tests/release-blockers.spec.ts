@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  UNKNOWN_BLOCKER_TTL_MS, activeReleaseBlockers, clearReleaseBlockers, forgetReleaseBlockerMemory, headlineBlocker,
+  UNKNOWN_BLOCKER_TTL_MS, activeReleaseBlockers, clearReleaseBlockers, findDriftedManifestDeps,
+  forgetReleaseBlockerMemory, headlineBlocker, inferDriftedReleaseBlockers,
   parseReleaseAgeBlockers, recordReleaseBlockers, releaseBlockedMessage,
 } from '../src/release-blockers.ts'
 import { applyProfileBlockers, type UpdateStatus } from '../src/updates.ts'
@@ -190,5 +191,254 @@ describe('applyProfileBlockers (#1252)', () => {
     expect(out.a).toBe(offered.a)
     expect(out.b).toMatchObject({ updateAvailable: false, profileBlocked: { name: 'x', version: '1.0.0' } })
     expect(applyProfileBlockers(offered, dir, Date.now(), () => false)).toBe(offered)
+  })
+})
+
+describe('drifted manifest/lockfile release blockers (#1323)', () => {
+  let dir: string
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'dshm-drift-')); forgetReleaseBlockerMemory() })
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); forgetReleaseBlockerMemory() })
+
+  function writeProfileFiles(
+    pkg: Record<string, unknown>,
+    lockYaml?: string,
+    workspaceYaml?: string,
+  ): void {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg))
+    if (lockYaml !== undefined) writeFileSync(join(dir, 'pnpm-lock.yaml'), lockYaml)
+    if (workspaceYaml !== undefined) writeFileSync(join(dir, 'pnpm-workspace.yaml'), workspaceYaml)
+  }
+
+  const baseLock = [
+    "lockfileVersion: '9.0'",
+    'importers:',
+    '  .:',
+    '    dependencies:',
+    '      dsh-context:',
+    '        specifier: 0.87.1',
+    '        version: 0.87.1',
+    '      dsh-connect-workbuddy:',
+    '        specifier: 5.31.6',
+    '        version: 5.31.6',
+    'packages:',
+    '  dsh-context@0.87.1: {}',
+    '  dsh-connect-workbuddy@5.31.6: {}',
+  ].join('\n')
+
+  it('finds drifted and newly added npm dependencies while skipping matched and non-registry entries', () => {
+    writeProfileFiles({
+      dependencies: {
+        'dsh-context': '0.87.1',
+        'dsh-connect-workbuddy': '5.32.0',
+        'newly-added': '^1.4.0',
+        'aliased': 'npm:@scope/real@2.1.0',
+        'gh-dep': 'github:owner/repo',
+        'gh-short': 'owner/repo',
+        'local-dep': 'link:../local',
+        'tar-dep': 'https://example.com/pkg.tgz',
+      },
+    }, baseLock)
+
+    expect(findDriftedManifestDeps(dir)).toEqual([
+      { section: 'dependencies', dep: 'dsh-connect-workbuddy', pkgName: 'dsh-connect-workbuddy', selector: '5.32.0', manifestSpec: '5.32.0' },
+      { section: 'dependencies', dep: 'newly-added', pkgName: 'newly-added', selector: '^1.4.0', manifestSpec: '^1.4.0' },
+      { section: 'dependencies', dep: 'aliased', pkgName: '@scope/real', selector: '2.1.0', manifestSpec: 'npm:@scope/real@2.1.0' },
+    ])
+  })
+
+  it('returns no drifted deps when pnpm-lock.yaml is missing or unparseable', () => {
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } })
+    expect(findDriftedManifestDeps(dir)).toEqual([])
+
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } }, ':\n  - [\ninvalid')
+    expect(findDriftedManifestDeps(dir)).toEqual([])
+  })
+
+  it('infers the exact blocker and readyAt for the #1323 snapshot (19.5h old drifted release)', async () => {
+    writeProfileFiles({
+      dependencies: {
+        'dsh-context': '0.87.1',
+        'dsh-connect-workbuddy': '5.32.0',
+      },
+    }, baseLock)
+    const now = Date.parse('2026-11-27T08:22:55.000Z')
+    const queried: string[] = []
+    const blockers = await inferDriftedReleaseBlockers(dir, DAY, {
+      now,
+      fetchPackument: async (name) => {
+        queried.push(name)
+        return {
+          'dist-tags': { latest: '5.32.0' },
+          versions: { '5.31.6': {}, '5.32.0': {} },
+          time: {
+            '5.31.6': '2026-11-20T12:00:00.000Z',
+            '5.32.0': '2026-11-26T12:54:42.000Z',
+          },
+        }
+      },
+    })
+
+    // Only the drifted dependency is queried; matched dsh-context is skipped.
+    expect(queried).toEqual(['dsh-connect-workbuddy'])
+    expect(blockers).toEqual([
+      {
+        name: 'dsh-connect-workbuddy',
+        version: '5.32.0',
+        publishedAt: '2026-11-26T12:54:42.000Z',
+        readyAt: '2026-11-27T12:54:42.000Z',
+        manifest: { section: 'dependencies', dep: 'dsh-connect-workbuddy', spec: '5.32.0' },
+      },
+    ])
+  })
+
+  it('handles drifted semver ranges: blocks only when no mature version satisfies the range, picking the soonest maturity', async () => {
+    writeProfileFiles({
+      dependencies: {
+        'dsh-context': '0.87.1',
+        'range-blocked': '^5.32.0',
+        'range-mature': '^5.31.0',
+        'tag-blocked': 'latest',
+      },
+    }, baseLock)
+    const now = Date.parse('2026-11-27T08:00:00.000Z')
+    const blockers = await inferDriftedReleaseBlockers(dir, DAY, {
+      now,
+      fetchPackument: async (name) => {
+        if (name === 'range-blocked') {
+          return {
+            versions: { '5.31.6': {}, '5.32.0': {}, '5.32.1': {} },
+            time: {
+              '5.31.6': '2026-11-20T00:00:00.000Z',
+              '5.32.0': '2026-11-26T13:00:00.000Z', // matures first (13:00Z)
+              '5.32.1': '2026-11-27T06:00:00.000Z', // matures later (06:00Z next day)
+            },
+          }
+        }
+        if (name === 'range-mature') {
+          return {
+            versions: { '5.31.6': {}, '5.32.0': {} },
+            time: {
+              '5.31.6': '2026-11-20T00:00:00.000Z', // mature version satisfies ^5.31.0
+              '5.32.0': '2026-11-26T13:00:00.000Z',
+            },
+          }
+        }
+        if (name === 'tag-blocked') {
+          return {
+            'dist-tags': { latest: '1.0.1' },
+            versions: { '1.0.0': {}, '1.0.1': {} },
+            time: {
+              '1.0.0': '2026-11-20T00:00:00.000Z',
+              '1.0.1': '2026-11-27T02:00:00.000Z',
+            },
+          }
+        }
+        return null
+      },
+    })
+
+    expect(blockers.map(b => ({ name: b.name, version: b.version, readyAt: b.readyAt }))).toEqual([
+      { name: 'range-blocked', version: '5.32.0', readyAt: '2026-11-27T13:00:00.000Z' },
+      { name: 'tag-blocked', version: '1.0.1', readyAt: '2026-11-28T02:00:00.000Z' },
+    ])
+  })
+
+  it('respects minimumReleaseAgeExclude rules and fails closed on unknown policy or disabled window', async () => {
+    const now = Date.parse('2026-11-27T08:00:00.000Z')
+    const youngPackument = async () => ({
+      versions: { '5.32.0': {} },
+      time: { '5.32.0': '2026-11-26T13:00:00.000Z' },
+    })
+
+    writeProfileFiles(
+      { dependencies: { 'dsh-connect-workbuddy': '5.32.0' } },
+      baseLock,
+      'minimumReleaseAgeExclude:\n  - dsh-connect-workbuddy@5.32.0\n',
+    )
+    expect(await inferDriftedReleaseBlockers(dir, DAY, { now, fetchPackument: youngPackument })).toEqual([])
+
+    // pnpm 11 first-match rule: a first row that does NOT list 5.32.0 shadows a later row that does.
+    writeProfileFiles(
+      { dependencies: { 'dsh-connect-workbuddy': '5.32.0' } },
+      baseLock,
+      'minimumReleaseAgeExclude:\n  - dsh-connect-workbuddy@5.31.6\n  - dsh-connect-workbuddy@5.32.0\n',
+    )
+    expect(await inferDriftedReleaseBlockers(dir, DAY, { now, fetchPackument: youngPackument })).toHaveLength(1)
+
+    // Unknown/zero window refuses to guess.
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } }, baseLock, '')
+    expect(await inferDriftedReleaseBlockers(dir, null, { now, fetchPackument: youngPackument })).toEqual([])
+    expect(await inferDriftedReleaseBlockers(dir, 0, { now, fetchPackument: youngPackument })).toEqual([])
+
+    // @scope/* wildcard exempts scoped drifted packages.
+    writeProfileFiles(
+      { dependencies: { '@myorg/plugin': '1.0.1' } },
+      baseLock,
+      'minimumReleaseAgeExclude:\n  - "@myorg/*"\n',
+    )
+    expect(await inferDriftedReleaseBlockers(dir, DAY, {
+      now,
+      fetchPackument: async () => ({ versions: { '1.0.1': {} }, time: { '1.0.1': '2026-11-26T13:00:00.000Z' } }),
+    })).toEqual([])
+
+    // Missing publish time fails closed (never guesses a blocker).
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } }, baseLock, '')
+    expect(await inferDriftedReleaseBlockers(dir, DAY, {
+      now,
+      fetchPackument: async () => ({ versions: { '5.32.0': {} }, time: {} }),
+    })).toEqual([])
+
+    // Partial lockfile lacking importers or dependency sections does not invent drift.
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } }, 'packages:\n  dsh-connect-workbuddy@5.31.6: {}\n')
+    expect(findDriftedManifestDeps(dir)).toEqual([])
+  })
+
+  it('keeps a manifest-drift blocker alive across restarts until drift is resolved or wait ends', () => {
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } }, baseLock)
+    const t0 = Date.parse('2026-11-27T08:22:55.000Z')
+    recordReleaseBlockers(dir, [{
+      name: 'dsh-connect-workbuddy',
+      version: '5.32.0',
+      publishedAt: '2026-11-26T12:54:42.000Z',
+      readyAt: '2026-11-27T12:54:42.000Z',
+      manifest: { section: 'dependencies', dep: 'dsh-connect-workbuddy', spec: '5.32.0' },
+    }], t0)
+
+    // Active even though pnpm-lock.yaml only pins 5.31.6, and survives restart.
+    forgetReleaseBlockerMemory()
+    expect(activeReleaseBlockers(dir, t0 + 1000)).toEqual([{
+      name: 'dsh-connect-workbuddy',
+      version: '5.32.0',
+      publishedAt: '2026-11-26T12:54:42.000Z',
+      readyAt: '2026-11-27T12:54:42.000Z',
+    }])
+
+    // Expires once wait ends.
+    expect(activeReleaseBlockers(dir, Date.parse('2026-11-27T12:54:42.000Z'))).toEqual([])
+
+    // Re-record, then sync pnpm-lock.yaml to 5.32.0: blocker remains active via lockfileStillHas.
+    recordReleaseBlockers(dir, [{
+      name: 'dsh-connect-workbuddy',
+      version: '5.32.0',
+      publishedAt: '2026-11-26T12:54:42.000Z',
+      readyAt: '2026-11-27T12:54:42.000Z',
+      manifest: { section: 'dependencies', dep: 'dsh-connect-workbuddy', spec: '5.32.0' },
+    }], t0)
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.32.0' } }, [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .:',
+      '    dependencies:',
+      '      dsh-connect-workbuddy:',
+      '        specifier: 5.32.0',
+      '        version: 5.32.0',
+      'packages:',
+      '  dsh-connect-workbuddy@5.32.0: {}',
+    ].join('\n'))
+    expect(activeReleaseBlockers(dir, t0 + 1000)).toHaveLength(1)
+
+    // Revert package.json and lockfile back to 5.31.6: blocker drops immediately.
+    writeProfileFiles({ dependencies: { 'dsh-connect-workbuddy': '5.31.6' } }, baseLock)
+    expect(activeReleaseBlockers(dir, t0 + 1000)).toEqual([])
   })
 })

@@ -8164,7 +8164,14 @@ export function mountMarketRoutes(
               // The host's own refusal code when it stopped before pnpm
               // (#909): `market-self-update` tells a client that the button
               // cannot work on this host, not that the update was broken.
-              failureCode: versionFailureCode ?? (result.needsRestart === true ? 'RESTART_REQUIRED' : undefined) ?? result.refusalCode ?? (learnedBlocker === null ? undefined : 'PROFILE_RELEASE_BLOCKED'),
+              // Desktop wraps any failed pnpm command as `operation-error`, so
+              // let a learned profile release blocker (#1252, #1323) surface as
+              // `PROFILE_RELEASE_BLOCKED` ahead of that generic wrapper.
+              failureCode: versionFailureCode
+                ?? (result.needsRestart === true ? 'RESTART_REQUIRED' : undefined)
+                ?? (learnedBlocker !== null && (result.refusalCode === undefined || result.refusalCode === 'operation-error')
+                  ? 'PROFILE_RELEASE_BLOCKED'
+                  : result.refusalCode),
               ...(learnedBlocker === null ? {} : { profileBlocked: { name: learnedBlocker.name, version: learnedBlocker.version, readyAt: learnedBlocker.readyAt } }),
               renamedTo: renamedTo ?? undefined,
               removedDeclaration: removedDeclaration ?? undefined,

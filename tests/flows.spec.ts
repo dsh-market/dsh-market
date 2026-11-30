@@ -3829,6 +3829,118 @@ describe('update flow — no npm publishing required', () => {
     expect(after.dsh?.profile?.bundles).toContain('dsh-loop')
   })
 
+  it('infers a drifted release-age blocker on RESOLUTION_POLICY_VIOLATIONS_UNHANDLED and holds further Desktop updates (#1323)', async () => {
+    // Real #1323 failure: package.json drifted to a young release
+    // (dsh-connect-workbuddy@5.32.0) while pnpm-lock.yaml still pins 5.31.6.
+    // Updating another mature plugin fails at remove with
+    // ERR_PNPM_RESOLUTION_POLICY_VIOLATIONS_UNHANDLED and refusalCode
+    // 'operation-error'. The market must infer the blocker from the drift +
+    // registry publish time, surface PROFILE_RELEASE_BLOCKED immediately, hold
+    // subsequent updates without touching pnpm, and release once drift is fixed.
+    advanceNpmLatest('1.2.0')
+    const now = Date.now()
+    const publishedAt = new Date(now - 19 * 3_600_000).toISOString()
+    const expectedReadyAt = new Date(Date.parse(publishedAt) + 24 * 3_600_000).toISOString()
+    const seeded = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...seeded,
+      dependencies: { ...seeded.dependencies, 'dsh-connect-workbuddy': '5.32.0' },
+      dsh: { ...seeded.dsh, profile: { ...seeded.dsh?.profile, bundles: ['dsh-loop'] } },
+    }))
+    writeFileSync(join(fake.profileDir, 'pnpm-lock.yaml'), [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .:',
+      '    dependencies:',
+      '      dsh-loop:',
+      '        specifier: ^1.0.0',
+      '        version: 1.0.0',
+      '      dsh-connect-workbuddy:',
+      '        specifier: 5.31.6',
+      '        version: 5.31.6',
+      'packages:',
+      '  dsh-loop@1.0.0: {}',
+      '  dsh-connect-workbuddy@5.31.6: {}',
+    ].join('\n'))
+
+    const prevFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((input: unknown, init?: RequestInit) => {
+      const url = String(input)
+      if (/^https:\/\/registry\.(?:npmjs\.org|npmmirror\.com)\/dsh-connect-workbuddy$/.test(url)) {
+        return Promise.resolve(new Response(JSON.stringify({
+          'dist-tags': { latest: '5.32.0' },
+          versions: { '5.31.6': {}, '5.32.0': {} },
+          time: {
+            '5.31.6': new Date(now - 5 * 24 * 3_600_000).toISOString(),
+            '5.32.0': publishedAt,
+          },
+        }), { status: 200 }))
+      }
+      return prevFetch(input as RequestInfo, init)
+    }))
+
+    const adds: string[][] = []
+    bed.dispose()
+    bed = createTestbed({}, {
+      runPlugin: async (_profile, args) => {
+        if (args[0] === 'add') {
+          adds.push(args)
+          const manifestPath = join(fake.profileDir, 'package.json')
+          const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { dsh?: { profile?: { bundles?: string[] } } }
+          manifest.dsh!.profile!.bundles = []
+          writeFileSync(manifestPath, JSON.stringify(manifest))
+          return {
+            exitCode: 1, timedOut: false, stdout: '', cancelled: false, wroteNothing: true,
+            stderr: '[ERR_PNPM_RESOLUTION_POLICY_VIOLATIONS_UNHANDLED] 1 resolution-policy violation was produced but no handleResolutionPolicyViolations callback was wired to react to them.',
+            refusalCode: 'operation-error',
+          }
+        }
+        return { exitCode: 0, timedOut: false, stdout: '', stderr: '', cancelled: false }
+      },
+      acceptsMarketPnpmFlags: false,
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive: () => false,
+    })
+
+    const first = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+    expect(first.status).toBe(502)
+    expect(first.json).toMatchObject({
+      failureCode: 'PROFILE_RELEASE_BLOCKED',
+      profileBlocked: { name: 'dsh-connect-workbuddy', version: '5.32.0', readyAt: expectedReadyAt },
+    })
+    expect(String(first.json.error)).toContain('dsh-connect-workbuddy@5.32.0')
+    expect(adds).toHaveLength(1)
+    // Dropped bundle row is still restored.
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles).toContain('dsh-loop')
+
+    // Listed updates immediately flip to the #1252 wait state.
+    const listed = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+    expect(listed.json.updates['dsh-loop']).toMatchObject({
+      updateAvailable: false,
+      profileBlocked: { name: 'dsh-connect-workbuddy', version: '5.32.0', readyAt: expectedReadyAt },
+    })
+
+    // Second click stops at the gate without invoking pnpm.
+    const second = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+    expect(second.status).toBe(409)
+    expect(second.json).toMatchObject({
+      failureCode: 'PROFILE_RELEASE_BLOCKED',
+      profileBlocked: { name: 'dsh-connect-workbuddy', version: '5.32.0', readyAt: expectedReadyAt },
+    })
+    expect(adds).toHaveLength(1)
+
+    // Aligning package.json back with pnpm-lock.yaml releases the hold immediately.
+    const current = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...current,
+      dependencies: { ...current.dependencies, 'dsh-connect-workbuddy': '5.31.6' },
+    }))
+    const afterFix = await bed.dispatch('GET', '/dsh-market/updates')
+    expect(afterFix.json.updates['dsh-loop']).toMatchObject({ updateAvailable: true })
+    expect(afterFix.json.updates['dsh-loop'].profileBlocked).toBeUndefined()
+  })
+
   it('answers RESTART_REQUIRED, keeps the dropped row, and says what to do when the host wants a restart first (#1253)', async () => {
     advanceNpmLatest('1.2.0')
     const seeded = readManifestAt(fake.profileDir)
