@@ -40,6 +40,8 @@ export interface PendingUpdate {
   spec: string
   step: 'removing' | 'installing'
   attempts: number
+  /** Older journals have no flag and report the exhausted update once on upgrade. */
+  abandonmentReported?: boolean
   startedAt: string
 }
 
@@ -88,7 +90,7 @@ export class PendingUpdateJournal {
   begin(input: PendingUpdateInput): PendingUpdate {
     const state = this.read()
     const existing = state.operations.find(entry => entry.profile === input.profile && entry.name === input.name)
-    if (existing !== undefined) {
+    if (existing !== undefined && existing.attempts < MAX_AUTO_REPAIR_ATTEMPTS) {
       Object.assign(existing, input, { step: 'removing' as const, startedAt: new Date().toISOString() })
       this.write(state)
       return existing
@@ -100,6 +102,9 @@ export class PendingUpdateJournal {
       attempts: 0,
       startedAt: new Date().toISOString(),
     }
+    // A new update after giving up gets fresh attempts and a new identity.
+    // A Tasks panel still showing the old notice cannot dismiss this update.
+    if (existing !== undefined) state.operations.splice(state.operations.indexOf(existing), 1)
     state.operations.push(record)
     this.write(state)
     return record
@@ -133,6 +138,34 @@ export class PendingUpdateJournal {
     this.write({ version: STATE_VERSION, operations: remaining })
   }
 
+  /** Only an explicit dismissal of this exhausted update may retire the record. */
+  dismissAbandoned(profile: string, name: string, id: string): boolean {
+    const state = this.read(true)
+    const index = state.operations.findIndex(entry => entry.id === id && entry.name === name
+      && entry.profile === profile && entry.attempts >= MAX_AUTO_REPAIR_ATTEMPTS)
+    if (index === -1) return false
+    state.operations.splice(index, 1)
+    this.write(state)
+    return true
+  }
+
+  /** Keep the task actionable across starts, but emit the terminal error just once. */
+  reportAbandoned(id: string, report: RepairReport, lastFailure?: string): void {
+    const state = this.read()
+    const entry = state.operations.find(record => record.id === id)
+    if (entry === undefined || entry.attempts < MAX_AUTO_REPAIR_ATTEMPTS) return
+    const reason = gaveUpCopy(entry.name, entry.attempts)
+    report.failed.push({ name: entry.name, reason, cause: 'abandoned' })
+    report.abandoned.push(entry.name)
+    if (entry.abandonmentReported !== true) {
+      entry.abandonmentReported = true
+      // A read-only profile can still show its outstanding task. Retry the
+      // log marker on a later start when it can be recorded durably.
+      try { this.write(state) } catch { return }
+      logEvent('error', 'update-repair', lastFailure === undefined ? reason : `${reason} (${lastFailure})`)
+    }
+  }
+
   /** Count a start that could not settle it, without forgetting the record. */
   bump(id: string): void {
     const state = this.read()
@@ -142,7 +175,7 @@ export class PendingUpdateJournal {
     this.write(state)
   }
 
-  private read(): PendingUpdateState {
+  private read(forDismissal = false): PendingUpdateState {
     try {
       const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<PendingUpdateState> | null
       if (parsed !== null && parsed.version === STATE_VERSION && Array.isArray(parsed.operations)) {
@@ -155,7 +188,12 @@ export class PendingUpdateJournal {
           && typeof entry.name === 'string')
         return { version: STATE_VERSION, operations }
       }
-    } catch { /* missing, unreadable, or corrupt: nothing can be repaired from it */ }
+      if (forDismissal) throw new Error('Unrecognized pending update journal')
+    } catch (error) {
+      // Startup can skip an unreadable journal. A user clearing a visible task
+      // must be able to retry instead of getting a false success.
+      if (forDismissal && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
     return { version: STATE_VERSION, operations: [] }
   }
 
@@ -229,6 +267,8 @@ export type RepairFailureCause =
   | 'kept-old'
 
 export interface RepairReport {
+  /** Journal identities for this run; a late report may describe a superseded update. */
+  recordIds?: ReadonlyMap<string, string>
   /** Packages a previous start removed and this one put back. */
   reinstalled: string[]
   /** Records that needed no work: the profile already held a settled version. */
@@ -256,7 +296,7 @@ export const MAX_AUTO_REPAIR_ATTEMPTS = 3
 
 /** What the user is told once the cap is reached: what, why, and what to do. */
 function gaveUpCopy(name: string, attempts: number): string {
-  return `${name} 还没装回来：之前 ${String(attempts)} 次启动都没能装好，市场不再自动重试。请到「设置 → 插件」重新安装它 / ${name} is still missing: ${String(attempts)} starts could not reinstall it, so the market stopped retrying — reinstall it from Settings → Plugins`
+  return `${name} 连续 ${String(attempts)} 次启动未能装好，已停止自动重试。仍需要时可从「设置 → 插件」重新安装，也可清除这条记录。 / ${name} could not be restored after ${String(attempts)} starts. Automatic retries stopped. Reinstall it from Settings → Plugins if needed, or clear this record.`
 }
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -351,6 +391,7 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
   const journal = options.journal ?? PendingUpdateJournal.forProfile(options.profileDirectory)
   const report: RepairReport = { reinstalled: [], finished: [], failed: [], abandoned: [] }
   const pending = journal.list().filter(entry => entry.profile === options.profile)
+  report.recordIds = new Map(pending.map(entry => [entry.name, entry.id]))
   for (const entry of pending) {
     const installed = readInstalledVersion(options.profile, entry.name, options.profileDirectory)
     const settled = composed(options.profile, options.profileDirectory, entry.name)
@@ -373,13 +414,7 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
       continue
     }
     if (entry.attempts >= MAX_AUTO_REPAIR_ATTEMPTS) {
-      // Not bumped: the count is already the reason this start does nothing,
-      // and growing it would re-log the same sentence on every boot.
-      if (entry.attempts === MAX_AUTO_REPAIR_ATTEMPTS) {
-        logEvent('error', 'update-repair', gaveUpCopy(entry.name, entry.attempts))
-      }
-      report.failed.push({ name: entry.name, reason: gaveUpCopy(entry.name, entry.attempts), cause: 'abandoned' })
-      report.abandoned.push(entry.name)
+      journal.reportAbandoned(entry.id, report)
       continue
     }
     const spec = entry.to === '' ? entry.spec : `${entry.name}@${entry.to}`
@@ -461,6 +496,10 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
     } catch (error) {
       journal.bump(entry.id)
       const reason = error instanceof Error ? error.message : String(error)
+      if (entry.attempts + 1 >= MAX_AUTO_REPAIR_ATTEMPTS) {
+        journal.reportAbandoned(entry.id, report, reason)
+        continue
+      }
       report.failed.push({ name: entry.name, reason, cause: error instanceof DeadlineExceeded ? 'timeout' : cause })
       logEvent('error', 'update-repair',
         `${entry.name}: could not finish the interrupted update (${reason}); the next start will try again`)

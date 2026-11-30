@@ -55,7 +55,7 @@ type MarketHeadCtx = { props: MarketSectionProps }
     'showSidebarTip' | 'sidebarTipError' | 'sidebarTipSaving' | 'staleUpdate' | 'startupRepair' |
     'supervisor' | 'surface' | 't' | 'tab' | 'themeSnap' | 'uiLocale' | 'updates' | 'updatingName' |
     'version' | 'hostCaps' | 'restartNames' | 'updatedNames' | 'activations'>
-  & Pick<MarketSyncCtx, 'fixEnv'>
+  & Pick<MarketSyncCtx, 'dismissStartupRepair' | 'fixEnv'>
   & Pick<MarketInstallCtx,
     'compatibilitySummary' | 'doInstall' | 'doRollback' | 'favoriteTabCount' | 'shadowSummary'>
   & Pick<MarketOperationsCtx,
@@ -271,6 +271,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
             describe={describePlugin}
             records={records}
             startupRepairEntries={startupRepair?.entries}
+            onDismissStartupRepair={c.dismissStartupRepair}
             checkoutRecoveryEntries={checkoutRecovery?.entries}
             open={operationsOpen}
             onOpenChange={setOperationsOpen}

@@ -217,6 +217,8 @@ export interface MarketConfig {
   profile: string
   /** Read the official Desktop profile's startup repair results. */
   startupRepair?: () => StartupRepairSnapshot
+  /** Dismiss one exhausted update in this profile by its journal record ID. */
+  dismissStartupRepair?: (name: string, repairId: string) => void
   /** Host-authoritative profile directory; ordinary DSH derives it from DSH_HOME. */
   profileDirectory?: string
   /** Installation-owned bundles live beside this host, outside the Desktop profile. */
@@ -5985,6 +5987,33 @@ export function mountMarketRoutes(
           const message = error instanceof Error ? error.message : String(error)
           logEvent('error', 'groups', `route error: ${message}`)
           sendJson(response, 500, { error: message })
+        }
+      },
+    }),
+
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/startup-repair/dismiss',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) return sendJson(response, 403, { error: 'untrusted origin' })
+        if (config.dismissStartupRepair === undefined || config.startupRepair === undefined) {
+          return sendJson(response, 404, { error: 'startup repair is unavailable' })
+        }
+        const body = await readJsonBody(request).catch(() => null) as { name?: unknown; repairId?: unknown } | null
+        if (typeof body?.name !== 'string' || !NPM_NAME_RE.test(body.name)
+          || typeof body.repairId !== 'string' || body.repairId.trim() === '') {
+          return sendJson(response, 400, { error: 'a package name and repair ID are required' })
+        }
+        try {
+          config.dismissStartupRepair(body.name, body.repairId)
+          sendJson(response, 200, { ok: true, startupRepair: config.startupRepair() })
+        } catch {
+          sendJson(response, 500, { error: 'could not dismiss the startup repair record' })
         }
       },
     }),

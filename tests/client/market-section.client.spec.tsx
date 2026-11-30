@@ -13314,6 +13314,91 @@ describe('OwnerAvatar icon', () => {
 })
 
 describe('interrupted updates at startup (#1167)', () => {
+  it('can dismiss a stopped recovery after a failure without changing other tasks (#1333)', async () => {
+    const report = {
+      id: 'profile-start', revision: 2, checking: false,
+      entries: [
+        { name: 'removed-plugin', state: 'abandoned', repairId: 'repair-1' },
+        { name: 'legacy-plugin', state: 'abandoned' },
+        { name: 'retrying-plugin', state: 'pending', cause: 'timeout' },
+      ],
+    }
+    const path = '/dsh-market/startup-repair/dismiss'
+    let attempts = 0
+    stubFetch({
+      '/dsh-market/status': { active: false, busy: false, boot: 'boot-1', installed: {}, pnpm: true, startupRepair: report },
+      [path]: () => ++attempts === 1 ? { __status: 503 } : {
+        ok: true, startupRepair: { ...report, revision: 3, entries: report.entries.slice(1) },
+      },
+    })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Tasks.*Startup recovery/ }))
+    const panel = within(screen.getByRole('region', { name: en.startupRepairTitle }))
+    const button = panel.getByRole('button', { name: 'Clear record' })
+    fireEvent.click(button)
+    expect(await panel.findByRole('alert')).toBeTruthy()
+    expect(panel.getByText('removed-plugin')).toBeTruthy()
+    fireEvent.click(button)
+    await waitFor(() => expect(panel.queryByText('removed-plugin')).toBeNull())
+    expect(panel.queryByRole('alert')).toBeNull()
+    expect(panel.queryByRole('button')).toBeNull()
+    expect(panel.getByText('legacy-plugin')).toBeTruthy()
+    expect(panel.getByText('retrying-plugin')).toBeTruthy()
+    expect(fetchCalls.filter(call => call.path === path)).toEqual(Array(2).fill({
+      path, method: 'POST', body: { name: 'removed-plugin', repairId: 'repair-1' },
+    }))
+  })
+
+  it('refreshes Tasks when a new host boot answers a dismiss from the old panel (#1333)', async () => {
+    const staleReport = { id: 'boot-1', revision: 5, checking: false, entries: [{ name: 'old-plugin', state: 'abandoned', repairId: 'old-id' }] }
+    const newReport = { id: 'boot-2', revision: 1, checking: false, entries: [] }
+    let restarted = false
+    stubFetch({
+      '/dsh-market/status': () => ({
+        active: false, busy: false, pnpm: true, installed: {}, boot: restarted ? 'boot-2' : 'boot-1',
+        startupRepair: restarted ? newReport : staleReport,
+      }),
+      '/dsh-market/startup-repair/dismiss': () => {
+        restarted = true
+        return { ok: true, startupRepair: newReport }
+      },
+    })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Tasks.*Startup recovery/ }))
+    const statusReads = () => fetchCalls.filter(call => call.path === '/dsh-market/status').length
+    const initialReads = statusReads()
+    fireEvent.click(screen.getByRole('button', { name: en.startupRepairClear }))
+    await waitFor(() => expect(screen.queryByText('old-plugin')).toBeNull())
+    expect(statusReads()).toBe(initialReads + 1)
+  })
+
+  it('keeps a newer startup report when a dismiss reply arrives late (#1333)', async () => {
+    vi.useFakeTimers()
+    try {
+      const oldReport = { id: 'boot-1', revision: 2, checking: true, entries: [{ name: 'old-plugin', state: 'abandoned', repairId: 'old-id' }] }
+      const newReport = { id: 'boot-2', revision: 1, checking: false, entries: [{ name: 'new-plugin', state: 'abandoned', repairId: 'new-id' }] }
+      let currentReport = oldReport
+      const baseFetch = stubFetch({ '/dsh-market/status': () => ({ active: false, busy: false, boot: currentReport.id, pnpm: true, installed: {}, startupRepair: currentReport }) })
+      const delayed = Promise.withResolvers<Response>()
+      vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => String(input).endsWith('/startup-repair/dismiss')
+        ? delayed.promise : baseFetch(input, init))
+      render(<MarketSection {...props()} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      fireEvent.click(screen.getByRole('button', { name: /Tasks.*Startup recovery/ }))
+      const button = screen.getByRole('button', { name: en.startupRepairClear }) as HTMLButtonElement
+      fireEvent.click(button)
+      expect(button.disabled).toBe(true)
+      currentReport = newReport
+      await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
+      expect(screen.getByText('new-plugin')).toBeTruthy()
+      await act(async () => { delayed.resolve(Response.json({ ok: true, startupRepair: { ...oldReport, revision: 3, entries: [] } })) })
+      expect(screen.getByText('new-plugin')).toBeTruthy()
+      expect((screen.getByRole('button', { name: en.startupRepairClear }) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps successful outcomes in the panel without a recovery badge', async () => {
     stubFetch({
       '/dsh-market/status': {
