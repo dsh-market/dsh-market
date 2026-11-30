@@ -312,7 +312,7 @@ export const zh = {
   recTitle: 'AI 猜你喜欢',
   recRunning: '正在根据你的插件挑选…',
   recMore: '换一批',
-  recClose: '收起',
+  recClose: '关闭',
   recNoModel: 'AI 推荐要用你在 DSH 里配置的模型，现在还没有配置。',
   recSetupModel: '去配置模型',
   recSetupManual: '打开 DSH 的「设置 → 模型」配置一个模型和 API Key，再回来点推荐。',

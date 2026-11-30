@@ -1533,7 +1533,7 @@
 .fpLink:hover{text-decoration:underline}
 .fpLink:disabled{opacity:.5;cursor:default}
 .recTrigger{display:inline-flex;align-items:center;gap:6px;margin:0 0 10px;padding:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
-.recBlock{margin:2px 0 12px}
+.recBlock{margin:2px 0 16px;padding:0 0 14px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
 .recHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 4px;padding:0 4px}
 .recHead .favoritesSectionHead{margin:0;padding:0;font-weight:600}
 .recActions{display:flex;align-items:center;gap:4px}

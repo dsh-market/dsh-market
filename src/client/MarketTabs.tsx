@@ -534,7 +534,8 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                     </div>
                   </section>
               )}
-              {aiPlugins === null && (
+              {aiPlugins === null && q.trim() === '' && cat === 'all' && source === 'all'
+                && timeRange === 'all' && sortField === 'downloads' && sortDir === 'desc' && (
                 <AiRecommend t={t} lang={lang} plugins={data.plugins} render={items => <Masonry items={items} render={plugin => pluginCard(plugin)} />} />
               )}
               {aiPlugins !== null

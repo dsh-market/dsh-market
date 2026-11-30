@@ -12248,6 +12248,40 @@ describe('recently added Discover row (#780)', () => {
     }
   })
 
+  it('hides AI recommendations while a filter, search, or non-default sort is active, and restores them on default view (#1335)', async () => {
+    localStorage.setItem('dshm-ai-recommend', JSON.stringify({
+      selectionVersion: 2,
+      urls: ['https://github.com/o/recent-high'],
+      at: '2026-12-01T00:00:00.000Z',
+    }))
+    try {
+      stubFetch({ '/dsh-market/registry': registry() })
+      render(<MarketSection {...props()} />)
+      await screen.findByRole('region', { name: en.recTitle })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
+      expect(screen.queryByRole('region', { name: en.recTitle })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^All \(\d/ }))
+      await screen.findByRole('region', { name: en.recTitle })
+
+      const search = screen.getByPlaceholderText(en.searchPh)
+      fireEvent.change(search, { target: { value: 'recent-high' } })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      await waitFor(() => expect(screen.queryByRole('region', { name: en.recTitle })).toBeNull())
+      fireEvent.change(search, { target: { value: '' } })
+      await screen.findByRole('region', { name: en.recTitle })
+
+      fireEvent.click(screen.getByRole('button', { name: en.filter }))
+      fireEvent.click(screen.getByRole('menuitem', { name: en.sortStars }))
+      expect(screen.queryByRole('region', { name: en.recTitle })).toBeNull()
+      fireEvent.click(screen.getByRole('menuitem', { name: en.sortDownloads }))
+      await screen.findByRole('region', { name: en.recTitle })
+      fireEvent.click(screen.getByRole('button', { name: en.filter }))
+    } finally {
+      localStorage.removeItem('dshm-ai-recommend')
+    }
+  })
+
   it('hides an empty recent selection, including when its only recent entry is hidden', async () => {
     stubFetch({ '/dsh-market/registry': registry([entry('old-only', 100, 1, daysAgo(8))]) })
     render(<MarketSection {...props()} />)
