@@ -398,6 +398,26 @@ const knownHostIdsRef = useRef(new Set<string>())
     } catch { /* A temporary status failure will be retried while the check is pending. */ }
   }, [readMarketStatus, applyRepairStatus])
 
+  const dismissStartupRepair = async (name: string, repairId: string): Promise<void> => {
+    const res = await fetch(api('/dsh-market/startup-repair/dismiss'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, repairId }),
+    })
+    if (!res.ok) throw new Error('Could not dismiss startup recovery')
+    const reply = await res.json() as { ok: boolean; startupRepair?: MarketStatus['startupRepair'] }
+    const report = reply.startupRepair
+    if (!reply.ok || !report) throw new Error('Missing startup recovery report')
+    if (!mounted.current) return
+    if (report.id !== startupRepair?.id) {
+      // The host restarted since the click. Replace only the boot the user saw,
+      // then read status again so an older poll cannot bring that boot back.
+      setStartupRepair(previous => previous?.id === startupRepair?.id ? report : previous)
+      await refreshRepairStatus()
+      return
+    }
+    // A newer status or a different boot may already be on screen.
+    setStartupRepair(previous => previous?.id === report.id && previous.revision <= report.revision ? report : previous)
+  }
+
   const checkingRepair = startupRepair?.checking === true || checkoutRecovery?.checking === true
   useEffect(() => {
     if (!checkingRepair || marketGone) return
@@ -994,7 +1014,7 @@ const knownHostIdsRef = useRef(new Set<string>())
   }, [surface, themesFullscreen])
   return {
     applyDrainStatus, blockedNameSet, catalogInstalled, effectiveDisabledSet, favoriteUrlSet, fixEnv,
-    loadCatalog, readMarketStatus, refreshRepairStatus, rememberDrainMarker, restoreDrainMarkers,
+    dismissStartupRepair, loadCatalog, readMarketStatus, refreshRepairStatus, rememberDrainMarker, restoreDrainMarkers,
     scrollToTop, updateExemptSet,
   } as const
 }

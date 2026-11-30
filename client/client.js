@@ -701,7 +701,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			startupRepairReinstalled: "已重新装好。",
 			startupRepairVerified: "已核对，现有版本完整。",
 			startupRepairPending: "下次启动时会检查是否还能重试。",
-			startupRepairAbandoned: "已停止自动重试。请从「设置 → 插件」重新安装。",
+			startupRepairAbandoned: "已停止自动重试。仍需此插件时，可从「设置 → 插件」重新安装。",
+			startupRepairClear: "清除记录",
+			startupRepairClearFailed: "未能清除记录，请重试。",
 			startupRepairVersion: "现有版本与原计划不同，已保留现有版本。下次启动时会重新核对。请到「已安装」检查。",
 			startupRepairRefused: "桌面端拒绝重新安装。请到「设置 → 插件」检查是否可以安装该插件。",
 			startupRepairNotComposed: "文件已装好，桌面端未能加载插件。请到「已安装」检查插件状态。",
@@ -1715,7 +1717,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			startupRepairReinstalled: "Reinstalled.",
 			startupRepairVerified: "The installed version is intact.",
 			startupRepairPending: "The next start will check whether another retry is available.",
-			startupRepairAbandoned: "Automatic retries stopped. Reinstall it from Settings → Plugins.",
+			startupRepairAbandoned: "Automatic retries stopped. If you still need this plugin, reinstall it from Settings → Plugins.",
+			startupRepairClear: "Clear record",
+			startupRepairClearFailed: "Could not clear this record. Please try again.",
 			startupRepairVersion: "The installed version differs from the planned update and has been kept. DSH will check it again on the next start. Check Installed for the current version.",
 			startupRepairRefused: "The desktop app refused to reinstall the plugin. Check whether it can be installed in Settings → Plugins.",
 			startupRepairNotComposed: "The files are installed. The desktop app could not load the plugin. Check its status in Installed.",
@@ -2729,7 +2733,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			startupRepairReinstalled: "再インストールしました。",
 			startupRepairVerified: "インストール済みのバージョンが正常なことを確認しました。",
 			startupRepairPending: "次回起動時に再試行できるか確認します。",
-			startupRepairAbandoned: "自動での再試行を終了しました。「設定 → プラグイン」から再インストールしてください。",
+			startupRepairAbandoned: "自動での再試行を終了しました。このプラグインが必要な場合は「設定 → プラグイン」から再インストールできます。",
+			startupRepairClear: "記録を消去",
+			startupRepairClearFailed: "記録を消去できませんでした。もう一度お試しください。",
 			startupRepairVersion: "更新予定とは異なるため、現在のバージョンはそのままです。次回起動時に再確認します。「インストール済み」で確認してください。",
 			startupRepairRefused: "デスクトップアプリが再インストールを拒否しました。「設定 → プラグイン」でインストールできるか確認してください。",
 			startupRepairNotComposed: "ファイルはインストール済みです。デスクトップアプリでプラグインを読み込めませんでした。「インストール済み」で状態を確認してください。",
@@ -12373,6 +12379,27 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					}
 				} catch {}
 			}, [readMarketStatus, applyRepairStatus]);
+			const dismissStartupRepair = async (name, repairId) => {
+				const res = await fetch(api("/dsh-market/startup-repair/dismiss"), {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name,
+						repairId
+					})
+				});
+				if (!res.ok) throw new Error("Could not dismiss startup recovery");
+				const reply = await res.json();
+				const report = reply.startupRepair;
+				if (!reply.ok || !report) throw new Error("Missing startup recovery report");
+				if (!mounted.current) return;
+				if (report.id !== startupRepair?.id) {
+					setStartupRepair((previous) => previous?.id === startupRepair?.id ? report : previous);
+					await refreshRepairStatus();
+					return;
+				}
+				setStartupRepair((previous) => previous?.id === report.id && previous.revision <= report.revision ? report : previous);
+			};
 			const checkingRepair = startupRepair?.checking === true || checkoutRecovery?.checking === true;
 			(0, react.useEffect)(() => {
 				if (!checkingRepair || marketGone) return;
@@ -12919,6 +12946,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				effectiveDisabledSet,
 				favoriteUrlSet,
 				fixEnv,
+				dismissStartupRepair,
 				loadCatalog,
 				readMarketStatus,
 				refreshRepairStatus,
@@ -18624,6 +18652,48 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				case "done": return record.needsRefresh === true ? t("opDoneRefresh") : t("opDone");
 			}
 		}
+		function StartupRepairRow({ entry, t, dismiss }) {
+			const [status, setStatus] = (0, react.useState)("idle");
+			const repairId = entry.state === "abandoned" ? entry.repairId : void 0;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: Market_module_css_default.opRow,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: Market_module_css_default.opMain,
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: Market_module_css_default.opName,
+							title: entry.name,
+							children: entry.name
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: Market_module_css_default.opStatus,
+							children: t(entry.state === "pending" ? repairCauses[entry.cause] ?? "startupRepairUnknown" : repairStates[entry.state])
+						}),
+						entry.state === "pending" && entry.cause !== "version-changed" && entry.cause !== "abandoned" && entry.cause !== "kept-old" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: Market_module_css_default.opStatus,
+							children: t("startupRepairPending")
+						}),
+						status === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							role: "alert",
+							className: `${Market_module_css_default.opStatus} ${Market_module_css_default.opStatusBad}`,
+							children: t("startupRepairClearFailed")
+						})
+					]
+				}), repairId && dismiss && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: Market_module_css_default.opActions,
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						variant: "ghost",
+						size: "sm",
+						disabled: status === "clearing",
+						onClick: () => {
+							setStatus("clearing");
+							dismiss(entry.name, repairId).then(() => setStatus("idle"), () => setStatus("failed"));
+						},
+						children: t("startupRepairClear")
+					})
+				})]
+			});
+		}
 		function OperationsPanel(props) {
 			const { t, records, open, startupRepairEntries = [], checkoutRecoveryEntries = [] } = props;
 			const hasStartupRepair = startupRepairEntries.length > 0;
@@ -18737,27 +18807,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: Market_module_css_default.opRepairTitle,
 								children: t("startupRepairTitle")
-							}), startupRepairEntries.map((entry) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-								className: Market_module_css_default.opRow,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: Market_module_css_default.opMain,
-									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											className: Market_module_css_default.opName,
-											title: entry.name,
-											children: entry.name
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											className: Market_module_css_default.opStatus,
-											children: t(entry.state === "pending" ? repairCauses[entry.cause] ?? "startupRepairUnknown" : repairStates[entry.state])
-										}),
-										entry.state === "pending" && entry.cause !== "version-changed" && entry.cause !== "abandoned" && entry.cause !== "kept-old" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											className: Market_module_css_default.opStatus,
-											children: t("startupRepairPending")
-										})
-									]
-								})
-							}, entry.name))]
+							}), startupRepairEntries.map((entry) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StartupRepairRow, {
+								entry,
+								t,
+								dismiss: props.onDismissStartupRepair
+							}, entry.state === "abandoned" ? entry.repairId ?? entry.name : entry.name))]
 						}),
 						needsCheckoutRecovery && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 							"aria-label": t("checkoutRecoveryTitle"),
@@ -19536,6 +19590,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									describe: describePlugin,
 									records,
 									startupRepairEntries: startupRepair?.entries,
+									onDismissStartupRepair: c.dismissStartupRepair,
 									checkoutRecoveryEntries: checkoutRecovery?.entries,
 									open: operationsOpen,
 									onOpenChange: setOperationsOpen,

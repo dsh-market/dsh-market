@@ -13,7 +13,6 @@ import { admissionFacts, setRequestGateSource, setTrustedHostsSource } from './h
 import { setLauncherInstallAnchorSource } from './dsh-install.ts'
 import { mountMarketRoutes, type HostPluginActivation, type MarketConfig, type MarketHost } from './routes.ts'
 import { installDesktopMarketSettings, installMarketSettings } from './settings.ts'
-import { MAX_AUTO_REPAIR_ATTEMPTS } from './pending-updates.ts'
 import { observeStartupRepair } from './startup-repair-report.ts'
 import type { AgentsServiceLike } from './agents.ts'
 import { modelAccess, registerFindPlugin, setModelAccess, type CommandsServiceLike, type LlmLike, type ModelSelectionLike } from './find-plugin.ts'
@@ -428,17 +427,19 @@ export function apply(ctx: Context, config?: Config): void {
         host.effect(() => {
           const restoreTrustedHosts = useTrustedHosts(ctx)
           const startupRepair = observeStartupRepair(profileName, profileDir(profileName, profileDirectory))
-          const disposeRoutes = mountMarketRoutes(host, { ...resolved, startupRepair: startupRepair.read }, runtime, agentsLookupOf(ctx))
+          const disposeRoutes = mountMarketRoutes(host, {
+            ...resolved, startupRepair: startupRepair.read, dismissStartupRepair: startupRepair.dismiss,
+          }, runtime, agentsLookupOf(ctx))
           let started = false
           const repairTimer = setTimeout(() => {
             started = true
             void runtime.repairPendingUpdates().then(report => {
               startupRepair.finish(report)
-              if (report.reinstalled.length === 0 && report.failed.length === 0) return
-              const abandoned = report.abandoned.length === 0
-                ? ''
-                : `, ${String(report.abandoned.length)} given up on after ${String(MAX_AUTO_REPAIR_ATTEMPTS)} starts — reinstall from Settings → Plugins: ${report.abandoned.join(', ')}`
-              console.warn(`dsh-market: ${String(report.reinstalled.length)} interrupted update(s) reinstalled, ${String(report.failed.length)} still pending${abandoned}`)
+              // Exhausted updates are logged once by the journal and remain visible in Tasks.
+              const pending = report.failed.filter(entry => entry.cause !== 'abandoned').length
+              if (report.reinstalled.length > 0 || pending > 0) {
+                console.warn(`dsh-market: ${String(report.reinstalled.length)} interrupted update(s) reinstalled, ${String(pending)} still pending`)
+              }
             }, () => { startupRepair.finish() })
           }, PENDING_UPDATE_REPAIR_DELAY_MS)
           repairTimer.unref?.()

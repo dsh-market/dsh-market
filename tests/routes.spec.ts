@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dump } from 'js-yaml'
-import { mountMarketRoutes, type MarketHost } from '../src/routes.ts'
+import { mountMarketRoutes, type MarketConfig, type MarketHost } from '../src/routes.ts'
 import { sameOrigin } from '../src/http.ts'
 import { readMarketState, writeMarketState } from '../src/hot.ts'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
@@ -47,7 +47,7 @@ const HOST = '127.0.0.1:3080'
  * Mount the market routes against a stub host. The returned `routes` map is
  * keyed by path so tests can invoke each handler directly.
  */
-function mount(commandRuntime?: PluginCommandRuntime): { host: MarketHost; routes: Map<string, RouteHandler> } {
+function mount(commandRuntime?: PluginCommandRuntime, config: Partial<MarketConfig> = {}): { host: MarketHost; routes: Map<string, RouteHandler> } {
   const routes = new Map<string, RouteHandler>()
   const host: MarketHost = {
     webServer: {
@@ -65,7 +65,7 @@ function mount(commandRuntime?: PluginCommandRuntime): { host: MarketHost; route
   // whatever machine runs the suite. Two tests here put a DIRECTORY at that
   // path on purpose (an unreadable state file), and the probe's write landed
   // in the middle of them — an EEXIST nobody could reproduce locally (#1144).
-  mountMarketRoutes(host, { profile: 'web', region: 'global' }, commandRuntime)
+  mountMarketRoutes(host, { profile: 'web', region: 'global', ...config }, commandRuntime)
   return { host, routes }
 }
 
@@ -846,6 +846,37 @@ describe('GET /dsh-market/backup — a failure says why (#55)', () => {
     const res = await hit(routes, '/dsh-market/backup', { method: 'GET', url: '/dsh-market/backup', host: HOST })
     expect(res.status).toBe(200)
     expect(JSON.parse(res.body).files.length).toBeGreaterThan(0)
+  })
+})
+
+describe('POST /dsh-market/startup-repair/dismiss (#1333)', () => {
+  const path = '/dsh-market/startup-repair/dismiss'
+  const body = { name: '@example/plugin', repairId: 'older-repair' }
+  const report = { id: 'boot', revision: 2, checking: false, entries: [] }
+
+  it('returns the current report after passing the exact record identity to Desktop', async () => {
+    const dismissStartupRepair = vi.fn()
+    const startupRepair = vi.fn(() => report)
+    const desktop = mount(undefined, { startupRepair, dismissStartupRepair }).routes
+    const response = await hit(desktop, path, post(path, body))
+    expect(response.status).toBe(200)
+    expect(response.json()).toEqual({ ok: true, startupRepair: report })
+    expect(dismissStartupRepair).toHaveBeenCalledWith(body.name, body.repairId)
+    expect(dismissStartupRepair).toHaveBeenCalledBefore(startupRepair)
+  })
+
+  it('checks the method, origin, host capability and record identity before dismissal', async () => {
+    const dismissStartupRepair = vi.fn()
+    const desktop = mount(undefined, { startupRepair: () => report, dismissStartupRepair }).routes
+    expect((await hit(routes, path, post(path, body))).status).toBe(404)
+    const get = await hit(desktop, path, { method: 'GET', url: path })
+    expect(get.status).toBe(405)
+    expect(get.headers.allow).toBe('POST')
+    expect((await hit(desktop, path, { ...post(path, body), origin: 'http://other.example' })).status).toBe(403)
+    for (const invalid of [null, { ...body, name: '../plugin' }, { ...body, repairId: ' ' }, { name: body.name }]) {
+      expect((await hit(desktop, path, post(path, invalid))).status).toBe(400)
+    }
+    expect(dismissStartupRepair).not.toHaveBeenCalled()
   })
 })
 

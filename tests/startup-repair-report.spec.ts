@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MAX_AUTO_REPAIR_ATTEMPTS, PendingUpdateJournal, type RepairReport } from '../src/pending-updates.ts'
 import { clearStartupRepairEntry, observeStartupRepair } from '../src/startup-repair-report.ts'
 
 describe('startup repair report', () => {
@@ -74,5 +76,40 @@ describe('startup repair report', () => {
     })
     clearStartupRepairEntry('desktop', directory, 'example')
     expect(active.read().entries).toEqual([{ name: 'other', state: 'pending', cause: 'refused' }])
+  })
+
+  it('keeps a dismissed update out of a late report and leaves its replacement alone', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'dshm-dismiss-'))
+    try {
+      const input = { profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' }
+      const journal = PendingUpdateJournal.forProfile(directory)
+      const old = journal.begin(input)
+      for (let i = 0; i < MAX_AUTO_REPAIR_ATTEMPTS; i++) journal.bump(old.id)
+      const report: RepairReport = { recordIds: new Map([[old.name, old.id]]), reinstalled: [], finished: [], failed: [], abandoned: [] }
+      journal.reportAbandoned(old.id, report)
+      const shown = observeStartupRepair(input.profile, directory)
+      shown.finish(report)
+      expect(shown.read().entries).toEqual([{ name: old.name, state: 'abandoned', repairId: old.id }])
+
+      const saved = readFileSync(journal.file)
+      writeFileSync(journal.file, '{')
+      expect(() => shown.dismiss(old.name, old.id)).toThrow()
+      expect(shown.read().entries).toHaveLength(1)
+      writeFileSync(journal.file, saved)
+
+      const late = observeStartupRepair(input.profile, directory)
+      const pending = observeStartupRepair(input.profile, directory)
+      const fresh = journal.begin(input)
+      const next = observeStartupRepair(input.profile, directory)
+      shown.dismiss(old.name, old.id)
+      late.finish(report)
+      pending.finish({ ...report, abandoned: [], failed: [{ name: old.name, cause: 'refused', reason: 'previous attempt' }] })
+      expect(late.read().entries).toEqual([])
+      expect(journal.list().map(entry => entry.id)).toEqual([fresh.id])
+      next.finish({ recordIds: new Map([[fresh.name, fresh.id]]), reinstalled: [fresh.name], finished: [], failed: [], abandoned: [] })
+      expect(next.read().entries).toEqual([{ name: fresh.name, state: 'reinstalled' }])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })

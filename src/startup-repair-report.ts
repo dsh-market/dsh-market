@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { RepairFailureCause, RepairReport } from './pending-updates.ts'
+import { PendingUpdateJournal, type RepairFailureCause, type RepairReport } from './pending-updates.ts'
 import { NPM_NAME_RE } from './sources.ts'
 
 export type StartupRepairEntry = { name: string } & (
-  | { state: 'reinstalled' | 'verified' | 'abandoned' }
+  | { state: 'reinstalled' | 'verified' }
+  | { state: 'abandoned'; repairId?: string | undefined }
   | { state: 'pending'; cause: RepairFailureCause }
 )
 
@@ -19,6 +20,8 @@ type ProfileReport = {
   id: string
   revision: number
   outstanding: Set<number>
+  /** An older mount can finish reporting this record after the user clears it. */
+  dismissed?: Set<string>
   entries: Map<string, { attempt: number; entry: StartupRepairEntry }>
 }
 
@@ -32,7 +35,7 @@ function entriesOf(report: RepairReport): StartupRepairEntry[] {
     ...report.finished.map(name => ({ name, state: 'verified' as const })),
     ...report.failed.filter(({ name }) => !abandoned.has(name))
       .map(({ name, cause }) => ({ name, cause, state: 'pending' as const })),
-    ...report.abandoned.map(name => ({ name, state: 'abandoned' as const })),
+    ...report.abandoned.map(name => ({ name, state: 'abandoned' as const, repairId: report.recordIds?.get(name) })),
   ].filter(({ name }) => NPM_NAME_RE.test(name))
 }
 
@@ -55,6 +58,7 @@ export function clearStartupRepairEntry(profile: string, directory: string, name
 /** Track what the existing startup repair found, without owning any package writes. */
 export function observeStartupRepair(profile: string, directory: string): {
   read: () => StartupRepairSnapshot
+  dismiss: (name: string, repairId: string) => void
   finish: (report?: RepairReport) => void
 } {
   const global = globalThis as { [REPORTS]?: Map<string, ProfileReport> }
@@ -72,14 +76,25 @@ export function observeStartupRepair(profile: string, directory: string): {
       checking: state.outstanding.size > 0,
       entries: [...state.entries.values()].map(({ entry }) => entry),
     }),
+    dismiss: (name, repairId) => {
+      const shown = state.entries.get(name)?.entry
+      if (shown?.state !== 'abandoned' || shown.repairId !== repairId) return
+      PendingUpdateJournal.forProfile(directory).dismissAbandoned(profile, name, repairId)
+      if (state.outstanding.size > 0) (state.dismissed ??= new Set()).add(repairId)
+      clearStartupRepairEntry(profile, directory, name)
+    },
     finish: report => {
       if (!state.outstanding.delete(attempt)) return
       state.revision += 1
-      if (report === undefined) return
-      for (const entry of entriesOf(report)) {
-        const previous = state.entries.get(entry.name)
-        if (previous === undefined || previous.attempt <= attempt) state.entries.set(entry.name, { attempt, entry })
+      if (report !== undefined) {
+        for (const entry of entriesOf(report)) {
+          const recordId = report.recordIds?.get(entry.name)
+          if (recordId !== undefined && state.dismissed?.has(recordId)) continue
+          const previous = state.entries.get(entry.name)
+          if (previous === undefined || previous.attempt <= attempt) state.entries.set(entry.name, { attempt, entry })
+        }
       }
+      if (state.outstanding.size === 0) state.dismissed?.clear()
     },
   }
 }
