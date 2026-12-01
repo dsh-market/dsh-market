@@ -14,7 +14,7 @@
 
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { catalogFromPackage, fileFromTarball } from '../src/catalog-npm.ts'
+import { catalogFromPackage, fileFromTarball, fileFromTarballAsync } from '../src/catalog-npm.ts'
 
 const CATALOG = { updated: '2026-08-22', count: 1, categories: {}, plugins: [{ name: 'p' }] }
 
@@ -262,5 +262,12 @@ describe('catalogFromPackage', () => {
 
   it('leaves an absolute dist.tarball exactly as the registry wrote it (#1117)', async () => {
     expect(await relativeTarball('https://cdn.example.test/a.tgz')).toBe('https://cdn.example.test/a.tgz')
+  })
+
+  it('decompresses catalog tarballs asynchronously off the main thread (#1338)', async () => {
+    const gz = tarballFixture()
+    const bytes = await fileFromTarballAsync(gz, 'package/plugins.json')
+    expect(bytes?.toString('utf8')).toBe(JSON.stringify(CATALOG))
+    expect(await fileFromTarballAsync(gz, 'package/missing.json')).toBeNull()
   })
 })

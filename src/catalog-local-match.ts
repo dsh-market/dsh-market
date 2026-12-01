@@ -26,13 +26,76 @@ function catalogMatchKeys(url: string): { path: string | null; repo: string | nu
     : { path: `${repo}#path:/${subpath.toLowerCase()}`, repo: null }
 }
 
-function catalogEntryMatchesHints(
-  url: string,
+function catalogKeysMatchHints(
+  keys: { path: string | null; repo: string | null } | undefined,
   hintSet: ReadonlySet<string>,
 ): boolean {
-  const keys = catalogMatchKeys(url)
+  if (keys === undefined) return false
   return (keys.path !== null && hintSet.has(keys.path))
     || (keys.repo !== null && hintSet.has(keys.repo))
+}
+
+interface CatalogMatchIndex<T> {
+  byName: Map<string, T[]>
+  byPath: Map<string, { plugin: T; index: number }>
+  byRepo: Map<string, Array<{ plugin: T; index: number }>>
+  treeRepos: Set<string>
+  keysOf: Map<T, { path: string | null; repo: string | null }>
+}
+
+/**
+ * Inverted index built once per catalog array identity (#1338).
+ *
+ * At 14k+ entries, scanning the whole catalog and running URL regexes per
+ * installed package took O(installed × catalog) on cold render of Installed.
+ * Indexing once per array makes every lookup O(1) while preserving exact
+ * catalog-order tie-breaking.
+ */
+const catalogIndexCache = new WeakMap<object, CatalogMatchIndex<unknown>>()
+
+function indexForCatalog<T extends { name: string; npm?: string | null; url: string }>(
+  plugins: readonly T[],
+): CatalogMatchIndex<T> {
+  const cached = catalogIndexCache.get(plugins)
+  if (cached !== undefined) return cached as CatalogMatchIndex<T>
+  const byName = new Map<string, T[]>()
+  const byPath = new Map<string, { plugin: T; index: number }>()
+  const byRepo = new Map<string, Array<{ plugin: T; index: number }>>()
+  const treeRepos = new Set<string>()
+  const keysOf = new Map<T, { path: string | null; repo: string | null }>()
+  const addName = (key: string, plugin: T): void => {
+    let list = byName.get(key)
+    if (list === undefined) {
+      list = []
+      byName.set(key, list)
+    }
+    list.push(plugin)
+  }
+  for (let i = 0; i < plugins.length; i++) {
+    const plugin = plugins[i]!
+    const lowerName = plugin.name.toLowerCase()
+    addName(lowerName, plugin)
+    if (typeof plugin.npm === 'string') {
+      const lowerNpm = plugin.npm.toLowerCase()
+      if (lowerNpm !== lowerName) addName(lowerNpm, plugin)
+    }
+    const keys = catalogMatchKeys(plugin.url)
+    keysOf.set(plugin, keys)
+    if (keys.path !== null) {
+      if (!byPath.has(keys.path)) byPath.set(keys.path, { plugin, index: i })
+      treeRepos.add(keys.path.slice(0, keys.path.indexOf('#path:/')))
+    } else if (keys.repo !== null) {
+      let list = byRepo.get(keys.repo)
+      if (list === undefined) {
+        list = []
+        byRepo.set(keys.repo, list)
+      }
+      list.push({ plugin, index: i })
+    }
+  }
+  const built: CatalogMatchIndex<T> = { byName, byPath, byRepo, treeRepos, keysOf }
+  catalogIndexCache.set(plugins, built as CatalogMatchIndex<unknown>)
+  return built
 }
 
 /**
@@ -93,53 +156,51 @@ function findCatalogEntryForLocalUncached<T extends { name: string; npm?: string
   identities: readonly string[],
   hints: readonly string[],
 ): T | null {
-  const nameKey = name.toLowerCase()
-  const byName = plugins.filter(plugin =>
-    plugin.name.toLowerCase() === nameKey
-    || (typeof plugin.npm === 'string' && plugin.npm.toLowerCase() === nameKey),
-  )
+  const index = indexForCatalog(plugins)
+  const byName = index.byName.get(name.toLowerCase()) ?? []
   const identitySet = new Set(identities.map(value => value.toLowerCase()))
   const hintSet = new Set(hints.map(value => value.toLowerCase()))
-  const treeRepos = new Set<string>()
-  for (const plugin of plugins) {
-    const keys = catalogMatchKeys(plugin.url)
-    if (keys.path !== null) treeRepos.add(keys.path.slice(0, keys.path.indexOf('#path:/')))
-  }
   if (identitySet.size > 0) {
-    const pathHit = plugins.find(plugin => {
-      const keys = catalogMatchKeys(plugin.url)
-      return keys.path !== null && identitySet.has(keys.path)
-    })
-    if (pathHit !== undefined) return pathHit
-    const rootHit = plugins.find(plugin => {
-      const keys = catalogMatchKeys(plugin.url)
-      if (keys.repo === null || !identitySet.has(keys.repo)) return false
-      return !treeRepos.has(keys.repo) || byName.includes(plugin)
-    })
-    if (rootHit !== undefined) return rootHit
+    let bestPath: { plugin: T; index: number } | undefined
+    for (const id of identitySet) {
+      const hit = index.byPath.get(id)
+      if (hit !== undefined && (bestPath === undefined || hit.index < bestPath.index)) bestPath = hit
+    }
+    if (bestPath !== undefined) return bestPath.plugin
+    const byNameSet = new Set(byName)
+    let bestRoot: { plugin: T; index: number } | undefined
+    for (const id of identitySet) {
+      const candidates = index.byRepo.get(id)
+      if (candidates === undefined) continue
+      const hasTree = index.treeRepos.has(id)
+      for (const candidate of candidates) {
+        if (bestRoot !== undefined && candidate.index >= bestRoot.index) break
+        if (!hasTree || byNameSet.has(candidate.plugin)) {
+          bestRoot = candidate
+          break
+        }
+      }
+    }
+    if (bestRoot !== undefined) return bestRoot.plugin
     return null
   }
   if (byName.length === 1) {
     const only = byName[0]!
-    if (hintSet.size > 0 && !catalogEntryMatchesHints(only.url, hintSet)) return null
+    if (hintSet.size > 0 && !catalogKeysMatchHints(index.keysOf.get(only), hintSet)) return null
     return only
   }
   if (byName.length > 1 && hintSet.size > 0) {
-    const hinted = byName.find(plugin => catalogEntryMatchesHints(plugin.url, hintSet))
+    const hinted = byName.find(plugin => catalogKeysMatchHints(index.keysOf.get(plugin), hintSet))
     if (hinted !== undefined) return hinted
   }
   return null
 }
 
-function catalogEntriesByName<T extends { name: string; npm?: string | null }>(
+function catalogEntriesByName<T extends { name: string; npm?: string | null; url: string }>(
   plugins: readonly T[],
   name: string,
 ): T[] {
-  const nameKey = name.toLowerCase()
-  return plugins.filter(plugin =>
-    plugin.name.toLowerCase() === nameKey
-    || (typeof plugin.npm === 'string' && plugin.npm.toLowerCase() === nameKey),
-  )
+  return indexForCatalog(plugins).byName.get(name.toLowerCase()) ?? []
 }
 
 export type CatalogRestoreReason = 'no-catalog' | 'repo-mismatch'

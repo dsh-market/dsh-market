@@ -3286,9 +3286,72 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				repo: null
 			};
 		}
-		function catalogEntryMatchesHints(url, hintSet) {
-			const keys = catalogMatchKeys(url);
+		function catalogKeysMatchHints(keys, hintSet) {
+			if (keys === void 0) return false;
 			return keys.path !== null && hintSet.has(keys.path) || keys.repo !== null && hintSet.has(keys.repo);
+		}
+		/**
+		* Inverted index built once per catalog array identity (#1338).
+		*
+		* At 14k+ entries, scanning the whole catalog and running URL regexes per
+		* installed package took O(installed × catalog) on cold render of Installed.
+		* Indexing once per array makes every lookup O(1) while preserving exact
+		* catalog-order tie-breaking.
+		*/
+		const catalogIndexCache = /* @__PURE__ */ new WeakMap();
+		function indexForCatalog(plugins) {
+			const cached = catalogIndexCache.get(plugins);
+			if (cached !== void 0) return cached;
+			const byName = /* @__PURE__ */ new Map();
+			const byPath = /* @__PURE__ */ new Map();
+			const byRepo = /* @__PURE__ */ new Map();
+			const treeRepos = /* @__PURE__ */ new Set();
+			const keysOf = /* @__PURE__ */ new Map();
+			const addName = (key, plugin) => {
+				let list = byName.get(key);
+				if (list === void 0) {
+					list = [];
+					byName.set(key, list);
+				}
+				list.push(plugin);
+			};
+			for (let i = 0; i < plugins.length; i++) {
+				const plugin = plugins[i];
+				const lowerName = plugin.name.toLowerCase();
+				addName(lowerName, plugin);
+				if (typeof plugin.npm === "string") {
+					const lowerNpm = plugin.npm.toLowerCase();
+					if (lowerNpm !== lowerName) addName(lowerNpm, plugin);
+				}
+				const keys = catalogMatchKeys(plugin.url);
+				keysOf.set(plugin, keys);
+				if (keys.path !== null) {
+					if (!byPath.has(keys.path)) byPath.set(keys.path, {
+						plugin,
+						index: i
+					});
+					treeRepos.add(keys.path.slice(0, keys.path.indexOf("#path:/")));
+				} else if (keys.repo !== null) {
+					let list = byRepo.get(keys.repo);
+					if (list === void 0) {
+						list = [];
+						byRepo.set(keys.repo, list);
+					}
+					list.push({
+						plugin,
+						index: i
+					});
+				}
+			}
+			const built = {
+				byName,
+				byPath,
+				byRepo,
+				treeRepos,
+				keysOf
+			};
+			catalogIndexCache.set(plugins, built);
+			return built;
 		}
 		/**
 		* The catalog entry a locally linked / file: install should restore to.
@@ -3339,43 +3402,47 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return result;
 		}
 		function findCatalogEntryForLocalUncached(plugins, name, identities, hints) {
-			const nameKey = name.toLowerCase();
-			const byName = plugins.filter((plugin) => plugin.name.toLowerCase() === nameKey || typeof plugin.npm === "string" && plugin.npm.toLowerCase() === nameKey);
+			const index = indexForCatalog(plugins);
+			const byName = index.byName.get(name.toLowerCase()) ?? [];
 			const identitySet = new Set(identities.map((value) => value.toLowerCase()));
 			const hintSet = new Set(hints.map((value) => value.toLowerCase()));
-			const treeRepos = /* @__PURE__ */ new Set();
-			for (const plugin of plugins) {
-				const keys = catalogMatchKeys(plugin.url);
-				if (keys.path !== null) treeRepos.add(keys.path.slice(0, keys.path.indexOf("#path:/")));
-			}
 			if (identitySet.size > 0) {
-				const pathHit = plugins.find((plugin) => {
-					const keys = catalogMatchKeys(plugin.url);
-					return keys.path !== null && identitySet.has(keys.path);
-				});
-				if (pathHit !== void 0) return pathHit;
-				const rootHit = plugins.find((plugin) => {
-					const keys = catalogMatchKeys(plugin.url);
-					if (keys.repo === null || !identitySet.has(keys.repo)) return false;
-					return !treeRepos.has(keys.repo) || byName.includes(plugin);
-				});
-				if (rootHit !== void 0) return rootHit;
+				let bestPath;
+				for (const id of identitySet) {
+					const hit = index.byPath.get(id);
+					if (hit !== void 0 && (bestPath === void 0 || hit.index < bestPath.index)) bestPath = hit;
+				}
+				if (bestPath !== void 0) return bestPath.plugin;
+				const byNameSet = new Set(byName);
+				let bestRoot;
+				for (const id of identitySet) {
+					const candidates = index.byRepo.get(id);
+					if (candidates === void 0) continue;
+					const hasTree = index.treeRepos.has(id);
+					for (const candidate of candidates) {
+						if (bestRoot !== void 0 && candidate.index >= bestRoot.index) break;
+						if (!hasTree || byNameSet.has(candidate.plugin)) {
+							bestRoot = candidate;
+							break;
+						}
+					}
+				}
+				if (bestRoot !== void 0) return bestRoot.plugin;
 				return null;
 			}
 			if (byName.length === 1) {
 				const only = byName[0];
-				if (hintSet.size > 0 && !catalogEntryMatchesHints(only.url, hintSet)) return null;
+				if (hintSet.size > 0 && !catalogKeysMatchHints(index.keysOf.get(only), hintSet)) return null;
 				return only;
 			}
 			if (byName.length > 1 && hintSet.size > 0) {
-				const hinted = byName.find((plugin) => catalogEntryMatchesHints(plugin.url, hintSet));
+				const hinted = byName.find((plugin) => catalogKeysMatchHints(index.keysOf.get(plugin), hintSet));
 				if (hinted !== void 0) return hinted;
 			}
 			return null;
 		}
 		function catalogEntriesByName(plugins, name) {
-			const nameKey = name.toLowerCase();
-			return plugins.filter((plugin) => plugin.name.toLowerCase() === nameKey || typeof plugin.npm === "string" && plugin.npm.toLowerCase() === nameKey);
+			return indexForCatalog(plugins).byName.get(name.toLowerCase()) ?? [];
 		}
 		/**
 		* Why a local restore was blocked, when findCatalogEntryForLocal returned

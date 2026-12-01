@@ -19,10 +19,13 @@
  * its own host in that field.
  */
 
-import { gunzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { gunzip, gunzipSync } from 'node:zlib'
 import { fetchBodyWhileProgressing } from './body-progress.ts'
 import { marketFetch } from './net.ts'
 import { registryFor } from './npmrc.ts'
+
+const gunzipAsync = promisify(gunzip)
 
 /** Long enough for a multi-megabyte tarball on a slow link, short enough to fall back. */
 const TIMEOUT_MS = 20_000
@@ -70,14 +73,7 @@ const SIZE_LENGTH = 12
 const TYPE_OFFSET = 156
 const BLOCK = 512
 
-/**
- * One file's bytes from a gzipped tar, or null when it is not in there.
- *
- * @param gz - the gzipped tarball.
- * @param wanted - the exact entry name, npm-style (`package/plugins.json`).
- */
-export function fileFromTarball(gz: Buffer, wanted: string): Buffer | null {
-  const buf = gunzipSync(gz)
+function extractFileFromTar(buf: Buffer, wanted: string): Buffer | null {
   let offset = 0
   while (offset + BLOCK <= buf.length) {
     const name = buf.toString('utf8', offset + NAME_OFFSET, offset + NAME_OFFSET + NAME_LENGTH).replace(/\0.*$/s, '')
@@ -96,6 +92,24 @@ export function fileFromTarball(gz: Buffer, wanted: string): Buffer | null {
     offset += Math.ceil(size / BLOCK) * BLOCK
   }
   return null
+}
+
+/**
+ * One file's bytes from a gzipped tar, or null when it is not in there.
+ *
+ * @param gz - the gzipped tarball.
+ * @param wanted - the exact entry name, npm-style (`package/plugins.json`).
+ */
+export function fileFromTarball(gz: Buffer, wanted: string): Buffer | null {
+  return extractFileFromTar(gunzipSync(gz), wanted)
+}
+
+/**
+ * Async variant that decompresses on libuv's worker pool so a multi-megabyte
+ * catalog tarball does not stall the host Node event loop (#1338).
+ */
+export async function fileFromTarballAsync(gz: Buffer, wanted: string): Promise<Buffer | null> {
+  return extractFileFromTar(await gunzipAsync(gz), wanted)
 }
 
 /** What a registry says about a package's newest release. */
@@ -149,7 +163,7 @@ export async function catalogFromPackage(
   // the ceiling while bytes were still arriving, and the catalog fell through
   // to a source that took longer still. TIMEOUT_MS still bounds the wait for
   // the response to start, the one thing a fixed timer is good at.
-  const bytes = fileFromTarball(Buffer.from(
+  const bytes = await fileFromTarballAsync(Buffer.from(
     await fetchBodyWhileProgressing(marketFetch, absoluteTarballUrl(tarball, registry), `${pkg} tarball`),
   ), file)
   if (bytes === null) throw new Error(`${pkg}@${version} carries no ${file}`)
@@ -183,7 +197,7 @@ export async function packageFileFromRegistry(base: string, pkg: string, file: s
     if (tarball === null) return null
     const tarRes = await marketFetch(absoluteTarballUrl(tarball, registry), { signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!tarRes.ok) return null
-    return fileFromTarball(Buffer.from(await tarRes.arrayBuffer()), file)
+    return await fileFromTarballAsync(Buffer.from(await tarRes.arrayBuffer()), file)
   } catch {
     return null
   }

@@ -259,6 +259,18 @@ describe('findCatalogEntryForLocal', () => {
       .toBe('https://github.com/ximengxiaolan/dsh-vision-bridge')
   })
 
+  it('preserves catalog-order tie-breaking across multiple identities when indexed (#1338)', () => {
+    const catalog = [
+      { name: 'first', npm: 'first', url: 'https://github.com/a/first' },
+      { name: 'second', npm: 'second', url: 'https://github.com/b/second' },
+      { name: 'mono-first', npm: null, url: 'https://github.com/m/mono/tree/main/pkgs/one' },
+      { name: 'mono-second', npm: null, url: 'https://github.com/m/mono/tree/main/pkgs/two' },
+    ]
+    // Reverse identity order must still pick the earlier catalog row.
+    expect(findCatalogEntryForLocal(catalog, 'x', ['b/second', 'a/first'])?.name).toBe('first')
+    expect(findCatalogEntryForLocal(catalog, 'x', ['m/mono#path:/pkgs/two', 'm/mono#path:/pkgs/one'])?.name).toBe('mono-first')
+  })
+
   it('resolveCatalogRestore distinguishes missing catalog rows from repo mismatch', () => {
     const plugins = [
       { name: 'dsh-humanizer', npm: 'dsh-humanizer', url: 'https://github.com/lynote-ai/dsh-humanizer' },
