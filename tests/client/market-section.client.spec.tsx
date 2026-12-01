@@ -17,6 +17,7 @@ import css from '../../src/client/Market.module.css'
 import { DISMISSED_HOST_STORAGE_KEY, resetDismissedHostCache } from '../../src/client/dismissed-host.ts'
 import { downloadStatsText } from '../../src/client/download-stats.ts'
 import { FindResultView } from '../../src/client/FindPluginCard.tsx'
+import { CardShot, ScreenshotStrip, ThemeCover } from '../../src/client/MarketImages.tsx'
 import { createHostNavigation } from '../../src/client/host-navigation.ts'
 import { OperationsPanel } from '../../src/client/OperationsPanel.tsx'
 import { SEARCH_DELAY_MS } from '../../src/client/SearchInput.tsx'
@@ -3329,6 +3330,72 @@ describe('MarketSection (jsdom)', () => {
     const second = render(<GithubRoutedImg src={src} alt="shot" />)
     img = second.container.querySelector('img')!
     expect(img.src).toContain(`https://good.example/${src}`)
+  })
+
+  it.each([['card', CardShot], ['install dialog', ScreenshotStrip], ['theme cover', ThemeCover]] as const)(
+    'tries the configured raw routes before hiding a failed %s thumbnail (#1338)', async (_label, Surface) => {
+      const proxy = 'https://gh-proxy.example'
+      setGithubRoutes({ raw: [proxy, null] })
+      const original = 'https://raw.githubusercontent.com/alice/dsh-loop/main/demo.gif'
+      const plugin = { ...REGISTRY.plugins[0]!, screenshots: [original] }
+      const onOpen = vi.fn()
+      const { container } = render(<Surface plugin={plugin} onOpen={onOpen} t={props().t} />)
+      const image = () => container.querySelector('img')
+      await waitFor(() => expect(image()?.src).toContain('images.weserv.nl'))
+      expect(new URL(image()!.src).searchParams.get('n')).toBe('-1')
+      fireEvent.error(image()!)
+      expect(image()?.src).toBe(`${proxy}/${original}`)
+      fireEvent.click(image()!)
+      expect(onOpen).toHaveBeenCalledWith([original], 0)
+      fireEvent.error(image()!)
+      expect(image()?.src).toBe(original)
+      fireEvent.error(image()!)
+      expect(image()).toBeNull()
+    },
+  )
+
+  it('keeps a private thumbnail on its own host even after a load error (#1338)', () => {
+    setGithubRoutes({ raw: ['https://gh-proxy.example', null] })
+    const original = 'https://img.acme.internal/preview.png'
+    const plugin = { ...REGISTRY.plugins[0]!, source: { id: 'acme', label: { en: 'Acme', zh: 'Acme' } }, screenshots: [original] }
+    const { container } = render(<CardShot plugin={plugin} onOpen={vi.fn()} />)
+    const img = container.querySelector('img')!
+    expect(img.src).toBe(original)
+    fireEvent.error(img)
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('honors route and external-image policy changes between thumbnail retries (#1338)', () => {
+    const first = 'https://first.example'
+    const replacement = 'https://replacement.example'
+    setGithubRoutes({ raw: [first, 'https://obsolete.example', null] })
+    const original = 'https://raw.githubusercontent.com/alice/dsh-loop/main/demo.png'
+    const plugin = { ...REGISTRY.plugins[0]!, screenshots: [original] }
+    const { container } = render(<CardShot plugin={plugin} onOpen={vi.fn()} />)
+    const image = () => container.querySelector('img')
+    fireEvent.error(image()!)
+    expect(image()?.src).toBe(`${first}/${original}`)
+    setGithubRoutes({ raw: [replacement, null] })
+    fireEvent.error(image()!)
+    expect(image()?.src).toBe(`${replacement}/${original}`)
+    try {
+      setOrgPolicy({ externalImages: false })
+      fireEvent.error(image()!)
+      expect(image()).toBeNull()
+    } finally {
+      setOrgPolicy(null)
+    }
+  })
+
+  it('keeps the default direct-only route from retrying full-size catalog images (#1338)', () => {
+    setGithubRoutes({ raw: [null] })
+    const original = 'https://raw.githubusercontent.com/alice/dsh-loop/main/demo.png'
+    const plugin = { ...REGISTRY.plugins[0]!, screenshots: [original] }
+    const { container } = render(<CardShot plugin={plugin} onOpen={vi.fn()} />)
+    const img = container.querySelector('img')!
+    expect(img.src).toContain('images.weserv.nl')
+    fireEvent.error(img)
+    expect(container.querySelector('img')).toBeNull()
   })
 
   it('routes the declared icon through raw candidates instead of connecting directly (#1078)', () => {
@@ -9524,6 +9591,47 @@ describe('per-tab search boxes', () => {
     expect(source).toMatch(/useNearViewport<HTMLButtonElement>\(THEME_COVER_ROOT_MARGIN\)/)
     expect(source).toMatch(/thumbUrl\(src, THEME_COVER_HEIGHT, \{ webp: true \}\)/)
     expect(source).toMatch(/const THEME_PREVIEW_PROBE_LIMIT = 3/)
+  })
+
+  it('uses the raw mirror for README geometry within the original probe deadline (#1338)', async () => {
+    vi.useFakeTimers()
+    try {
+      const proxy = 'https://gh-proxy.example'
+      setGithubRoutes({ raw: [proxy, null] })
+      const original = 'https://raw.githubusercontent.com/carol/whale-skin/HEAD/docs/theme-preview.png'
+      const readme = '## Screenshots\n![Theme preview](docs/theme-preview.png)\n![Other screenshot](docs/other.png)'
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(readme)))
+      const attempts: string[] = []
+      class ProbeImage {
+        naturalWidth = 400
+        naturalHeight = 240
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(url: string) {
+          attempts.push(url)
+          if (new URL(url).hostname === 'images.weserv.nl') {
+            window.setTimeout(() => this.onerror?.(), 5_500)
+          } else if (url === `${proxy}/${original}`) {
+            queueMicrotask(() => this.onload?.())
+          }
+          // The second mirror image never responds.
+        }
+      }
+      vi.stubGlobal('Image', ProbeImage)
+      const onOpen = vi.fn()
+      render(<ThemeCover plugin={REGISTRY.plugins[2]!} onOpen={onOpen} t={props().t} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(attempts.map(url => new URL(url).searchParams.get('h'))).toEqual(['240', '240'])
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_500) })
+      expect(attempts).toContain(`${proxy}/${original}`)
+      expect(screen.getByText(en.themePreviewLoading)).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      const cover = screen.getByRole('button', { name: `${en.themePreview} whale-skin` })
+      fireEvent.click(cover)
+      expect(onOpen).toHaveBeenCalledWith([original], 0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('fills a missing theme cover from README and chooses the complete landscape screenshot', async () => {

@@ -2,7 +2,7 @@
  * Images and previews: the github-routed <img>, owner avatars, screenshot strips and the measured theme-cover previews.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ImgHTMLAttributes } from 'react'
 import {
   avatarColor,
   githubRouteCandidates,
@@ -17,12 +17,13 @@ import {
   resetScreenshotsCache,
   safeIcon,
   safeScreenshots,
+  type ClientGithubRouteCandidate,
   type ScreenshotCandidate,
   type ScreenshotMeasurement,
   type Translate,
 } from './market-data.ts'
 import css from './Market.module.css'
-import { orgPolicy } from './org-policy.ts'
+import { imageAllowed, orgPolicy } from './org-policy.ts'
 import { DiscoveryScan } from './discovery-scan.ts'
 import { IconLoadingOutline16, IconSearchOutline16, IconSparkle16 } from './icons.ts'
 
@@ -133,21 +134,18 @@ export function ScreenshotStrip({ plugin, onOpen }: { plugin: RegistryPlugin; on
     pluginScreenshots(plugin).then((list) => { if (live) setShots(list) })
     return () => { live = false }
   }, [plugin])
-  const visible = shots.filter(src => !broken.includes(src))
+  const visible = shots.filter(src => imageAllowed(src) && !broken.includes(src))
   if (visible.length === 0) return null
   return (
     <div className={css.shots}>
       {visible.map((src, i) => (
-        <img
+        <Thumbnail
           key={src}
+          original={src}
           className={css.shot}
           src={thumbUrl(src, 300)}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
           onClick={() => onOpen(visible, i)}
-          onError={() => setBroken(prev => prev.includes(src) ? prev : prev.concat(src))}
+          onUnavailable={() => setBroken(prev => prev.includes(src) ? prev : prev.concat(src))}
         />
       ))}
     </div>
@@ -199,7 +197,7 @@ function thumbUrl(src: string, height: number, options: { webp?: boolean } = {})
   // An image on the organization's own host is never handed to a public resizing
   // service: that would tell a third party an internal address, and the service
   // could not reach it anyway.
-  if (!isPublicImageHost(src)) return src
+  if (!orgPolicy().externalImages || !isPublicImageHost(src)) return src
   // The resizer stays in every region, including China.
   //
   // It was briefly bypassed there on the assumption that a service in the
@@ -232,6 +230,35 @@ function thumbUrl(src: string, height: number, options: { webp?: boolean } = {})
     url = `${url}&n=-1&output=webp&errorredirect=${encodeURIComponent(still)}`
   }
   return url
+}
+
+/** Consult the current routes on each error; another image may have learned a new winner. */
+function nextThumbnailRoute(original: string, tried: ClientGithubRouteCandidate[]): ClientGithubRouteCandidate | undefined {
+  if (!orgPolicy().externalImages || !isPublicImageHost(original)) return undefined
+  const routes = githubRouteCandidates('raw', original)
+  // Without a configured proxy, keep the existing resize-only bandwidth budget.
+  if (!routes.some(route => route.proxy !== null)) return undefined
+  return routes.find(route => !tried.some(previous => previous.url === route.url))
+}
+
+function Thumbnail({ original, src, onUnavailable, ...props }: {
+  original: string
+  src: string | undefined
+  onUnavailable: () => void
+} & Pick<ImgHTMLAttributes<HTMLImageElement>, 'className' | 'fetchPriority' | 'onClick'>) {
+  const [tried, setTried] = useState<ClientGithubRouteCandidate[]>([])
+  const route = tried.at(-1)
+  return (
+    <img {...props} src={src === undefined ? undefined : route?.url ?? src} alt=""
+      loading="lazy" decoding="async" referrerPolicy="no-referrer"
+      onLoad={() => { if (route !== undefined) rememberGithubRoute('raw', route.proxy) }}
+      onError={() => {
+        const next = nextThumbnailRoute(original, tried)
+        if (next !== undefined) setTried([...tried, next])
+        else onUnavailable()
+      }}
+    />
+  )
 }
 
 /**
@@ -295,17 +322,14 @@ export function CardShot({ plugin, onOpen }: { plugin: RegistryPlugin; onOpen: (
   return (
     <div ref={setStripRef} className={css.cardShots}>
       {visible.map((src, i) => (
-        <img
+        <Thumbnail
           key={src}
+          original={src}
           className={css.cardShot}
           src={near ? thumbUrl(src, 200) : undefined}
-          alt=""
-          loading="lazy"
-          decoding="async"
           fetchPriority="low"
-          referrerPolicy="no-referrer"
           onClick={(e) => { e.stopPropagation(); onOpen(visible, i) }}
-          onError={() => setBroken(prev => prev.includes(src) ? prev : prev.concat(src))}
+          onUnavailable={() => setBroken(prev => prev.includes(src) ? prev : prev.concat(src))}
         />
       ))}
     </div>
@@ -314,13 +338,14 @@ export function CardShot({ plugin, onOpen }: { plugin: RegistryPlugin; onOpen: (
 
 /**
  * Read dimensions through the same low-resolution, no-upscale route used by
- * card thumbnails. Large originals therefore stay off the wire, while a
- * genuinely tiny image remains tiny and can be rejected by the scorer.
+ * card thumbnails, including their regional fallback if resizing fails.
+ * Every route for one probe shares the same six-second deadline.
  */
 function measureThemeCandidates(candidates: ScreenshotCandidate[]): Promise<ScreenshotMeasurement[]> {
   if (typeof Image === 'undefined') return Promise.resolve([])
   const measureBatch = (batch: ScreenshotCandidate[]): Promise<ScreenshotMeasurement[]> =>
     Promise.all(batch.map(candidate => new Promise<ScreenshotMeasurement | null>((resolve) => {
+      if (!imageAllowed(candidate.src)) { resolve(null); return }
       const probe = new Image()
       let settled = false
       const finish = (measurement: ScreenshotMeasurement | null) => {
@@ -333,7 +358,15 @@ function measureThemeCandidates(candidates: ScreenshotCandidate[]): Promise<Scre
       }
       const timer = window.setTimeout(() => finish(null), 6_000)
       probe.onload = () => finish({ src: candidate.src, width: probe.naturalWidth, height: probe.naturalHeight })
-      probe.onerror = () => finish(null)
+      const tried: ClientGithubRouteCandidate[] = []
+      probe.onerror = () => {
+        const next = nextThumbnailRoute(candidate.src, tried)
+        if (next === undefined) finish(null)
+        else {
+          tried.push(next)
+          probe.src = next.url
+        }
+      }
       probe.referrerPolicy = 'no-referrer'
       probe.decoding = 'async'
       probe.src = thumbUrl(candidate.src, 240)
@@ -418,7 +451,7 @@ export function ThemeCover({ plugin, onOpen, t }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curatedKey, near, plugin.url])
   const shots = curated.length > 0 ? curated : fallback.shots
-  const visible = shots.filter(src => !broken.includes(src))
+  const visible = shots.filter(src => imageAllowed(src) && !broken.includes(src))
   const name = pluginName(plugin.name, plugin.npm)
 
   if (visible.length === 0) {
@@ -447,14 +480,12 @@ export function ThemeCover({ plugin, onOpen, t }: {
       aria-label={`${t('themePreview')} ${name}`}
       onClick={() => onOpen(visible, 0)}
     >
-      <img
+      <Thumbnail
+        key={src}
+        original={src}
         src={near ? thumbUrl(src, THEME_COVER_HEIGHT, { webp: true }) : undefined}
-        alt=""
-        loading="lazy"
-        decoding="async"
         fetchPriority="low"
-        referrerPolicy="no-referrer"
-        onError={() => setBroken(prev => prev.includes(src) ? prev : prev.concat(src))}
+        onUnavailable={() => setBroken(prev => prev.includes(src) ? prev : prev.concat(src))}
       />
       <span className={css.themePreviewAction}>
         <IconSearchOutline16 size={14} />
