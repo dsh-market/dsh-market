@@ -64,6 +64,7 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: the official desktop branch drive
         // installs it fine and the host cannot load it, so the install fails
         // AFTER the old version was taken out.
         { dir: 'fixture-a', version: '1.2.0', manifest: { dsh: { bundle: { patch: './missing.patch.yml' } } } },
+        { dir: 'fixture-a', version: '1.2.5' },
       ],
     })
     base = scaffold.baseUrl
@@ -139,6 +140,12 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: the official desktop branch drive
       expect(log).toContain('adopted instead of mounting a second copy')
       expect(log).not.toMatch(/hot.?mount(ed)? (failed|retained)/i)
     }
+    if (mode === 'restart') {
+      // Start the update sequence from a profile that already contains the
+      // enabled bundle, with no pending watcher event from a fresh install.
+      await scaffold.restart()
+      expect(await waitFor(runningVersion, value => value === '1.0.0', 'the installed build after restart')).toBe('1.0.0')
+    }
   })
 
   it.skipIf(mode === 'settings')('updates the installed version and activates it live on hosts that support it', async () => {
@@ -165,29 +172,19 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: the official desktop branch drive
     expect(await waitFor(runningVersion, value => value === expected, 'the running build')).toBe(expected)
   })
 
-  it.skipIf(mode === 'settings')('keeps a plugin switched off through an update and loads it when switched on', async () => {
-    // The market's own switch (patch rows + its state file) and the host's
-    // swap both act on the same plugin: if the host's reinstall brought the
-    // old rows back, the plugin would come up on its own after an update.
-    const toggle = async (enabled: boolean): Promise<void> => {
-      const response = await post('/dsh-market/toggle', { name: A, enabled })
-      expect(response.status, await response.clone().text()).toBe(200)
-    }
-    await toggle(false)
-    await waitFor(runningVersion, value => value === null, 'the plugin stopping')
+  it.skipIf(mode === 'settings')('puts the old version back, and says so, when the new one cannot start', async () => {
+    // Stage a second valid update without changing the enabled state. Older
+    // hosts can still have a delayed patch-file watcher after a toggle. Letting
+    // it recompose during the broken install would test that separate host
+    // race rather than the ordinary failed-update rollback.
     scaffold.publish(A, '1.1.5')
-    const response = await post('/dsh-market/update', { name: A })
-    expect(response.status, await response.clone().text()).toBe(200)
+    const second = await post('/dsh-market/update', { name: A })
+    expect(second.status, await second.clone().text()).toBe(200)
     await settle()
     expect(diskVersion()).toBe('1.1.5')
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    expect(runningVersion(), 'an update must not switch a plugin back on').toBeNull()
-    await toggle(true)
     const expected = mode === 'restart' ? '1.0.0' : '1.1.5'
-    expect(await waitFor(runningVersion, value => value === expected, 'the enabled build starting')).toBe(expected)
-  })
+    expect(await waitFor(runningVersion, value => value === expected, 'the second update')).toBe(expected)
 
-  it.skipIf(mode === 'settings')('puts the old version back, and says so, when the new one cannot start', async () => {
     scaffold.publish(A, '1.2.0')
     const response = await post('/dsh-market/update', { name: A })
     const body = await response.text()
@@ -215,6 +212,28 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: the official desktop branch drive
       expect(body).toContain('旧版本已经装回')
       expect(body).toContain('The old version was put back')
     }
+  })
+
+  it.skipIf(mode === 'settings')('keeps a plugin switched off through an update and loads it when switched on', async () => {
+    // Test the switch after the rollback scenario. The market's patch rows
+    // and the host's swap both act on the same plugin: a reinstall that
+    // brought back the old rows would start the plugin without permission.
+    const toggle = async (enabled: boolean): Promise<void> => {
+      const response = await post('/dsh-market/toggle', { name: A, enabled })
+      expect(response.status, await response.clone().text()).toBe(200)
+    }
+    await toggle(false)
+    await waitFor(runningVersion, value => value === null, 'the plugin stopping')
+    scaffold.publish(A, '1.2.5')
+    const response = await post('/dsh-market/update', { name: A })
+    expect(response.status, await response.clone().text()).toBe(200)
+    await settle()
+    expect(diskVersion()).toBe('1.2.5')
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    expect(runningVersion(), 'an update must not switch a plugin back on').toBeNull()
+    await toggle(true)
+    const expected = mode === 'restart' ? '1.1.5' : '1.2.5'
+    expect(await waitFor(runningVersion, value => value === expected, 'the enabled build starting')).toBe(expected)
   })
 })
 
