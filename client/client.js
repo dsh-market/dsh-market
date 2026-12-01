@@ -8701,19 +8701,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					live = false;
 				};
 			}, [plugin]);
-			const visible = shots.filter((src) => !broken.includes(src));
+			const visible = shots.filter((src) => imageAllowed(src) && !broken.includes(src));
 			if (visible.length === 0) return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: Market_module_css_default.shots,
-				children: visible.map((src, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+				children: visible.map((src, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Thumbnail, {
+					original: src,
 					className: Market_module_css_default.shot,
 					src: thumbUrl(src, 300),
-					alt: "",
-					loading: "lazy",
-					decoding: "async",
-					referrerPolicy: "no-referrer",
 					onClick: () => onOpen(visible, i),
-					onError: () => setBroken((prev) => prev.includes(src) ? prev : prev.concat(src))
+					onUnavailable: () => setBroken((prev) => prev.includes(src) ? prev : prev.concat(src))
 				}, src))
 			});
 		}
@@ -8764,7 +8761,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* share a cache entry with the full-size open anyway.
 		*/
 		function thumbUrl(src, height, options = {}) {
-			if (!isPublicImageHost(src)) return src;
+			if (!orgPolicy().externalImages || !isPublicImageHost(src)) return src;
 			let url = `https://images.weserv.nl/?url=${encodeURIComponent(src.replace(/^https?:\/\//, ""))}&h=${String(height)}&fit=inside&we=1`;
 			if (options.webp === true && /\.(?:png|jpe?g|webp)(?:$|[?#])/iu.test(src)) url += "&output=webp";
 			else if (/\.gif(?:$|[?#])/iu.test(src)) {
@@ -8772,6 +8769,33 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				url = `${url}&n=-1&output=webp&errorredirect=${encodeURIComponent(still)}`;
 			}
 			return url;
+		}
+		/** Consult the current routes on each error; another image may have learned a new winner. */
+		function nextThumbnailRoute(original, tried) {
+			if (!orgPolicy().externalImages || !isPublicImageHost(original)) return void 0;
+			const routes = githubRouteCandidates("raw", original);
+			if (!routes.some((route) => route.proxy !== null)) return void 0;
+			return routes.find((route) => !tried.some((previous) => previous.url === route.url));
+		}
+		function Thumbnail({ original, src, onUnavailable, ...props }) {
+			const [tried, setTried] = (0, react.useState)([]);
+			const route = tried.at(-1);
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+				...props,
+				src: src === void 0 ? void 0 : route?.url ?? src,
+				alt: "",
+				loading: "lazy",
+				decoding: "async",
+				referrerPolicy: "no-referrer",
+				onLoad: () => {
+					if (route !== void 0) rememberGithubRoute("raw", route.proxy);
+				},
+				onError: () => {
+					const next = nextThumbnailRoute(original, tried);
+					if (next !== void 0) setTried([...tried, next]);
+					else onUnavailable();
+				}
+			});
 		}
 		/**
 		* True once the wrapped element has scrolled within `rootMargin` of the
@@ -8836,30 +8860,31 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				ref: setStripRef,
 				className: Market_module_css_default.cardShots,
-				children: visible.map((src, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+				children: visible.map((src, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Thumbnail, {
+					original: src,
 					className: Market_module_css_default.cardShot,
 					src: near ? thumbUrl(src, 200) : void 0,
-					alt: "",
-					loading: "lazy",
-					decoding: "async",
 					fetchPriority: "low",
-					referrerPolicy: "no-referrer",
 					onClick: (e) => {
 						e.stopPropagation();
 						onOpen(visible, i);
 					},
-					onError: () => setBroken((prev) => prev.includes(src) ? prev : prev.concat(src))
+					onUnavailable: () => setBroken((prev) => prev.includes(src) ? prev : prev.concat(src))
 				}, src))
 			});
 		}
 		/**
 		* Read dimensions through the same low-resolution, no-upscale route used by
-		* card thumbnails. Large originals therefore stay off the wire, while a
-		* genuinely tiny image remains tiny and can be rejected by the scorer.
+		* card thumbnails, including their regional fallback if resizing fails.
+		* Every route for one probe shares the same six-second deadline.
 		*/
 		function measureThemeCandidates(candidates) {
 			if (typeof Image === "undefined") return Promise.resolve([]);
 			const measureBatch = (batch) => Promise.all(batch.map((candidate) => new Promise((resolve) => {
+				if (!imageAllowed(candidate.src)) {
+					resolve(null);
+					return;
+				}
 				const probe = new Image();
 				let settled = false;
 				const finish = (measurement) => {
@@ -8876,7 +8901,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					width: probe.naturalWidth,
 					height: probe.naturalHeight
 				});
-				probe.onerror = () => finish(null);
+				const tried = [];
+				probe.onerror = () => {
+					const next = nextThumbnailRoute(candidate.src, tried);
+					if (next === void 0) finish(null);
+					else {
+						tried.push(next);
+						probe.src = next.url;
+					}
+				};
 				probe.referrerPolicy = "no-referrer";
 				probe.decoding = "async";
 				probe.src = thumbUrl(candidate.src, 240);
@@ -8966,7 +8999,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				near,
 				plugin.url
 			]);
-			const visible = (curated.length > 0 ? curated : fallback.shots).filter((src) => !broken.includes(src));
+			const visible = (curated.length > 0 ? curated : fallback.shots).filter((src) => imageAllowed(src) && !broken.includes(src));
 			const name = pluginName(plugin.name, plugin.npm);
 			if (visible.length === 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 				ref: setCoverRef,
@@ -8987,15 +9020,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				"aria-label": `${t("themePreview")} ${name}`,
 				onClick: () => onOpen(visible, 0),
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Thumbnail, {
+						original: src,
 						src: near ? thumbUrl(src, THEME_COVER_HEIGHT, { webp: true }) : void 0,
-						alt: "",
-						loading: "lazy",
-						decoding: "async",
 						fetchPriority: "low",
-						referrerPolicy: "no-referrer",
-						onError: () => setBroken((prev) => prev.includes(src) ? prev : prev.concat(src))
-					}),
+						onUnavailable: () => setBroken((prev) => prev.includes(src) ? prev : prev.concat(src))
+					}, src),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: Market_module_css_default.themePreviewAction,
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconSearchOutline16, { size: 14 }), t("themePreview")]
