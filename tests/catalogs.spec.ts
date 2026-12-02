@@ -408,6 +408,63 @@ describe('reading one source', () => {
     expect(loopRes.info.error).toMatchObject({ code: 'http' })
     expect(calls.length).toBeLessThanOrEqual(11)
     expect(calls.slice(1).every(call => call.headers['X-API-Key'] === undefined)).toBe(true)
+
+    // 5. Non-http(s) redirect targets (e.g. file://) are rejected without following.
+    routedFetch({
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'file:///etc/passwd' } }),
+    })
+    const fileRes = await loadExtra({ ...sameOriginSource, id: 'acme-file-redirect' }, { env: env({ ACME_KEY: 'key-secret-5' }) })
+    expect(fileRes.info.status).toBe('failed')
+    expect(fileRes.info.error).toEqual({ code: 'http', detail: 'unsupported redirect' })
+    expect(calls).toHaveLength(1)
+
+    // 6. Redirect targets containing URL userinfo credentials are rejected without following.
+    routedFetch({
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'https://u:p@ss@cdn.other.example/p.json' } }),
+    })
+    const userinfoRes = await loadExtra({ ...sameOriginSource, id: 'acme-userinfo-redirect' }, { env: env({ ACME_KEY: 'key-secret-6' }) })
+    expect(userinfoRes.info.status).toBe('failed')
+    expect(userinfoRes.info.error).toEqual({ code: 'http', detail: 'unsupported redirect' })
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(userinfoRes.info)).not.toContain('p@ss')
+
+    // 7. Cross-origin redirects strip if-none-match, reject cross-origin 304 reuse,
+    //    and do not store the cross-origin target's etag/last-modified for the origin.
+    const revalidateSource = { ...sameOriginSource, id: 'acme-cross-revalidate' }
+    routedFetch({
+      'acme.internal/p.json': () => json(PRIVATE_DOC, { etag: '"origin-v1"' }),
+    })
+    const seeded = await loadExtra(revalidateSource, { env: env({ ACME_KEY: 'key-secret-7' }) })
+    expect(seeded.info.status).toBe('ok')
+
+    routedFetch({
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'https://cdn.other.example/p.json' } }),
+      'cdn.other.example/p.json': () => new Response(null, { status: 304 }),
+    })
+    const cross304 = await loadExtra(revalidateSource, { env: env({ ACME_KEY: 'key-secret-7' }) })
+    expect(calls[0]!.headers['if-none-match']).toBe('"origin-v1"')
+    expect(calls[1]!.headers['if-none-match']).toBeUndefined()
+    expect(calls[1]!.headers['X-API-Key']).toBeUndefined()
+    expect(cross304.info.status).toBe('failed')
+    expect(cross304.info.error).toEqual({ code: 'http', detail: '304' })
+
+    // A 200 response from a cross-origin redirect must not persist its etag/last-modified
+    // onto the origin's cached stamp.
+    const crossEtagSource = { ...sameOriginSource, id: 'acme-cross-etag' }
+    routedFetch({
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'https://cdn.other.example/p.json' } }),
+      'cdn.other.example/p.json': () => json(PRIVATE_DOC, { etag: '"cdn-etag-1"', 'last-modified': 'Wed, 21 Oct 2026 07:28:00 GMT' }),
+    })
+    const cross200 = await loadExtra(crossEtagSource, { env: env({ ACME_KEY: 'key-secret-8' }) })
+    expect(cross200.info.status).toBe('ok')
+
+    routedFetch({
+      'acme.internal/p.json': () => json(PRIVATE_DOC),
+    })
+    const nextOriginRead = await loadExtra(crossEtagSource, { env: env({ ACME_KEY: 'key-secret-8' }) })
+    expect(nextOriginRead.info.status).toBe('ok')
+    expect(calls[0]!.headers['if-none-match']).toBeUndefined()
+    expect(calls[0]!.headers['if-modified-since']).toBeUndefined()
   })
 
   it('tests a candidate once, without a validator, for the add box', async () => {

@@ -375,7 +375,11 @@ async function fetchCatalogWithOriginBoundHeaders(
     } catch {
       throw new SourceFailure('http', String(res.status))
     }
-    if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+    if (
+      (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:')
+      || nextUrl.username !== ''
+      || nextUrl.password !== ''
+    ) {
       throw new SourceFailure('http', 'unsupported redirect')
     }
     if (nextUrl.origin !== initialOrigin) allowCustomHeaders = false
@@ -447,7 +451,15 @@ async function readSource(
   if (!res.ok) throw new SourceFailure('http', String(res.status))
   const text = new TextDecoder().decode(await readBodyWhileProgressing(res, BODY_STALL_TIMEOUT_MS, 'the catalog'))
   return {
-    cached: remember(source, stamp, res.headers.get('etag'), res.headers.get('last-modified'), null, text, previous),
+    cached: remember(
+      source,
+      stamp,
+      sameOrigin ? res.headers.get('etag') : null,
+      sameOrigin ? res.headers.get('last-modified') : null,
+      null,
+      text,
+      previous,
+    ),
     secrets,
   }
 }
