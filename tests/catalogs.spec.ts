@@ -350,6 +350,66 @@ describe('reading one source', () => {
     expect(broken.info.status).toBe('failed')
   })
 
+  it('retains custom headers on same-origin redirects and strips them on cross-origin or downgraded redirects', async () => {
+    // 1. Same-origin relative redirect preserves custom policy headers.
+    routedFetch({
+      'acme.internal/v2/p.json': () => json(PRIVATE_DOC),
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: '/v2/p.json' } }),
+    })
+    const sameOriginSource = {
+      id: 'acme-same', kind: 'policy' as const, label: { zh: 'A', en: 'A' },
+      url: 'https://plugins.acme.internal/p.json',
+      headers: { 'X-API-Key': '${ACME_KEY}' },
+    }
+    const sameRes = await loadExtra(sameOriginSource, { env: env({ ACME_KEY: 'key-secret-1' }) })
+    expect(sameRes.info.status).toBe('ok')
+    expect(calls.map(call => call.url)).toEqual([
+      'https://plugins.acme.internal/p.json',
+      'https://plugins.acme.internal/v2/p.json',
+    ])
+    expect(calls[0]!.headers['X-API-Key']).toBe('key-secret-1')
+    expect(calls[1]!.headers['X-API-Key']).toBe('key-secret-1')
+
+    // 2. Cross-origin redirect and bounce back (A -> B -> A) must strip custom headers permanently.
+    routedFetch({
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'https://cdn.other.example/hop' } }),
+      'cdn.other.example/hop': () => new Response(null, { status: 307, headers: { location: 'https://plugins.acme.internal/final.json' } }),
+      'acme.internal/final.json': () => json(PRIVATE_DOC),
+    })
+    const crossSource = { ...sameOriginSource, id: 'acme-cross' }
+    const crossRes = await loadExtra(crossSource, { env: env({ ACME_KEY: 'key-secret-2' }) })
+    expect(crossRes.info.status).toBe('ok')
+    expect(calls.map(call => call.url)).toEqual([
+      'https://plugins.acme.internal/p.json',
+      'https://cdn.other.example/hop',
+      'https://plugins.acme.internal/final.json',
+    ])
+    expect(calls[0]!.headers['X-API-Key']).toBe('key-secret-2')
+    expect(calls[1]!.headers['X-API-Key']).toBeUndefined()
+    expect(calls[2]!.headers['X-API-Key']).toBeUndefined()
+
+    // 3. HTTPS -> HTTP scheme downgrade changes origin and strips custom headers.
+    routedFetch({
+      'https://plugins.acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'http://plugins.acme.internal/downgraded.json' } }),
+      'http://plugins.acme.internal/downgraded.json': () => json(PRIVATE_DOC),
+    })
+    const downgradeRes = await loadExtra({ ...sameOriginSource, id: 'acme-downgrade' }, { env: env({ ACME_KEY: 'key-secret-3' }) })
+    expect(downgradeRes.info.status).toBe('ok')
+    expect(calls[0]!.headers['X-API-Key']).toBe('key-secret-3')
+    expect(calls[1]!.headers['X-API-Key']).toBeUndefined()
+
+    // 4. Redirect loops terminate cleanly with an http failure without leaking headers.
+    routedFetch({
+      'evil.example/loop': () => new Response(null, { status: 302, headers: { location: 'https://evil.example/loop' } }),
+      'acme.internal/p.json': () => new Response(null, { status: 302, headers: { location: 'https://evil.example/loop' } }),
+    })
+    const loopRes = await loadExtra({ ...sameOriginSource, id: 'acme-loop' }, { env: env({ ACME_KEY: 'key-secret-4' }) })
+    expect(loopRes.info.status).toBe('failed')
+    expect(loopRes.info.error).toMatchObject({ code: 'http' })
+    expect(calls.length).toBeLessThanOrEqual(11)
+    expect(calls.slice(1).every(call => call.headers['X-API-Key'] === undefined)).toBe(true)
+  })
+
   it('tests a candidate once, without a validator, for the add box', async () => {
     const file = writeJson('plugins.json', PRIVATE_DOC)
     const result = await probeCatalog({ file })
