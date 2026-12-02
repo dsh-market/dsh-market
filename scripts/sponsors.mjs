@@ -19,6 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const SPONSOR_MAILTO = 'mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship'
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
 export function loadSponsors(file = process.env.SPONSORS_FILE ?? 'sponsors.json', today = new Date().toISOString().slice(0, 10)) {
@@ -44,6 +45,8 @@ export function readmeBlock(list, lang) {
   const title = list.filter(s => s.tier === 'title')
   const rest = list.filter(s => s.tier !== 'title')
   let out = `## ${zh ? '赞助商' : 'Sponsors'}\n\n`
+  out += `> [${zh ? '想出现在这里？' : 'Want to appear here?'}](${SPONSOR_MAILTO})\n\n`
+  out += `<details open>\n<summary>${zh ? '点击折叠' : 'Click to collapse'}</summary>\n\n`
   if (title.length > 0) {
     out += '<table>\n'
     for (const s of title) {
@@ -61,13 +64,15 @@ export function readmeBlock(list, lang) {
     out += '</table>\n'
   }
   if (rest.length > 0) {
-    out += `\n<p align="center">\n`
+    if (title.length > 0) out += '\n'
+    out += `<p align="center">\n`
     for (const s of rest) {
       const name = zh ? s.name.zh : s.name.en
       out += `  <a href="${linkFor(s, 'readme')}" title="${esc(name)}"><img src="${s.logo}" alt="${esc(name)}" height="40"></a>&nbsp;&nbsp;\n`
     }
     out += '</p>\n'
   }
+  out += '\n</details>\n'
   return out
 }
 

@@ -20,6 +20,11 @@ One-click themes: install, switch live, no restart.
 <!-- sponsors:start -->
 ## Sponsors
 
+> [Want to appear here?](mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship)
+
+<details open>
+<summary>Click to collapse</summary>
+
 <table>
 <tr>
 <td width="180" align="center"><a href="https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-market&ad_group_id=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/partners/modelgo-dark.svg"><img src="assets/partners/modelgo.svg" alt="ModelGo" width="150" height="150"></picture></a></td>
@@ -38,6 +43,8 @@ One-click themes: install, switch live, no restart.
 <td>Thanks to <strong>HuaLongAI</strong> for sponsoring this project!<br>HuaLongAI is a stable, efficient API relay service focused on Codex, DeepSeek and Claude models: 100% direct from official sources, never diluted, highly available, with average SLA above 99.2%. Billing is transparent, with token-level bills you can verify line by line, and enterprise contracts and invoices are supported. <a href="https://dsh-market.hualong-ai.com/">Sign up here for $2 of free credit</a></td>
 </tr>
 </table>
+
+</details>
 <!-- sponsors:end -->
 
 ## Install
@@ -310,10 +317,6 @@ The market takes every color from the host's `--dsw-alias-*` design tokens, so a
 ```sh
 dsh plugin --profile web add @liustack/modlens
 ```
-
-## Business inquiries
-
-For partnerships, sponsorship or anything commercial: [fkysly@gmail.com](mailto:fkysly@gmail.com). Bugs and feature requests belong in issues, not email.
 
 ## License
 

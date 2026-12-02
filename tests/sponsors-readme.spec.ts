@@ -1,0 +1,121 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { marked } from 'marked'
+import { describe, expect, it } from 'vitest'
+// @ts-expect-error -- plain .mjs build script, no types
+import { readmeBlock } from '../scripts/sponsors.mjs'
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const MAILTO = 'mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship'
+
+interface SponsorFixture {
+  id: string
+  tier?: string
+  name: { zh: string; en: string }
+  url: string
+  logo: string
+  logoDark?: string
+  readmeBox?: number
+  readme?: { zh: string; en: string }
+}
+
+const renderBlock = readmeBlock as (list: SponsorFixture[], lang: 'en' | 'zh') => string
+
+const titleSponsor: SponsorFixture = {
+  id: 'acme',
+  tier: 'title',
+  name: { en: 'Acme AI', zh: 'Acme 智算' },
+  url: 'https://acme.example/?utm_content=placeholder',
+  logo: 'assets/partners/acme.svg',
+  readme: {
+    en: 'Thanks to <strong>Acme AI</strong>! <a href="{url}">Try it</a>',
+    zh: '感谢 <strong>Acme 智算</strong>！<a href="{url}">立即体验</a>',
+  },
+}
+
+const wallSponsor: SponsorFixture = {
+  id: 'beta',
+  tier: 'gold',
+  name: { en: 'Beta Labs', zh: 'Beta 实验室' },
+  url: 'https://beta.example/?utm_content=placeholder',
+  logo: 'assets/partners/beta.png',
+}
+
+describe('readmeBlock (scripts/sponsors.mjs)', () => {
+  it('returns an empty string when there are no active sponsors', () => {
+    expect(renderBlock([], 'en')).toBe('')
+    expect(renderBlock([], 'zh')).toBe('')
+  })
+
+  it('renders English sponsor section with mailto blockquote and expanded collapsible table', () => {
+    const md = renderBlock([titleSponsor], 'en')
+    expect(md).toContain('## Sponsors\n\n')
+    expect(md).toContain(`> [Want to appear here?](${MAILTO})\n\n`)
+    expect(md).toContain('<details open>\n<summary>Click to collapse</summary>\n\n<table>\n')
+    expect(md).toContain('</table>\n\n</details>\n')
+    expect(md).toContain('https://acme.example/?utm_content=readme')
+
+    const html = marked.parse(md) as string
+    expect(html).toContain(`<blockquote>\n<p><a href="${MAILTO}">Want to appear here?</a></p>\n</blockquote>`)
+    expect(html).toContain('<details open>\n<summary>Click to collapse</summary>')
+    expect(html).toContain('<table>')
+    expect(html).toContain('</details>')
+  })
+
+  it('renders Chinese sponsor section with mailto blockquote and expanded collapsible table', () => {
+    const md = renderBlock([titleSponsor], 'zh')
+    expect(md).toContain('## 赞助商\n\n')
+    expect(md).toContain(`> [想出现在这里？](${MAILTO})\n\n`)
+    expect(md).toContain('<details open>\n<summary>点击折叠</summary>\n\n<table>\n')
+    expect(md).toContain('</table>\n\n</details>\n')
+  })
+
+  it('keeps clean spacing inside <details open> for logo-wall and mixed tiers', () => {
+    const wallOnly = renderBlock([wallSponsor], 'en')
+    expect(wallOnly).toContain('<summary>Click to collapse</summary>\n\n<p align="center">\n')
+    expect(wallOnly).toContain('</p>\n\n</details>\n')
+
+    const mixed = renderBlock([titleSponsor, wallSponsor], 'en')
+    expect(mixed).toContain('</table>\n\n<p align="center">\n')
+    expect(mixed).toContain('</p>\n\n</details>\n')
+  })
+})
+
+describe('README sponsor sections', () => {
+  const cases: Array<{
+    file: string
+    heading: string
+    cta: string
+    summary: string
+    removedHeading: string
+  }> = [
+    {
+      file: 'README.md',
+      heading: '## Sponsors',
+      cta: `[Want to appear here?](${MAILTO})`,
+      summary: '<summary>Click to collapse</summary>',
+      removedHeading: '## Business inquiries',
+    },
+    {
+      file: 'README.zh.md',
+      heading: '## 赞助商',
+      cta: `[想出现在这里？](${MAILTO})`,
+      summary: '<summary>点击折叠</summary>',
+      removedHeading: '## 商务合作',
+    },
+  ]
+
+  for (const c of cases) {
+    it(`${c.file} has the collapsible sponsor section with mailto CTA and no bottom commercial section`, () => {
+      const text = fs.readFileSync(path.join(ROOT, c.file), 'utf8')
+      const match = text.match(/<!-- sponsors:start -->\n([\s\S]*?)<!-- sponsors:end -->/)
+      expect(match, `${c.file} should contain sponsors markers`).not.toBeNull()
+
+      const block = match![1]!
+      expect(block).toContain(`${c.heading}\n\n> ${c.cta}\n\n<details open>\n${c.summary}\n\n<table>\n`)
+      expect(block).toContain('</table>\n\n</details>\n')
+      expect(text).not.toContain(c.removedHeading)
+    })
+  }
+})

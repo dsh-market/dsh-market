@@ -20,6 +20,11 @@
 <!-- sponsors:start -->
 ## 赞助商
 
+> [想出现在这里？](mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship)
+
+<details open>
+<summary>点击折叠</summary>
+
 <table>
 <tr>
 <td width="180" align="center"><a href="https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-market&ad_group_id=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/partners/modelgo-dark.svg"><img src="assets/partners/modelgo.svg" alt="ModelGo" width="150" height="150"></picture></a></td>
@@ -38,6 +43,8 @@
 <td>感谢 <strong>华龙算力（HuaLongAI）</strong> 赞助本项目！<br>HuaLongAI（华龙算力） 是一家稳定、高效的 API 中转服务商，主营 Codex 、Deepseek与 Claude 系列模型，100% 官方源直供、不掺假、高可用，平均SLA高于99.2%；计费透明，Token 级账单可逐笔核验，支持企业合同与发票，<a href="https://dsh-market.hualong-ai.com/">点击此处注册赠送2$专属使用额度</a></td>
 </tr>
 </table>
+
+</details>
 <!-- sponsors:end -->
 
 ## 安装
@@ -301,10 +308,6 @@ DSHM_REGISTRY_URL=https://your-mirror.example/plugins.json dsh web
 ```sh
 dsh plugin --profile web add @liustack/modlens
 ```
-
-## 商务合作
-
-合作、赞助或其他商业事宜，请发邮件到 [fkysly@gmail.com](mailto:fkysly@gmail.com)。Bug 和功能建议请走 issue，不要发邮件。
 
 ## 许可
 
