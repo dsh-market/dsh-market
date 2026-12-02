@@ -383,11 +383,19 @@ describe('startRecoveryServer', () => {
       'ordinary Alice text',
       'sk-abcdefgh12345678 ghp_abcdefghijklmnop npm_abcdefghijklmnop',
       'Bearer secret', 'api-key=secret',
+      'https://alice:s3cret@proxy.example:8080/pkg.tgz',
+      'socks5://u:p%40ss@127.0.0.1:1080',
+      'https://ghp_1234567890abcdef1234@github.com/org/repo.git',
+      '[https://example.com](mailto:foo@bar.com)',
     ].join('\r\n') + '\nlast line\n'
     const expected = [
       String.raw`~\private`, 'link:~/private', 'link:~/private', 'link:~/private',
       'link:C:/Users/Alice-other/private', 'link:C:/Users/Bob/private', 'ordinary Alice text',
       'sk-*** gh*_*** npm_***', 'Bearer ***', 'api-key=***',
+      'https://***@proxy.example:8080/pkg.tgz',
+      'socks5://***@127.0.0.1:1080',
+      'https://***@github.com/org/repo.git',
+      '[https://example.com](mailto:foo@bar.com)',
     ].join('\r\n') + '\nlast line\n'
     for (const file of [config.logs.out, config.logs.err, `${config.logs.err}.recovery.log`]) {
       writeFileSync(file, original)
@@ -397,6 +405,9 @@ describe('startRecoveryServer', () => {
     const text = await response.text()
     expect(text.split(expected)).toHaveLength(4)
     expect(text).not.toContain('secret')
+    expect(text).not.toContain('s3cret')
+    expect(text).not.toContain('p%40ss')
+    expect(text).not.toContain('ghp_1234567890abcdef1234')
     expect(text).not.toContain('C:/Users/Alice/private')
   })
 

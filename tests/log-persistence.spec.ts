@@ -242,31 +242,85 @@ describe('exported timestamps say which clock they are on (#449)', () => {
 })
 
 describe('URL userinfo redaction', () => {
-  it('masks embedded credentials across dependency specs and logs while keeping host and non-credential URLs intact', () => {
-    const exported = exportLogs({}, [
-      '  plug-git: git+https://alice:s3cret@git.example/repo.git',
-      '  plug-pat: https://my-pat@internal.corp:8443/pkg.tgz',
-      '  plug-kw: https://token:s3cret@git.example/repo.git',
-      '  plug-at: https://user:p@ss@git.example/repo.git',
-      '  plug-ipv6: https://user:pass@[::1]:8443/repo.git',
-      '  plug-npm: https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz',
-      '  plug-ref: https://github.com/org/repo.git#ref@1',
-      '  plug-query: https://example.com/?email=a@b.com',
-      '  "@scope/pkg": "npm:@other/pkg@^1.0.0"',
-    ])
+  it('masks embedded credentials across dependency specs, headers, and logs while keeping host and non-credential URLs intact', () => {
+    const exported = exportLogs(
+      { proxy: 'socks5://alice:proxy-pass@127.0.0.1:1080' },
+      [
+        '  plug-git: git+https://alice:s3cret@git.example/repo.git',
+        '  plug-pat: https://my-pat@internal.corp:8443/pkg.tgz',
+        '  plug-ghp: https://ghp_1234567890abcdef1234@github.com/org/repo.git',
+        '  plug-kw: https://token:s3cret@git.example/repo.git',
+        '  plug-at: https://user:p@ss@git.example/repo.git',
+        '  plug-pct: https://user:p%40ss@git.example/repo.git',
+        '  plug-ipv6: https://user:pass@[::1]:8443/repo.git',
+        '  plug-socks: socks5://user:pass@127.0.0.1:1080',
+        '  plug-npm: https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz',
+        '  plug-ref: https://github.com/org/repo.git#ref@1',
+        '  plug-query: https://example.com/?email=a@b.com',
+        '  "@scope/pkg": "npm:@other/pkg@^1.0.0"',
+        '  md-link: [https://example.com](mailto:foo@bar.com)',
+        '  csv-list: https://example.com,foo@bar.com',
+        '  semi-list: https://example.com;foo@bar.com',
+        '  zh-prose: 访问https://example.com时联系foo@bar.com',
+        '  backtick: `https://example.com` foo@bar.com',
+      ],
+    )
 
+    expect(exported).not.toContain('proxy-pass')
     expect(exported).not.toContain('s3cret')
     expect(exported).not.toContain('my-pat')
+    expect(exported).not.toContain('ghp_1234567890abcdef1234')
     expect(exported).not.toContain('p@ss')
+    expect(exported).not.toContain('p%40ss')
     expect(exported).not.toContain('user:pass')
+    expect(exported).toContain('proxy: socks5://***@127.0.0.1:1080')
     expect(exported).toContain('  plug-git: git+https://***@git.example/repo.git')
     expect(exported).toContain('  plug-pat: https://***@internal.corp:8443/pkg.tgz')
+    expect(exported).toContain('  plug-ghp: https://***@github.com/org/repo.git')
     expect(exported).toContain('  plug-kw: https://***@git.example/repo.git')
     expect(exported).toContain('  plug-at: https://***@git.example/repo.git')
+    expect(exported).toContain('  plug-pct: https://***@git.example/repo.git')
     expect(exported).toContain('  plug-ipv6: https://***@[::1]:8443/repo.git')
+    expect(exported).toContain('  plug-socks: socks5://***@127.0.0.1:1080')
     expect(exported).toContain('  plug-npm: https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz')
     expect(exported).toContain('  plug-ref: https://github.com/org/repo.git#ref@1')
     expect(exported).toContain('  plug-query: https://example.com/?email=a@b.com')
     expect(exported).toContain('  "@scope/pkg": "npm:@other/pkg@^1.0.0"')
+    expect(exported).toContain('  md-link: [https://example.com](mailto:foo@bar.com)')
+    expect(exported).toContain('  csv-list: https://example.com,foo@bar.com')
+    expect(exported).toContain('  semi-list: https://example.com;foo@bar.com')
+    expect(exported).toContain('  zh-prose: 访问https://example.com时联系foo@bar.com')
+    expect(exported).toContain('  backtick: `https://example.com` foo@bar.com')
+  })
+
+  it('redacts URL userinfo before persisting NDJSON events via logEvent and readPersistentLog', () => {
+    configurePersistentLog(logFile)
+    logEvent(
+      'error',
+      'proxy',
+      'failed via socks5://alice:p%40ss@127.0.0.1:1080 fetching https://ghp_1234567890abcdef1234@github.com/org/repo.git',
+    )
+    const lines = readPersistentLog(logFile)
+    expect(lines).toHaveLength(1)
+    const entry = JSON.parse(lines[0]!) as { detail: string }
+    expect(entry.detail).toBe(
+      'failed via socks5://***@127.0.0.1:1080 fetching https://***@github.com/org/repo.git',
+    )
+    expect(readFileSync(logFile, 'utf8')).not.toContain('p%40ss')
+    expect(readFileSync(logFile, 'utf8')).not.toContain('ghp_1234567890abcdef1234')
+  })
+
+  it('stays linear-time on 100 KB adversarial inputs (no ReDoS)', () => {
+    const inputs = [
+      'a'.repeat(100_000),
+      `https://${'a'.repeat(100_000)}`,
+      `https://${'@'.repeat(100_000)}`,
+    ]
+    const started = performance.now()
+    for (const input of inputs) {
+      exportLogs({}, [input])
+    }
+    const elapsedMs = performance.now() - started
+    expect(elapsedMs).toBeLessThan(20)
   })
 })

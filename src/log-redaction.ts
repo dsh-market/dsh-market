@@ -22,3 +22,27 @@ export function redactHomePaths(text: string): string {
     : windows ? String.raw`(?=$|[\\/\s"'\x60<>()[\]{},;:!?])` : String.raw`(?=$|[/\s"'\x60<>()[\]{},;:!?])`
   return text.replace(new RegExp(before + path + after, windows ? 'giu' : 'gu'), '~')
 }
+
+// Scheme bounded to 32 chars with a negative lookbehind so long alphanumeric
+// spans without `://` never backtrack quadratically. Userinfo stays within
+// printable ASCII excluding URL/prose delimiters (brackets, quotes, commas,
+// semicolons, backslashes, backticks) so adjacent Markdown links, CSV lists,
+// or non-ASCII text followed by an email address are never swallowed.
+const URL_USERINFO_PATTERN = /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/)([A-Za-z0-9._~:%!$&*+=^|@-]+)@(?=[^\s/?#@"'<>()\\`,;]+)/g
+
+/**
+ * Mask URL userinfo credentials, API tokens, bearer headers, and keyword
+ * secrets while leaving line breaks intact so both single-line event logs
+ * and multi-line process logs can share one redaction pipeline.
+ */
+export function redactCredentials(text: string): string {
+  return text
+    // Redact generic URL userinfo before keyword/token rules so embedded
+    // passwords or usernames like `token:...` never leak or swallow the host.
+    .replace(URL_USERINFO_PATTERN, '$1***@')
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
+    .replace(/gh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_***')
+    .replace(/npm_[A-Za-z0-9]{16,}/g, 'npm_***')
+    .replace(/bearer\s+\S+/giu, 'Bearer ***')
+    .replace(/(authorization|token|apikey|api-key|password)(["':=\s]+)\S+/giu, '$1$2***')
+}

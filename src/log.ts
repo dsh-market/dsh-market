@@ -14,7 +14,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { redactHomePaths } from './log-redaction.ts'
+import { redactCredentials, redactHomePaths } from './log-redaction.ts'
 import { inProbe } from './probe-context.ts'
 
 export type LogLevel = 'info' | 'warn' | 'error'
@@ -36,21 +36,15 @@ let persistentFile: string | null = null
 let persistentBytes = 0
 
 function sanitize(text: string): string {
-  return redactHomePaths(text)
-    // Log-injection guard: control characters (newlines above all) would
-    // forge extra lines in the exported log file. The #98 routes pass
-    // user-supplied names into logEvent (bundle-order order entries, trial
-    // messages), so strip them at the single choke point (issue #98
-    // analysis: log filtering).
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    // Redact generic URL userinfo before keyword/token rules so embedded
-    // passwords or usernames like `token:...` never leak or swallow the host.
-    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/?#"'<>]+)@(?=[^\s/?#@"'<>]+)/g, '$1***@')
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
-    .replace(/gh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_***')
-    .replace(/npm_[A-Za-z0-9]{16,}/g, 'npm_***')
-    .replace(/bearer\s+\S+/gi, 'Bearer ***')
-    .replace(/(authorization|token|apikey|api-key|password)(["':=\s]+)\S+/gi, '$1$2***')
+  return redactCredentials(
+    redactHomePaths(text)
+      // Log-injection guard: control characters (newlines above all) would
+      // forge extra lines in the exported log file. The #98 routes pass
+      // user-supplied names into logEvent (bundle-order order entries, trial
+      // messages), so strip them at the single choke point (issue #98
+      // analysis: log filtering).
+      .replace(/[\u0000-\u001f\u007f]/g, ''),
+  )
 }
 
 /**
