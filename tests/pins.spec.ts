@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkUpdates, fetchNpmLatest, invalidateUpdates } from '../src/updates.ts'
+import { findCompatibleVersion } from '../src/discovery-compatibility.ts'
 import { clientPolicy, pinnedVersion, readPolicyFields, resetPolicyCache } from '../src/policy.ts'
 import { mergeSources } from '../src/catalogs.ts'
 import type { Registry, RegistryPlugin } from '../src/registry.ts'
@@ -139,5 +140,23 @@ describe('what a pin does to the list the page shows', () => {
     expect(clientPolicy(readPolicyFields({}, '/p.json'))).toEqual({})
     expect(clientPolicy(readPolicyFields({ comments: false }, '/p.json'))).toEqual({ comments: false })
     expect(clientPolicy(readPolicyFields({ externalImages: false, comments: false }, '/p.json'))).toEqual({ externalImages: false, comments: false })
+  })
+})
+
+describe('finding a compatible version under a pin', () => {
+  it('honors maximumVersionInclusive as a ceiling in findCompatibleVersion', async () => {
+    const doc = {
+      versions: {
+        '1.0.0': { version: '1.0.0', engines: { dsh: '>=0.1.0-rc.8' } },
+        '1.1.0': { version: '1.1.0', engines: { dsh: '>=0.1.0-rc.8' } },
+        '1.2.0': { version: '1.2.0', engines: { dsh: '>=0.1.0-rc.8' } },
+        '1.3.0': { version: '1.3.0', engines: { dsh: '>=0.1.0-rc.8' } },
+      },
+    }
+    const fetcher = async () => new Response(JSON.stringify(doc), { status: 200 })
+    const hostPkgs = new Set(['@deepseek-ai/dsh-base'])
+
+    expect(await findCompatibleVersion('widget', '0.1.0-rc.12', hostPkgs, 'https://registry.npmjs.org', fetcher, '1.0.0', false, '1.1.0')).toBe('1.1.0')
+    expect(await findCompatibleVersion('widget', '0.1.0-rc.12', hostPkgs, 'https://registry.npmjs.org', fetcher, '1.1.0', false, '1.1.0')).toBeNull()
   })
 })
