@@ -346,6 +346,43 @@ function digestOf(bytes: string): string {
   return createHash('sha1').update(bytes).digest('hex').slice(0, 16)
 }
 
+const MAX_CATALOG_REDIRECTS = 10
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+async function fetchCatalogWithOriginBoundHeaders(
+  url: string,
+  headers: Record<string, string>,
+  conditionalHeaders: Record<string, string>,
+  signal: AbortSignal,
+): Promise<{ res: Response; sameOrigin: boolean }> {
+  let currentUrl = url
+  const initialOrigin = new URL(url).origin
+  let allowCustomHeaders = true
+
+  for (let hop = 0; ; hop += 1) {
+    const hopHeaders = allowCustomHeaders ? { ...headers, ...conditionalHeaders } : {}
+    const res = await marketFetch(currentUrl, { signal, headers: hopHeaders, redirect: 'manual' })
+    if (!REDIRECT_STATUSES.has(res.status)) return { res, sameOrigin: allowCustomHeaders }
+
+    const location = res.headers.get('location')
+    if (location === null) return { res, sameOrigin: allowCustomHeaders }
+    void res.body?.cancel().catch(() => {})
+    if (hop >= MAX_CATALOG_REDIRECTS) throw new SourceFailure('http', 'too many redirects')
+
+    let nextUrl: URL
+    try {
+      nextUrl = new URL(location, currentUrl)
+    } catch {
+      throw new SourceFailure('http', String(res.status))
+    }
+    if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+      throw new SourceFailure('http', 'unsupported redirect')
+    }
+    if (nextUrl.origin !== initialOrigin) allowCustomHeaders = false
+    currentUrl = nextUrl.href
+  }
+}
+
 /**
  * Read one source. Throws a {@link SourceFailure} the caller turns into an
  * error shown for this source only.
@@ -391,20 +428,21 @@ async function readSource(
   const url = source.url!
   const stamp = `url:${url}:${digestOf(JSON.stringify(headers))}`
   const reusable = previous !== undefined && previous.stamp === stamp ? previous : undefined
-  const sent: Record<string, string> = { ...headers }
-  if (reusable?.etag != null) sent['if-none-match'] = reusable.etag
-  else if (reusable?.modified != null) sent['if-modified-since'] = reusable.modified
+  const conditionalHeaders: Record<string, string> = {}
+  if (reusable?.etag != null) conditionalHeaders['if-none-match'] = reusable.etag
+  else if (reusable?.modified != null) conditionalHeaders['if-modified-since'] = reusable.modified
   const controller = new AbortController()
   const deadline = setTimeout(() => {
     controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
   }, HEADERS_TIMEOUT_MS)
-  let res: Response
+  let fetched: { res: Response; sameOrigin: boolean }
   try {
-    res = await marketFetch(url, { signal: controller.signal, headers: sent })
+    fetched = await fetchCatalogWithOriginBoundHeaders(url, headers, conditionalHeaders, controller.signal)
   } finally {
     clearTimeout(deadline)
   }
-  if (res.status === 304 && reusable !== undefined) return { cached: reusable, secrets }
+  const { res, sameOrigin } = fetched
+  if (sameOrigin && res.status === 304 && reusable !== undefined) return { cached: reusable, secrets }
   if (res.status === 401 || res.status === 403) throw new SourceFailure('auth', String(res.status))
   if (!res.ok) throw new SourceFailure('http', String(res.status))
   const text = new TextDecoder().decode(await readBodyWhileProgressing(res, BODY_STALL_TIMEOUT_MS, 'the catalog'))
