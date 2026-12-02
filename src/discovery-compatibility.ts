@@ -579,7 +579,11 @@ export async function findCompatibleVersion(
   fetcher: FetchLike = marketFetch,
   minimumVersionExclusive: string | null = null,
   stableOnly = false,
+  maximumVersionInclusive: string | null = null,
+  exactVersion: string | null = null,
 ): Promise<string | null> {
+  if (maximumVersionInclusive !== null && !isSemver(maximumVersionInclusive)) return null
+  if (exactVersion !== null && !isSemver(exactVersion)) return null
   let doc: unknown
   try {
     const res = await fetcher(
@@ -596,7 +600,9 @@ export async function findCompatibleVersion(
   const candidates = Object.keys(versions)
     .filter(version => isSemver(version)
       && (!stableOnly || isStableReleaseVersion(version))
-      && (minimumVersionExclusive === null || compareSemver(version, minimumVersionExclusive) > 0))
+      && (minimumVersionExclusive === null || compareSemver(version, minimumVersionExclusive) > 0)
+      && (maximumVersionInclusive === null || compareSemver(version, maximumVersionInclusive) <= 0)
+      && (exactVersion === null || version === exactVersion))
     .sort((left, right) => compareSemver(right, left))
   for (const version of candidates) {
     if (deriveHostCompatibility(manifestFacts(versions[version]), hostVersion, hostPackages).status === 'compatible') {

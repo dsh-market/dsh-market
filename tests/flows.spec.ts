@@ -849,6 +849,7 @@ import * as checkoutLocks from '../src/pending-checkout-links.ts'
 import { readPersistentLog } from '../src/log.ts'
 import { routesFor } from '../src/regions.ts'
 import { resetPolicyCache } from '../src/policy.ts'
+import { invalidateUpdates } from '../src/updates.ts'
 import { setRequestGateSource, setTrustedHostsSource } from '../src/http.ts'
 import * as hotModule from '../src/hot.ts'
 import type { AgentsServiceLike } from '../src/agents.ts'
@@ -13675,6 +13676,265 @@ describe('boot replay carrier safety', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
 
     expect(gate.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('organization policy enforcement on update, migration, and compatibility search', () => {
+  const resourcesDescriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+  const writePolicy = (raw: string | Record<string, unknown>): void => {
+    const file = join(home, 'policy.json')
+    writeFileSync(file, typeof raw === 'string' ? raw : JSON.stringify(raw))
+    vi.stubEnv('DSH_MARKET_POLICY', file)
+    resetPolicyCache()
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    resetPolicyCache()
+    invalidateUpdates()
+    if (resourcesDescriptor === undefined) delete (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+    else Object.defineProperty(process, 'resourcesPath', resourcesDescriptor)
+  })
+
+  function seedInstalledNpm(name: string, version: string, spec = `^${version}`): void {
+    const dir = profileDir('web')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [name]: spec } }))
+    mkdirSync(join(dir, 'node_modules', name), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', name, 'package.json'), JSON.stringify({ name, version, dsh: {}, main: 'lib/index.js' }))
+    writeFileSync(join(dir, 'node_modules', name, 'lib_placeholder'), '')
+  }
+
+  it('blocks update and migration with 403 when the policy file is malformed', async () => {
+    fake.npm['dsh-loop'] = {
+      latest: '1.2.0',
+      versions: {
+        '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    seedInstalledNpm('dsh-loop', '1.0.0')
+    writePolicy('{ broken json')
+    fake.calls = []
+
+    const upd = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+    expect(upd.status).toBe(403)
+    expect(fake.calls).toEqual([])
+
+    const compat = await bed.dispatch('POST', '/dsh-market/find-compatible', { npmName: 'dsh-loop', upgradeOnly: true })
+    expect(compat.status).toBe(403)
+
+    const dir = profileDir('web')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { 'dsh-renamed-old': '^0.9.6' } }))
+    mkdirSync(join(dir, 'node_modules', 'dsh-renamed-old'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'dsh-renamed-old', 'package.json'), JSON.stringify({ name: 'dsh-renamed-old', version: '0.9.6', main: 'index.js' }))
+    writeFileSync(join(dir, 'node_modules', 'dsh-renamed-old', 'index.js'), '')
+    const mig = await bed.dispatch('POST', '/dsh-market/migrate-source', { name: 'dsh-renamed-old', kind: 'npm-rename', to: 'dsh-renamed-new' })
+    expect(mig.status).toBe(403)
+    expect(fake.calls).toEqual([])
+  })
+
+  it('blocks update and migration with 403 when the installed plugin is no longer in allowlist', async () => {
+    fake.npm['dsh-loop'] = {
+      latest: '1.2.0',
+      versions: {
+        '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    seedInstalledNpm('dsh-loop', '1.0.0')
+    writePolicy({ allow: ['some-other-plugin'] })
+    fake.calls = []
+
+    const upd = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+    expect(upd.status).toBe(403)
+    expect(fake.calls).toEqual([])
+
+    const compat = await bed.dispatch('POST', '/dsh-market/find-compatible', { npmName: 'dsh-loop', upgradeOnly: true })
+    expect(compat.status).toBe(403)
+
+    const dir = profileDir('web')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { 'dsh-renamed-old': '^0.9.6' } }))
+    mkdirSync(join(dir, 'node_modules', 'dsh-renamed-old'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'dsh-renamed-old', 'package.json'), JSON.stringify({ name: 'dsh-renamed-old', version: '0.9.6', main: 'index.js' }))
+    writeFileSync(join(dir, 'node_modules', 'dsh-renamed-old', 'index.js'), '')
+    fake.npm['dsh-renamed-new'] = {
+      latest: '1.0.0',
+      versions: { '1.0.0': { manifest: { name: 'dsh-renamed-new', dsh: {}, main: 'index.js' }, artifacts: ['index.js'] } },
+    }
+    const mig = await bed.dispatch('POST', '/dsh-market/migrate-source', { name: 'dsh-renamed-old', kind: 'npm-rename', to: 'dsh-renamed-new' })
+    expect(mig.status).toBe(403)
+    expect(fake.calls).toEqual([])
+  })
+
+  it('rejects compatVersion above the organization pin on both web and Desktop update paths and caps find-compatible', async () => {
+    const HOST_VERSION = '0.1.0-rc.12'
+    const app = join(home, 'resources', 'app')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: HOST_VERSION }))
+    for (const pkg of ['dsh-base', 'dsh-web-app', 'dsh-web', 'dsh-settings']) {
+      const dir = join(app, 'node_modules', '@deepseek-ai', pkg)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: `@deepseek-ai/${pkg}`, version: HOST_VERSION }))
+    }
+    Object.defineProperty(process, 'resourcesPath', { value: join(home, 'resources'), configurable: true })
+
+    fake.npm['dsh-loop'] = {
+      latest: '1.3.0',
+      versions: Object.fromEntries(['1.0.0', '1.1.0', '1.2.0', '1.3.0'].map(version => [version, { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] }])),
+    }
+    const old = new Date(Date.now() - 72 * 3_600_000).toISOString()
+    const history = ['1.0.0', '1.1.0', '1.2.0', '1.3.0']
+    const release = (version: string) => ({ name: 'dsh-loop', version, engines: { dsh: `>=${HOST_VERSION}` }, 'dist-tags': { latest: version } })
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input)
+      if (url.endsWith('/dsh-loop/latest')) return new Response(JSON.stringify(release('1.3.0')))
+      if (/\/dsh-loop(?:\?t=\d+)?$/.test(url)) return new Response(JSON.stringify({
+        'dist-tags': { latest: '1.3.0' },
+        versions: Object.fromEntries(history.map(v => [v, release(v)])),
+        time: Object.fromEntries(history.map(v => [v, old])),
+      }))
+      const exact = /\/dsh-loop\/(\d+\.\d+\.\d+)$/.exec(url)
+      if (exact !== null && history.includes(exact[1]!)) return new Response(JSON.stringify(release(exact[1]!)))
+      return new Response('{}', { status: 404 })
+    }))
+
+    seedInstalledNpm('dsh-loop', '1.0.0')
+    writePolicy({ pins: { 'dsh-loop': '1.1.0' } })
+    fake.calls = []
+
+    const compat = await bed.dispatch('POST', '/dsh-market/find-compatible', { npmName: 'dsh-loop', upgradeOnly: true })
+    expect(compat.status).toBe(200)
+    expect(compat.json.compatibleVersion).toBe('1.1.0')
+
+    const webRefused = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', compatVersion: '1.2.0' })
+    expect(webRefused.status).toBe(403)
+    expect(fake.calls).toEqual([])
+
+    const webAllowed = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', compatVersion: '1.1.0' })
+    expect(webAllowed.status, JSON.stringify(webAllowed.json)).toBe(200)
+    expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', 'dsh-loop@1.1.0']])
+
+    bed.dispose()
+    seedInstalledNpm('dsh-loop', '1.0.0')
+    bed = createTestbed({ desktopHost: true })
+    writeFileSync(join(fake.profileDir, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 1440\nminimumReleaseAgeIgnoreMissingTime: false\n')
+    fake.calls = []
+
+    const desktopRefused = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', compatVersion: '1.2.0' })
+    expect(desktopRefused.status).toBe(403)
+    expect(fake.calls).toEqual([])
+
+    const desktopAllowed = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', compatVersion: '1.1.0' })
+    expect(desktopAllowed.status, JSON.stringify(desktopAllowed.json)).toBe(200)
+    expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', 'dsh-loop@1.1.0']])
+  })
+
+  it('enforces exact pin semantics across /find-compatible and /update (403 above pin, 409 staleTarget below pin)', async () => {
+    const HOST_VERSION = '0.1.0-rc.12'
+    const app = join(home, 'resources', 'app')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: HOST_VERSION }))
+    for (const pkg of ['dsh-base', 'dsh-web-app', 'dsh-web', 'dsh-settings']) {
+      const dir = join(app, 'node_modules', '@deepseek-ai', pkg)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: `@deepseek-ai/${pkg}`, version: HOST_VERSION }))
+    }
+    Object.defineProperty(process, 'resourcesPath', { value: join(home, 'resources'), configurable: true })
+
+    fake.npm['dsh-loop'] = {
+      latest: '1.3.0',
+      versions: Object.fromEntries(['1.0.0', '1.1.0', '1.2.0', '1.3.0'].map(version => [version, { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] }])),
+    }
+    const old = new Date(Date.now() - 72 * 3_600_000).toISOString()
+    const history = ['1.0.0', '1.1.0', '1.2.0', '1.3.0']
+    const release = (version: string) => ({
+      name: 'dsh-loop',
+      version,
+      engines: { dsh: version === '1.2.0' ? '>=99.0.0' : `>=${HOST_VERSION}` },
+      'dist-tags': { latest: version },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input)
+      if (url.endsWith('/dsh-loop/latest')) return new Response(JSON.stringify(release('1.3.0')))
+      if (/\/dsh-loop(?:\?t=\d+)?$/.test(url)) return new Response(JSON.stringify({
+        'dist-tags': { latest: '1.3.0' },
+        versions: Object.fromEntries(history.map(v => [v, release(v)])),
+        time: Object.fromEntries(history.map(v => [v, old])),
+      }))
+      const exact = /\/dsh-loop\/(\d+\.\d+\.\d+)$/.exec(url)
+      if (exact !== null && history.includes(exact[1]!)) return new Response(JSON.stringify(release(exact[1]!)))
+      return new Response('{}', { status: 404 })
+    }))
+
+    seedInstalledNpm('dsh-loop', '1.0.0')
+    writePolicy({ pins: { 'dsh-loop': '1.2.0' } })
+    fake.calls = []
+
+    // Exact pin 1.2.0 is incompatible with the host; /find-compatible must NOT
+    // recommend 1.1.0 (< orgPin) because /update rejects < orgPin with 409 and
+    // /install overwrites to orgPin.
+    const compatUpgrade = await bed.dispatch('POST', '/dsh-market/find-compatible', { npmName: 'dsh-loop', upgradeOnly: true })
+    expect(compatUpgrade.status).toBe(200)
+    expect(compatUpgrade.json.compatibleVersion).toBeNull()
+
+    const compatInstall = await bed.dispatch('POST', '/dsh-market/find-compatible', { npmName: 'dsh-loop', upgradeOnly: false })
+    expect(compatInstall.status).toBe(200)
+    expect(compatInstall.json.compatibleVersion).toBeNull()
+
+    // /update returns 403 for targets above orgPin and 409 staleTarget for targets below orgPin.
+    const abovePin = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', compatVersion: '1.3.0' })
+    expect(abovePin.status).toBe(403)
+    expect(fake.calls).toEqual([])
+
+    const belowPin = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', compatVersion: '1.1.0' })
+    expect(belowPin.status).toBe(409)
+    expect(belowPin.json.staleTarget).toBe(true)
+    expect(fake.calls).toEqual([])
+  })
+
+  it('installs the exact organization pin instead of @latest on both npm-rename and git-to-npm migrations', async () => {
+    const dir = profileDir('web')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { 'dsh-renamed-old': '^0.9.6' } }))
+    mkdirSync(join(dir, 'node_modules', 'dsh-renamed-old'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'dsh-renamed-old', 'package.json'), JSON.stringify({ name: 'dsh-renamed-old', version: '0.9.6', main: 'index.js' }))
+    writeFileSync(join(dir, 'node_modules', 'dsh-renamed-old', 'index.js'), '')
+    fake.npm['dsh-renamed-new'] = {
+      latest: '2.0.0',
+      versions: {
+        '1.0.0': { manifest: { name: 'dsh-renamed-new', dsh: {}, main: 'index.js' }, artifacts: ['index.js'] },
+        '2.0.0': { manifest: { name: 'dsh-renamed-new', dsh: {}, main: 'index.js' }, artifacts: ['index.js'] },
+      },
+    }
+    writePolicy({ pins: { 'dsh-renamed-new': '1.0.0', '@changfenhuang/dsh-genui': '0.9.7' } })
+    fake.calls = []
+
+    const renamed = await bed.dispatch('POST', '/dsh-market/migrate-source', {
+      name: 'dsh-renamed-old',
+      kind: 'npm-rename',
+      to: 'dsh-renamed-new',
+    })
+    expect(renamed.status, JSON.stringify(renamed.json)).toBe(200)
+    expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', 'dsh-renamed-new@1.0.0']])
+    expect(installedSpec('dsh-renamed-new')).toBe('^1.0.0')
+
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { 'dsh-genui': 'github:omdsh-dev/dsh-genui' } }))
+    mkdirSync(join(dir, 'node_modules', 'dsh-genui'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'dsh-genui', 'package.json'), JSON.stringify({ name: 'dsh-genui', version: '0.9.6', main: 'index.js' }))
+    writeFileSync(join(dir, 'node_modules', 'dsh-genui', 'index.js'), '')
+    fake.npm['@changfenhuang/dsh-genui'] = {
+      latest: '1.5.0',
+      versions: {
+        '0.9.7': { manifest: { name: '@changfenhuang/dsh-genui', main: 'index.js' }, artifacts: ['index.js'] },
+        '1.5.0': { manifest: { name: '@changfenhuang/dsh-genui', main: 'index.js' }, artifacts: ['index.js'] },
+      },
+    }
+    fake.calls = []
+
+    const gitMigrated = await bed.dispatch('POST', '/dsh-market/migrate-source', { name: 'dsh-genui' })
+    expect(gitMigrated.status, JSON.stringify(gitMigrated.json)).toBe(200)
+    expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', '@changfenhuang/dsh-genui@0.9.7']])
+    expect(installedSpec('@changfenhuang/dsh-genui')).toBe('^0.9.7')
   })
 })
 

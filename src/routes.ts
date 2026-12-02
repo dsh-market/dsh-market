@@ -22,7 +22,7 @@ import { CatalogLoadError, forgetCatalog, loadRegistry, pluginCategories, type R
 import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
-import { clientPolicy, getPolicy, pinnedVersion } from './policy.ts'
+import { clientPolicy, getPolicy, pinnedVersion, type Policy } from './policy.ts'
 import { setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
@@ -3493,6 +3493,30 @@ export function mountMarketRoutes(
     return true
   }
 
+  async function isPackageAllowedByPolicy(
+    packageName: string,
+    policy: Policy,
+    catalogEntry?: Pick<RegistryPlugin, 'name' | 'npm'> | null,
+  ): Promise<boolean> {
+    if (policy.allow === null) return true
+    if (policy.allow.length === 0) return false
+    if (catalogEntry != null && entryAllowed(catalogEntry, policy.allow)) return true
+    if (entryAllowed({ name: packageName, npm: packageName }, policy.allow)) return true
+    if (catalogEntry === undefined) {
+      try {
+        const registry = await loadRegistry()
+        const key = packageName.toLowerCase()
+        const matched = registry.plugins.find(p =>
+          (typeof p.npm === 'string' && p.npm.toLowerCase() === key) || p.name.toLowerCase() === key,
+        )
+        if (matched !== undefined && entryAllowed(matched, policy.allow)) return true
+      } catch {
+        // Fail closed when the catalog cannot be read under an active allowlist.
+      }
+    }
+    return false
+  }
+
   /**
    * Every market route goes through the host's own request gate first (#603).
    *
@@ -4623,13 +4647,27 @@ export function mountMarketRoutes(
             sendJson(response, 400, { error: 'invalid npm package name' })
             return
           }
+          const policy = getPolicy()
+          if (policy.allow !== null && policy.allow.length === 0) {
+            sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
+            return
+          }
           // Curated-catalog membership is required, not a courtesy: without it
           // this route would be an open "read any packument on npm" proxy for
           // whatever can reach the host, and the market only ever searches for
           // a plugin it is showing the user anyway.
           const registry = await loadRegistry()
-          if (!registry.plugins.some(plugin => plugin.npm === npmName)) {
+          const entry = registry.plugins.find(plugin => plugin.npm === npmName)
+          if (entry === undefined) {
+            if (policy.allow !== null && !entryAllowed({ name: npmName, npm: npmName }, policy.allow)) {
+              sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
+              return
+            }
             sendJson(response, 400, { error: 'package is not in the curated registry' })
+            return
+          }
+          if (!entryAllowed(entry, policy.allow)) {
+            sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
             return
           }
           const host = dshHostInfo()
@@ -4651,6 +4689,7 @@ export function mountMarketRoutes(
           // be an enabled button that answers 409 (#1161).
           const stableOnly = upgradeOnly && config.desktopHost === true && !SELF_NAMES.has(npmName)
             && isStableReleaseVersion(currentVersion)
+          const orgPin = pinnedVersion(npmName, policy) ?? null
           const compatibleVersion = await findCompatibleVersion(
             npmName,
             host.version,
@@ -4659,6 +4698,8 @@ export function mountMarketRoutes(
             undefined,
             currentVersion,
             stableOnly,
+            orgPin,
+            orgPin,
           )
           // A compatible version is only advice until the release-age gate
           // agrees: the dialog says "update to X", and clicking that used to
@@ -6289,6 +6330,12 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'plugin is not installed' })
               return
             }
+            const policy = getPolicy()
+            if (policy.allow !== null && policy.allow.length === 0) {
+              logEvent('warn', 'source-migration-rejected', `${name}: not allowed by policy`)
+              sendJson(response, 403, { error: '你的组织不允许迁移这个插件 / your organization does not allow migrating this plugin' })
+              return
+            }
 
             // Two ways in, one transaction out (#1012). The discovered
             // Git -> npm case needs no request body. An npm -> npm rename
@@ -6305,6 +6352,7 @@ export function mountMarketRoutes(
               return
             }
             let targetName: string
+            let targetEntry: Pick<RegistryPlugin, 'name' | 'npm'> | null = null
             if (kind === 'npm-rename') {
               const to = typeof body.to === 'string' ? body.to.trim() : ''
               if (!NPM_NAME_RE.test(to) || to === name) {
@@ -6338,10 +6386,16 @@ export function mountMarketRoutes(
                 verified = declared !== null && named !== null
                   && declared.target.toLowerCase() === to.toLowerCase()
                   && declared.entry === named
+                if (verified) targetEntry = named
               } catch (error) {
                 logEvent('warn', 'source-migration', `${name}: catalog lookup failed — ${error instanceof Error ? error.message : String(error)}`)
               }
               if (!verified) {
+                if (policy.allow !== null && !entryAllowed({ name: to, npm: to }, policy.allow)) {
+                  logEvent('warn', 'source-migration-rejected', `${name} -> ${to}: not allowed by policy`)
+                  sendJson(response, 403, { error: '你的组织不允许迁移到这个插件 / your organization does not allow migrating to this plugin' })
+                  return
+                }
                 sendJson(response, 400, {
                   error: `目标包名 ${to} 不在市场目录里，或目录没有声明它是「${name}」的新名字；未执行迁移。 / The target ${to} is not in the market catalog, or the catalog does not declare it as the new name of "${name}"; migration was not performed.`,
                 })
@@ -6353,6 +6407,7 @@ export function mountMarketRoutes(
               try {
                 const registry = await loadRegistry()
                 migration = findGitToNpmMigration(registry.plugins, spec)
+                if (migration !== null) targetEntry = findNpmTargetEntry(registry.plugins, migration.target)
               } catch (error) {
                 logEvent('warn', 'source-migration', `${name}: catalog lookup failed — ${error instanceof Error ? error.message : String(error)}`)
               }
@@ -6363,6 +6418,11 @@ export function mountMarketRoutes(
                 return
               }
               targetName = migration.target
+            }
+            if (!entryAllowed(targetEntry ?? { name: targetName, npm: targetName }, policy.allow)) {
+              logEvent('warn', 'source-migration-rejected', `${name} -> ${targetName}: not allowed by policy`)
+              sendJson(response, 403, { error: '你的组织不允许迁移到这个插件 / your organization does not allow migrating to this plugin' })
+              return
             }
             // "The previous source" is the Git ref for a discovered migration
             // and the old package for a rename; every rollback sentence below
@@ -6463,7 +6523,9 @@ export function mountMarketRoutes(
               return
             }
 
-            const add = await runPlugin(config.profile, ['add', `${targetName}@latest`])
+            const targetPin = pinnedVersion(targetName, policy)
+            const addTarget = targetPin !== undefined ? `${targetName}@${targetPin}` : `${targetName}@latest`
+            const add = await runPlugin(config.profile, ['add', addTarget])
             if (add.exitCode !== 0 || add.timedOut || add.cancelled) {
               await failWithRollback(failureDetail(add), {
                 ignoredBuilds: blockedBuilds(add),
@@ -6673,6 +6735,12 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'plugin is not installed' })
               return
             }
+            const policy = getPolicy()
+            if (policy.allow !== null && policy.allow.length === 0) {
+              logEvent('warn', 'update-rejected', `${name}: not allowed by policy`)
+              sendJson(response, 403, { error: '你的组织不允许更新这个插件 / your organization does not allow updating this plugin' })
+              return
+            }
             if (restore && !isLocalSpec(spec)) {
               sendJson(response, 400, { error: 'restore 只适用于 link:/file: 的本地开发安装。 / Restore only applies to locally developed link:/file: installs.' })
               return
@@ -6691,10 +6759,12 @@ export function mountMarketRoutes(
               // so the ordinary update check can see it again. Same add path
               // as a registry update — only the resolved target changes.
               let catalogTarget: string | null = null
+              let restoredEntry: RegistryPlugin | null = null
               try {
                 const registry = await loadRegistry()
                 const evidence = readInstalledRepoEvidence(config.profile, name, spec, activeProfileDir)
                 const entry = findCatalogEntryForLocal(registry.plugins, name, evidence.identities, evidence.hints)
+                restoredEntry = entry
                 catalogTarget = entry === null ? null : restoreTargetForLocal(entry, evidence.identities)
                 const workspaceDeps = workspaceProtocolDeps(readInstalledManifest(config.profile, name, activeProfileDir))
                 if (catalogTarget !== null && restoreBlockedByWorkspace(catalogTarget, workspaceDeps)) {
@@ -6712,7 +6782,17 @@ export function mountMarketRoutes(
                 })
                 return
               }
+              if (restoredEntry === null || !entryAllowed(restoredEntry, policy.allow)) {
+                logEvent('warn', 'update-rejected', `${name}: restore target not allowed by policy`)
+                sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
+                return
+              }
               spec = catalogTarget
+            }
+            if (!restore && !(await isPackageAllowedByPolicy(name, policy))) {
+              logEvent('warn', 'update-rejected', `${name}: not allowed by policy`)
+              sendJson(response, 403, { error: '你的组织不允许更新这个插件 / your organization does not allow updating this plugin' })
+              return
             }
             // Replacing a package on disk under a live agent is a mixed-state
             // hazard the "restart" verdict cannot fix: the running module keeps
@@ -6770,6 +6850,7 @@ export function mountMarketRoutes(
             // reported — a colliding npm package replaced the private install.
             const { gitSpec, genericGitTarget } = gitUpdateTargets(spec)
             const isGit = gitSpec !== null || genericGitTarget !== null
+            const orgPin = pinnedVersion(name, policy)
             // A queued exact compatibility target names an npm release. If
             // the source changed to Git in the meantime, taking this branch
             // would ignore the target and update an unrelated revision.
@@ -6788,6 +6869,16 @@ export function mountMarketRoutes(
                 if (releaseUpdate === null || (compatVersion !== null && releaseUpdate.version !== compatVersion)) {
                   sendJson(response, 409, { error: '无法确认新版完整包，插件没有改动。请刷新市场后重试。 / The published complete package could not be verified. Nothing was changed; refresh the market and try again.' })
                   return
+                }
+                if (orgPin !== undefined) {
+                  const cmpPin = compareVersions(releaseUpdate.version, orgPin)
+                  if (cmpPin === null || cmpPin > 0) {
+                    logEvent('warn', 'update-rejected', `${name}@${releaseUpdate.version}: exceeds organization pin ${orgPin}`)
+                    sendJson(response, 403, {
+                      error: `你的组织把 ${name} 固定在 ${orgPin}，不能更新到更高的 ${releaseUpdate.version}；插件没有改动。 / Your organization pins ${name} to ${orgPin}, so updating to ${releaseUpdate.version} is not allowed. Nothing was changed.`,
+                    })
+                    return
+                  }
                 }
                 if (installedVersion !== null && !isUpgrade(installedVersion, releaseUpdate.version)) {
                   invalidateUpdates()
@@ -6827,7 +6918,7 @@ export function mountMarketRoutes(
             // told an update existed and then handed the stable build. The
             // dist-tag has to follow the same setting the offer came from.
             // The market follows its channel; everything else is `latest`.
-            const selfChannel = SELF_NAMES.has(name) ? activeChannel() : null
+            const selfChannel = orgPin === undefined && SELF_NAMES.has(name) ? activeChannel() : null
             const tag = selfChannel === null ? 'latest' : DIST_TAG[selfChannel]
             let expectedNpmVersion: string | null = releaseUpdate?.version ?? null
             /** The target could not be pinned because registry lookups failed (#1047). */
@@ -6866,8 +6957,15 @@ export function mountMarketRoutes(
             // failure with a name.
             if (usesNpmUpdateTarget) {
               const installedVersion = readInstalledVersion(config.profile, name, activeProfileDir)
-              const orgPin = pinnedVersion(name)
               if (compatVersion !== null && orgPin !== undefined && compatVersion !== orgPin) {
+                const cmpPin = compareVersions(compatVersion, orgPin)
+                if (cmpPin === null || cmpPin > 0) {
+                  logEvent('warn', 'update-rejected', `${name}@${compatVersion}: exceeds organization pin ${orgPin}`)
+                  sendJson(response, 403, {
+                    error: `你的组织把 ${name} 固定在 ${orgPin}，不能更新到更高的 ${compatVersion}；插件没有改动。 / Your organization pins ${name} to ${orgPin}, so updating to ${compatVersion} is not allowed. Nothing was changed.`,
+                  })
+                  return
+                }
                 invalidateUpdates()
                 sendJson(response, 409, { staleTarget: true, error: '组织指定的版本已变化，请刷新市场。插件没有改动。 / The organization has pinned a different version. Refresh the market; nothing was changed.' })
                 return
@@ -6903,7 +7001,7 @@ export function mountMarketRoutes(
               if (desktopStable) {
                 const endpointLatest = await fetchRegistryLatest(name)
                 // What the organization allows as the newest, when it pinned one.
-                const orgNewest = pinnedVersion(name) ?? endpointLatest
+                const orgNewest = orgPin ?? endpointLatest
                 // Repeated legacy requests are already complete. An explicit
                 // client target must still pass the stale-target checks below.
                 if (body.eligibleVersion === undefined && compatVersion === null && orgNewest === installedVersion) {
@@ -6911,7 +7009,7 @@ export function mountMarketRoutes(
                   sendJson(response, 200, { ok: true, skipped: 'current', name, version: installedVersion })
                   return
                 }
-                const eligible = await resolveDesktopMatureUpdate(name, installedVersion, config.profile, activeProfileDir, endpointLatest, compatVersion ?? pinnedVersion(name))
+                const eligible = await resolveDesktopMatureUpdate(name, installedVersion, config.profile, activeProfileDir, endpointLatest, compatVersion ?? orgPin)
                 if (body.eligibleVersion !== undefined && body.eligibleVersion !== eligible.candidate) {
                   invalidateUpdates()
                   sendJson(response, 409, {
@@ -6996,9 +7094,11 @@ export function mountMarketRoutes(
                 }
                 expectedNpmVersion = compatVersion
               }
-              const registryLatest = expectedNpmVersion ?? compatVersion ?? (selfChannel === null
-                ? await fetchNpmLatest(name)
-                : await versionOnChannel(name, selfChannel, await fetchNpmLatest(name)))
+              const registryLatest = expectedNpmVersion ?? compatVersion ?? (orgPin !== undefined
+                ? orgPin
+                : (selfChannel === null
+                  ? await fetchNpmLatest(name)
+                  : await versionOnChannel(name, selfChannel, await fetchNpmLatest(name))))
               if (expectedNpmVersion === null) expectedNpmVersion = registryLatest
               // Both registry lookups failed (#1047): nothing can be pinned,
               // so pnpm resolves the dist-tag itself. That is a working
@@ -7100,8 +7200,9 @@ export function mountMarketRoutes(
             // `github:owner/repo` untouched, so passing a restore through it
             // still gets a China-region mirror where one applies and changes
             // nothing where one does not.
+            const restorePin = restore && NPM_NAME_RE.test(spec) ? pinnedVersion(spec, policy) : undefined
             let target = restore
-              ? (NPM_NAME_RE.test(spec) ? `${spec}@${tag}` : await acceleratedTarget(spec, region))
+              ? (NPM_NAME_RE.test(spec) ? `${spec}@${restorePin ?? tag}` : await acceleratedTarget(spec, region))
               : releaseUpdate !== null ? releaseUpdate.target
               : usesNpmUpdateTarget
                 ? (expectedNpmVersion !== null ? `${name}@${expectedNpmVersion}` : `${name}@${tag}`)
