@@ -43,6 +43,9 @@ function sanitize(text: string): string {
     // messages), so strip them at the single choke point (issue #98
     // analysis: log filtering).
     .replace(/[\u0000-\u001f\u007f]/g, '')
+    // Redact generic URL userinfo before keyword/token rules so embedded
+    // passwords or usernames like `token:...` never leak or swallow the host.
+    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/?#"'<>]+)@(?=[^\s/?#@"'<>]+)/g, '$1***@')
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
     .replace(/gh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_***')
     .replace(/npm_[A-Za-z0-9]{16,}/g, 'npm_***')
