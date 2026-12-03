@@ -597,6 +597,12 @@ export function useMarketRender(c: MarketRenderIn) {
                 )
   }
 
+  const repositoryLink = (p: RegistryPlugin) => linksToGithub(p) && (
+    <a className={css.repoMarkLink} href={p.url} target="_blank" rel="noreferrer" aria-label={`${p.name} — ${t('repoLink')}`} title={t('repoLink')}>
+      <GithubRepoMark className={css.repoMark} />
+    </a>
+  )
+
   const recentTile = (p: RegistryPlugin) => {
     const desc = (p.description && (p.description[lang] || p.description.en)) || ''
     const record = recordForUrl(records, p.url)
@@ -605,11 +611,12 @@ export function useMarketRender(c: MarketRenderIn) {
       <div key={p.url} className={blocked ? `${css.recentTile} ${css.cardBlocked}` : css.recentTile}>
         <div className={css.recentTitle}>
           <OwnerAvatar name={p.name} owner={p.owner || ''} icon={p.icon ?? undefined} trusted={p.source !== undefined} className={css.recentAv} />
-          <div className={css.recentName}>
-            {/* Same as a card: the name opens the detail dialog. */}
+          <div className={`${css.recentName} ${css.nmRow}`}>
+            {/* Same as a card: the name opens the detail, the mark opens the source. */}
             <button type="button" className={`${css.nm} ${css.nmButton}`} title={p.name} onClick={() => setConfirming(p)}>
               {pluginName(p.name, p.npm)}
             </button>
+            {repositoryLink(p)}
           </div>
           {installAction(p)}
         </div>
@@ -647,11 +654,7 @@ export function useMarketRender(c: MarketRenderIn) {
               <button type="button" className={css.nmButton} title={p.name} onClick={() => setConfirming(p)}>
                 {pluginName(p.name, p.npm)}
               </button>
-              {linksToGithub(p) && (
-                <a className={css.repoMarkLink} href={p.url} target="_blank" rel="noreferrer" aria-label={`${p.name} — ${t('repoLink')}`} title={t('repoLink')}>
-                  <GithubRepoMark className={css.repoMark} />
-                </a>
-              )}
+              {repositoryLink(p)}
               {p.deprecated === true && <span className={css.depBadge}>{t('deprecatedBadge')}</span>}
             </div>
             <div className={css.byline}>

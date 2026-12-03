@@ -12224,6 +12224,37 @@ describe('recently added Discover row (#780)', () => {
     expect(dialog.getByRole('button', { name: en.confirmInstall })).toBeTruthy()
   })
 
+  it('keeps the repository link separate from the detail button in recent tiles (#1350)', async () => {
+    const github = { ...entry('recent-repo', 900, 1), url: 'https://github.com/alice/recent-repo/tree/main/plugin' }
+    const internal = {
+      ...entry('internal-recent', 800, 1), url: 'https://repo.acme.internal/tools/internal-recent',
+      source: { id: 'acme', label: { en: 'Acme internal' } },
+    }
+    stubFetch({ '/dsh-market/registry': registry([github, internal]) })
+    render(<MarketSection {...props()} />)
+    const strip = await screen.findByRole('region', { name: en.recentlyAdded })
+    const name = within(strip).getByRole('button', { name: github.name })
+    const tile = name.closest<HTMLElement>(`.${css.recentTile}`)!
+    const link = within(tile).getByRole('link', { name: `${github.name} — ${en.repoLink}` })
+    expect(link.getAttribute('href')).toBe(github.url)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noreferrer')
+    expect(link.getAttribute('title')).toBe(en.repoLink)
+    expect(link.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+    expect(name.parentElement).toBe(link.parentElement)
+    expect(name.getAttribute('title')).toBe(github.name)
+    const privateTile = within(strip).getByRole('button', { name: internal.name }).closest<HTMLElement>(`.${css.recentTile}`)!
+    expect(privateTile.querySelector(`.${css.repoMarkLink}`)).toBeNull()
+
+    // The link takes the user to the source rather than opening the detail.
+    link.addEventListener('click', event => event.preventDefault(), { once: true })
+    fireEvent.click(link)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(name)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('button', { name: en.confirmInstall })).toBeTruthy()
+  })
+
   it('keeps extra recent tiles on a quiet horizontal scroll, capped at eight', async () => {
     const extra = Array.from({ length: 10 }, (_, index) => entry(`recent-extra-${index}`, 800 - index, 1))
     stubFetch({ '/dsh-market/registry': registry([...rows(), ...extra]) })
