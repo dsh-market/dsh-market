@@ -3863,20 +3863,67 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		//#endregion
 		//#region src/client/org-policy.ts
+		/**
+		* The switches an administrator's policy turned OFF, as the page last heard
+		* them from the server (the catalog response carries them).
+		*
+		* Module state rather than context: the image gate and the comment button sit
+		* in functions far from any component that could receive a prop, and the value
+		* is only ever replaced as a whole when a catalog arrives. The default — both
+		* allowed — is what everyone with no policy has, so nothing changes for them.
+		*
+		* The server owns the rules; this only lets the page stop asking for things
+		* it was told it may not have.
+		*/
 		const OPEN = {
 			externalImages: true,
-			comments: true
+			comments: true,
+			sponsors: true,
+			selfUpdate: true,
+			submitUrl: null
 		};
 		let current = OPEN;
+		const listeners$3 = /* @__PURE__ */ new Set();
+		function parseSubmitUrl(raw) {
+			if (raw === false) return false;
+			if (typeof raw !== "string") return null;
+			const trimmed = raw.trim();
+			if (trimmed === "") return null;
+			try {
+				const parsed = new URL(trimmed);
+				return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+			} catch {
+				return null;
+			}
+		}
+		function samePolicy(a, b) {
+			return a.externalImages === b.externalImages && a.comments === b.comments && a.sponsors === b.sponsors && a.selfUpdate === b.selfUpdate && a.submitUrl === b.submitUrl;
+		}
 		/** Replace the policy with what the server sent (`undefined`/absent = no restrictions). */
 		function setOrgPolicy(sent) {
-			current = sent === null || sent === void 0 ? OPEN : {
+			const next = sent === null || sent === void 0 ? OPEN : {
 				externalImages: sent.externalImages !== false,
-				comments: sent.comments !== false
+				comments: sent.comments !== false,
+				sponsors: sent.sponsors !== false,
+				selfUpdate: sent.selfUpdate !== false,
+				submitUrl: parseSubmitUrl(sent.submitUrl)
 			};
+			if (samePolicy(current, next)) return;
+			current = next;
+			for (const listener of listeners$3) listener();
 		}
 		function orgPolicy() {
 			return current;
+		}
+		function subscribe(listener) {
+			listeners$3.add(listener);
+			return () => {
+				listeners$3.delete(listener);
+			};
+		}
+		/** Reactive read of the current policy so header/sponsor surfaces update when status or catalog arrives. */
+		function useOrgPolicy() {
+			return (0, react.useSyncExternalStore)(subscribe, orgPolicy, orgPolicy);
 		}
 		/** Whether an image URL may be loaded under the policy: any, or only the page's own origin. */
 		function imageAllowed(url) {
@@ -12624,6 +12671,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					restoreDrainMarkers(status);
 					setEnvReady(status.pnpm !== false);
 					applyGithubRouting(status);
+					if (status.policy !== void 0) setOrgPolicy(status.policy);
 					if (typeof status.boot === "string") {
 						discoveryScan.setBoot(status.boot);
 						if (mounted.current && observeUpdateCheckBoot(status.boot, boot)) refreshInstalled();
@@ -13141,6 +13189,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* user has blocked or the host cannot run.
 		*/
 		function withSponsoredFirst(all, recent, eligible = () => true, sponsors = SPONSORS) {
+			if (!orgPolicy().sponsors) return [...recent];
 			const order = active(sponsors).flatMap((sponsor) => sponsor.plugins.map(keyOf));
 			if (order.length === 0) return [...recent];
 			const rank = (plugin) => {
@@ -13552,6 +13601,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				data,
 				repoHints
 			]);
+			const policy = useOrgPolicy();
 			const recentlyAdded = (0, react.useMemo)(() => data === null || tab !== "discover" || q.trim() !== "" || cat !== "all" || source !== "all" || timeRange !== "all" || sortField !== "downloads" || sortDir !== "desc" ? [] : withSponsoredFirst(data.plugins, visiblePlugins(data.plugins, {
 				category: "all",
 				query: "",
@@ -13571,7 +13621,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				blockedNameSet,
 				installed,
 				repoIdentities,
-				repoHints
+				repoHints,
+				policy.sponsors
 			]);
 			const [recentCollapsed, setRecentCollapsed] = (0, react.useState)(() => readRecentFlag(RECENT_COLLAPSED_KEY));
 			const [recentHidden, setRecentHidden] = (0, react.useState)(() => readRecentFlag(RECENT_HIDDEN_KEY));
@@ -16625,6 +16676,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* active sponsor is shown, in sponsors.json order: that order is the ranking.
 		*/
 		function SponsorMark({ lang, t }) {
+			if (!useOrgPolicy().sponsors) return null;
 			const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 			const list = SPONSORS.filter((sponsor) => sponsor.until === null || sponsor.until >= today);
 			if (list.length === 0) return null;
@@ -19072,7 +19124,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		//#endregion
 		//#region src/client/client-version.ts
-		const CLIENT_VERSION = "1.85.2";
+		const CLIENT_VERSION = "1.86.0";
 		/** Numeric x.y.z comparison; prerelease tags are ignored. null if either is not a version. */
 		function compareMarketVersions(a, b) {
 			const parse = (v) => {
@@ -19445,6 +19497,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const { activationWarnings, approveAndRetry, askRestore, backupBusy, backupMessage, blockedNames, bootId, brokenPluginNames, brokenPlugins, buildsSkipped, busyUrl, checkingUpdates, checkoutRecovery, compatibilityNotice, compatibilitySummary, configNamespaceIssues, data, debuggerLatch, describePlugin, dismissBrokenError, dismissBrokenPlugin, dismissingBroken, doCancel, doExportLog, doInstall, doRestart, doRollback, doUpdate, eligibleMarketVersion, enableSidebar, undoSidebar, showSidebarAdded, envFailed, envFixing, envReady, exportState, favoriteTabCount, fixEnv, hasUpdates, headRef, heldMarketVersion, hostBusy, hostDependencyFindings, hotNames, installError, installedOtherCount, lang, marketGone, missingRestoreCount, notificationSnapshot, openInHost, operationsOpen, pendingBackup, pendingRefreshNames, pendingRestart, profileBlocked, records, recordsRef, recovery, refreshInstalled, removingName, replacing, resolveConflict, restartEnabled, restartHold, restartReachable, restarting, restoreErrors, rollingBack, runQueuedNow, setBuildsSkipped, setCat, setOperationsOpen, setQ, setRecords, setRecoveryOpen, setRestartNoticeDismissed, setRestoreConfirmOpen, setSidebarTipDismissed, setTab, shadowSummary, showHostPending, showMarketWait, showSidebarTip, sidebarTipError, sidebarTipSaving, staleUpdate, startupRepair, supervisor, surface, t, tab, themeSnap, uiLocale, updateCheckFailed, updates, updatingName, version, marketOffer, takeMarketOffer, hostCaps, restartNames, updatedNames, activations } = c;
 			const [reloadingSelf, setReloadingSelf] = (0, react.useState)("idle");
 			const [reloadError, setReloadError] = (0, react.useState)("");
+			const policy = useOrgPolicy();
 			const staleServer = serverIsBehind(version);
 			/** Swap the new server half in, then reload the page so it matches. */
 			const applyNow = () => {
@@ -19495,7 +19548,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return null;
 				}
 			});
-			const showMarketOffer = marketOffer !== null && (marketOffer.version === null || marketOffer.version !== offerClosed);
+			const showMarketOffer = policy.selfUpdate && marketOffer !== null && (marketOffer.version === null || marketOffer.version !== offerClosed);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					ref: headRef,
@@ -19537,7 +19590,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 											className: Market_module_css_default.version,
 											title: t("versionHint"),
 											children: ["v", version]
-										}), marketOffer !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+										}), policy.selfUpdate && marketOffer !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 											type: "button",
 											className: Market_module_css_default.marketVersionUpdate,
 											disabled: updatingName !== null || busyUrl !== null,
@@ -19545,9 +19598,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 											children: updatingName === marketOffer.name ? t("updating") : t("marketVersionUpdateNow").replace("{0}", marketOffer.version === null ? "" : ` v${marketOffer.version.replace(/^v/, "")}`)
 										})]
 									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+									policy.submitUrl !== false && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
 										className: Market_module_css_default.submitLink,
-										href: "https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md",
+										href: typeof policy.submitUrl === "string" ? policy.submitUrl : "https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md",
 										target: "_blank",
 										rel: "noreferrer",
 										children: t("submitPlugin")
@@ -19874,7 +19927,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 									className: Market_module_css_default.grow,
 									children: [
-										t("staleBanner").replace("{0}", "1.85.2").replace("{1}", version ?? ""),
+										t("staleBanner").replace("{0}", "1.86.0").replace("{1}", version ?? ""),
 										" ",
 										hostCaps.selfReload || restartEnabled && restartReachable && debuggerLatch === null ? null : t(hostCaps.desktop ? "staleDesktopHint" : "staleManualHint"),
 										reloadingSelf === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [" ", reloadError !== "" ? reloadError : t(hostCaps.desktop ? "staleDesktopHint" : "staleManualHint")] })
