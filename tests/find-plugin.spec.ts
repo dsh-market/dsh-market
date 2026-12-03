@@ -301,8 +301,8 @@ describe('/find-plugin: a thinking model', () => {
     expect(recommendations.picks.map(pick => pick.name)).toEqual(['callai-seo-mcp'])
     expect(llm.calls).toHaveLength(2)
     const { provider, model } = selection
-    expect(llm.calls[0]).toMatchObject({ provider, model, maxTokens: 6000 })
-    expect(llm.calls[1]).toMatchObject({ provider, model, maxTokens: 8000 })
+    expect(llm.calls[0]).toMatchObject({ provider, model, sessionId: 'dshmarket', maxTokens: 6000 })
+    expect(llm.calls[1]).toMatchObject({ provider, model, sessionId: 'dshmarket', maxTokens: 8000 })
     for (const call of llm.calls) {
       expect(call).not.toHaveProperty('temperature')
       expect(call).not.toHaveProperty('reasoningEffort')
