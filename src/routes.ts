@@ -81,7 +81,18 @@ import { isExactReleaseVersion, isStableReleaseVersion } from './release-candida
 import { createUpdateNotificationMonitor } from './update-notifications.ts'
 import { DEFAULT_UPDATE_CHECK_INTERVAL_HOURS, isUpdateCheckIntervalHours } from './update-notification-settings.ts'
 import { createThemeManager, type LoaderEntry } from './themes.ts'
-import { readJsonBody, readRawBody, refuseUnadmitted, sameOrigin, sendJson } from './http.ts'
+import {
+  DEFAULT_BODY_STALL_TIMEOUT_MS,
+  LARGE_BODY_TOTAL_TIMEOUT_MS,
+  RequestBodyTimeoutError,
+  RequestBodyTooLargeError,
+  readRawBody,
+  refuseUnadmitted,
+  sameOrigin,
+  sendBodyTimeout,
+  sendJson,
+  type ReadBodyOptions,
+} from './http.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { asHmr, claimInstance, reloadSelf, selfReloadReply, type SelfReloadOutcome } from './self-reload.ts'
 import { readTelemetryState, sendOpened, setTelemetryEnabled, startHeartbeat, type HeartbeatOptions } from './telemetry.ts'
@@ -3020,6 +3031,11 @@ export function mountMarketRoutes(
   type RouteHandler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>
   type RouteDefinition = { kind: 'exact' | 'prefix'; path: string; handler: RouteHandler }
   const legacyHandlers = new Map<string, RouteHandler>()
+  // In-memory replays created by `invokeLegacy` (deferred drain, v1 async
+  // continuation) already passed external HTTP admission on the original
+  // request; their `source.socket` may be closed (`remoteAddress === undefined`)
+  // by the time replay runs, so post-read admission only guards external reads.
+  const internalReplays = new WeakSet<IncomingMessage>()
   const captureLegacy = (path: string, route: RouteDefinition): RouteDefinition => {
     legacyHandlers.set(path, route.handler)
     return route
@@ -3045,6 +3061,7 @@ export function mountMarketRoutes(
       headers: { ...source.headers },
       socket: source.socket,
     })
+    internalReplays.add(replay)
     if (options?.drainCall !== undefined) drainCalls.set(replay, options.drainCall)
     let status = 200
     let text = ''
@@ -3558,6 +3575,60 @@ export function mountMarketRoutes(
     return dispose
   }
 
+  type AdmittedRead<T> = { ok: true; value: T } | { ok: false }
+
+  const readAdmittedRawBody = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    maxBytes: number,
+    options?: ReadBodyOptions,
+  ): Promise<AdmittedRead<Buffer>> => {
+    let raw: Buffer
+    try {
+      raw = await readRawBody(request, maxBytes, options)
+    } catch (error) {
+      if (error instanceof RequestBodyTimeoutError) {
+        sendBodyTimeout(request, response)
+        return { ok: false }
+      }
+      throw error
+    }
+    if (!internalReplays.has(request) && enforceHostGate && refuseUnadmitted(request, response)) {
+      return { ok: false }
+    }
+    return { ok: true, value: raw }
+  }
+
+  const readAdmittedJsonBody = async <T = unknown>(
+    request: IncomingMessage,
+    response: ServerResponse,
+    options?: ReadBodyOptions & { maxBytes?: number; allowEmpty?: boolean; invalidAsNull?: boolean },
+  ): Promise<AdmittedRead<T>> => {
+    const maxBytes = options?.maxBytes ?? 4096
+    let rawRead: AdmittedRead<Buffer>
+    try {
+      rawRead = await readAdmittedRawBody(request, response, maxBytes, options)
+    } catch (error) {
+      if (options?.invalidAsNull === true && error instanceof RequestBodyTooLargeError) {
+        sendJson(response, 413, { ok: false, error: error.message }, { connection: 'close' })
+        return { ok: false }
+      }
+      throw error
+    }
+    if (!rawRead.ok) return rawRead
+    if (rawRead.value.length === 0 && options?.allowEmpty === true) {
+      return { ok: true, value: null as T }
+    }
+    try {
+      return { ok: true, value: JSON.parse(rawRead.value.toString('utf8')) as T }
+    } catch (error) {
+      if (options?.invalidAsNull === true && error instanceof SyntaxError) {
+        return { ok: true, value: null as T }
+      }
+      throw error
+    }
+  }
+
   const telemetryOptions: HeartbeatOptions = {
     version: marketVersion(),
     hostVersion: () => dshHostInfo()?.version ?? null,
@@ -3627,7 +3698,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = await readJsonBody(request) as { enabled?: unknown } | null
+          const read = await readAdmittedJsonBody<{ enabled?: unknown } | null>(request, response)
+          if (!read.ok) return
+          const body = read.value
           if (body === null || typeof body !== 'object' || typeof body.enabled !== 'boolean') {
             sendJson(response, 400, { error: 'enabled must be a boolean' })
             return
@@ -3657,7 +3730,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = await readJsonBody(request)
+          const read = await readAdmittedJsonBody(request, response)
+          if (!read.ok) return
+          const body = read.value
           if (body === null || typeof body !== 'object' || Array.isArray(body)) {
             sendJson(response, 400, { error: 'expected an update-check setting or check request' })
             return
@@ -3835,7 +3910,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { packageName?: unknown; force?: unknown; busyPolicy?: unknown }
+          const read = await readAdmittedJsonBody<{ packageName?: unknown; force?: unknown; busyPolicy?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const packageName = typeof body.packageName === 'string' ? body.packageName : ''
           if (!NPM_NAME_RE.test(packageName)) {
             sendJson(response, 400, { schema: UPDATE_API_V1_SCHEMA, error: 'a valid package name is required' })
@@ -4100,7 +4177,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { operationId?: unknown }
+          const read = await readAdmittedJsonBody<{ operationId?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const operationId = typeof body.operationId === 'string' ? body.operationId : ''
           const trackedOperation = operationsV1.get(operationId)
           const legacyRollbackId = operationsV1.beginRollback(operationId)
@@ -4185,7 +4264,9 @@ export function mountMarketRoutes(
         }
         if (!sameOrigin(request)) return sendJson(response, 403, { error: 'untrusted origin' })
         try {
-          const body = await readJsonBody(request, MAX_BACKUP_BYTES + 4096) as { backup?: unknown }
+          const read = await readAdmittedJsonBody<{ backup?: unknown }>(request, response, { maxBytes: MAX_BACKUP_BYTES + 4096 })
+          if (!read.ok) return
+          const body = read.value
           await withMutationLock(response, 'install', async () => {
             pendingRollbacks.clear()
             sendJson(response, 200, { ok: true, ...await restoreBackup(body.backup) })
@@ -4214,7 +4295,9 @@ export function mountMarketRoutes(
         }
         if (!sameOrigin(request)) return sendJson(response, 403, { error: 'untrusted origin' })
         try {
-          const body = await readJsonBody(request) as { action?: unknown; url?: unknown; username?: unknown; password?: unknown; remember?: unknown }
+          const read = await readAdmittedJsonBody<{ action?: unknown; url?: unknown; username?: unknown; password?: unknown; remember?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const url = typeof body.url === 'string' ? body.url : ''
           const username = typeof body.username === 'string' ? body.username : ''
           const typed = typeof body.password === 'string' ? body.password : ''
@@ -4274,7 +4357,9 @@ export function mountMarketRoutes(
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(new GistError('Gist operation timed out', 'timeout')), 25_000)
         try {
-          const body = await readJsonBody(request) as { action?: unknown; token?: unknown; gistId?: unknown; includeDeps?: unknown; includeConfig?: unknown }
+          const read = await readAdmittedJsonBody<{ action?: unknown; token?: unknown; gistId?: unknown; includeDeps?: unknown; includeConfig?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const { token, source } = await resolveGistTokenSource(body.token)
           if (body.action === 'export') {
             const gistIdInput = typeof body.gistId === 'string' ? body.gistId.trim() : ''
@@ -4342,7 +4427,9 @@ export function mountMarketRoutes(
           sendJson(response, 403, { error: 'untrusted origin' })
           return
         }
-        const body = await readJsonBody(request).catch(() => null) as { query?: unknown } | null
+        const read = await readAdmittedJsonBody<{ query?: unknown } | null>(request, response, { invalidAsNull: true })
+        if (!read.ok) return
+        const body = read.value
         const query = typeof body?.query === 'string' ? body.query.slice(0, 500) : ''
         if (query.trim() === '') {
           sendJson(response, 400, { code: 'empty', error: '请先描述你想要什么样的插件。 / Describe the plugin you want first.' })
@@ -4379,7 +4466,9 @@ export function mountMarketRoutes(
           sendJson(response, 403, { error: 'untrusted origin' })
           return
         }
-        const body = await readJsonBody(request).catch(() => null) as { on?: unknown } | null
+        const read = await readAdmittedJsonBody<{ on?: unknown } | null>(request, response, { invalidAsNull: true })
+        if (!read.ok) return
+        const body = read.value
         if (typeof body?.on !== 'boolean') {
           sendJson(response, 400, { error: 'on must be true or false' })
           return
@@ -4409,7 +4498,9 @@ export function mountMarketRoutes(
           sendJson(response, 403, { error: 'untrusted origin' })
           return
         }
-        const body = await readJsonBody(request).catch(() => null) as { exclude?: unknown; lang?: unknown } | null
+        const read = await readAdmittedJsonBody<{ exclude?: unknown; lang?: unknown } | null>(request, response, { allowEmpty: true, invalidAsNull: true })
+        if (!read.ok) return
+        const body = read.value
         const exclude = Array.isArray(body?.exclude) ? body.exclude.filter((name): name is string => typeof name === 'string').slice(0, 200) : []
         try {
           const result = await aiRecommend({
@@ -4552,7 +4643,9 @@ export function mountMarketRoutes(
         }
         let body: unknown
         try {
-          body = await readJsonBody(request, 32 * 1024)
+          const read = await readAdmittedJsonBody(request, response, { maxBytes: 32 * 1024 })
+          if (!read.ok) return
+          body = read.value
         } catch (error) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
@@ -4647,7 +4740,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { npmName?: unknown; upgradeOnly?: unknown }
+          const read = await readAdmittedJsonBody<{ npmName?: unknown; upgradeOnly?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const npmName = typeof body.npmName === 'string' ? body.npmName : ''
           const upgradeOnly = body.upgradeOnly === true
           if (!NPM_NAME_RE.test(npmName)) {
@@ -4967,7 +5062,9 @@ export function mountMarketRoutes(
         let backup: ProfileBackup | null = null
         try {
           await withMutationLock(response, 'write', async () => {
-            const body = (await readJsonBody(request)) as { order?: unknown } | null
+            const read = await readAdmittedJsonBody<{ order?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             if (body === null || typeof body !== 'object') {
               sendJson(response, 400, { error: 'JSON body is required / 需要 JSON body' })
               return
@@ -5063,7 +5160,9 @@ export function mountMarketRoutes(
         try {
           // save carries the FULL community order + disabled list, which can
           // exceed the 4KiB default (CJK names are 3 bytes/char).
-          const body = (await readJsonBody(request, 256 * 1024)) as { action?: unknown; name?: unknown; bundleOrder?: unknown; disabled?: unknown } | null
+          const read = await readAdmittedJsonBody<{ action?: unknown; name?: unknown; bundleOrder?: unknown; disabled?: unknown } | null>(request, response, { maxBytes: 256 * 1024 })
+          if (!read.ok) return
+          const body = read.value
           if (body === null || typeof body !== 'object') {
             sendJson(response, 400, { error: 'JSON body is required / 需要 JSON body' })
             return
@@ -5155,7 +5254,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'write', async () => {
-            const body = (await readJsonBody(request)) as { snapshot?: unknown } | null
+            const read = await readAdmittedJsonBody<{ snapshot?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             if (body === null || typeof body !== 'object' || typeof body.snapshot !== 'string' || body.snapshot === '') {
               sendJson(response, 400, { error: 'snapshot id is required / 需要快照 id' })
               return
@@ -5211,7 +5312,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'write', async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown } | null
+            const read = await readAdmittedJsonBody<{ name?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             if (body === null || typeof body !== 'object' || typeof body.name !== 'string' || body.name === '') {
               sendJson(response, 400, { error: 'backup name is required / 需要备份文件名' })
               return
@@ -5248,7 +5351,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'write', async () => {
-            const body = (await readJsonBody(request)) as { snapshot?: unknown } | null
+            const read = await readAdmittedJsonBody<{ snapshot?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             if (body === null || typeof body !== 'object' || typeof body.snapshot !== 'string' || body.snapshot === '') {
               sendJson(response, 400, { error: 'snapshot id is required / 需要快照 id' })
               return
@@ -5284,7 +5389,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { name?: unknown }
+          const read = await readAdmittedJsonBody<{ name?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const name = typeof body.name === 'string' ? body.name : ''
           const installed = readInstalled(config.profile, activeProfileDir)
           const themeNames = await themes.installedThemeNames()
@@ -5321,7 +5428,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'write', async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown; enabled?: unknown }
+            const read = await readAdmittedJsonBody<{ name?: unknown; enabled?: unknown }>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const name = typeof body.name === 'string' ? body.name : ''
             const enabled = body.enabled === true
             if (name === 'dsh-market' || name === 'dshmarket') {
@@ -5457,7 +5566,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'write', async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown; text?: unknown } | null
+            const read = await readAdmittedJsonBody<{ name?: unknown; text?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const name = typeof body?.name === 'string' ? body.name : ''
             if (name === '') {
               sendJson(response, 400, { error: 'name is required / 需要 name' })
@@ -5538,7 +5649,9 @@ export function mountMarketRoutes(
               sendJson(response, 403, { ok: false, code: 'locked', error: '你的组织不允许添加目录 / your organization does not allow adding catalogs' })
               return
             }
-            const body = (await readJsonBody(request)) as { source?: unknown } | null
+            const read = await readAdmittedJsonBody<{ source?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const parsed = parseCatalogInput(typeof body?.source === 'string' ? body.source : '')
             if ('error' in parsed) {
               sendJson(response, 400, { ok: false, code: parsed.error, error: `invalid catalog address (${parsed.error}) / 目录地址不对` })
@@ -5601,9 +5714,18 @@ export function mountMarketRoutes(
             }
             let archive: Buffer
             try {
-              archive = await readRawBody(request, MAX_BUNDLE_BYTES)
-            } catch {
-              sendJson(response, 413, { ok: false, code: 'too-big', error: 'the bundle is too large / 离线包太大' })
+              const read = await readAdmittedRawBody(request, response, MAX_BUNDLE_BYTES, {
+                stallTimeoutMs: DEFAULT_BODY_STALL_TIMEOUT_MS,
+                totalTimeoutMs: LARGE_BODY_TOTAL_TIMEOUT_MS,
+              })
+              if (!read.ok) return
+              archive = read.value
+            } catch (error) {
+              if (error instanceof RequestBodyTooLargeError) {
+                sendJson(response, 413, { ok: false, code: 'too-big', error: 'the bundle is too large / 离线包太大' }, { connection: 'close' })
+                return
+              }
+              sendJson(response, 400, { ok: false, error: error instanceof Error ? error.message : 'failed to read bundle' })
               return
             }
             let extracted: ExtractedBundle
@@ -5672,7 +5794,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationQueued(async () => {
-            const body = (await readJsonBody(request)) as { id?: unknown } | null
+            const read = await readAdmittedJsonBody<{ id?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const id = typeof body?.id === 'string' ? body.id : ''
             const state = readMarketState(activeProfileDir)
             const saved = state.userCatalogs ?? []
@@ -5714,7 +5838,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationQueued(async () => {
-            const body = (await readJsonBody(request)) as { url?: unknown; favorited?: unknown } | null
+            const read = await readAdmittedJsonBody<{ url?: unknown; favorited?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const url = typeof body?.url === 'string' ? body.url.trim() : ''
             if (url === '' || (!url.startsWith('http://') && !url.startsWith('https://'))) {
               sendJson(response, 400, { error: 'url is required / 需要有效的 http(s) url' })
@@ -5769,7 +5895,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationQueued(async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown; blocked?: unknown } | null
+            const read = await readAdmittedJsonBody<{ name?: unknown; blocked?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const name = typeof body?.name === 'string' ? body.name.trim() : ''
             if (name === '' || name.length > MAX_BLOCKED_NAME) {
               sendJson(response, 400, { error: 'name is required / 需要 name' })
@@ -5822,7 +5950,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationQueued(async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown; exempt?: unknown } | null
+            const read = await readAdmittedJsonBody<{ name?: unknown; exempt?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const name = typeof body?.name === 'string' ? body.name.trim() : ''
             if (name === '' || name.length > MAX_BLOCKED_NAME) {
               sendJson(response, 400, { error: 'name is required / 需要 name' })
@@ -5873,7 +6003,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationQueued(async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown } | null
+            const read = await readAdmittedJsonBody<{ name?: unknown } | null>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const name = typeof body?.name === 'string' ? body.name.trim() : ''
             if (name === '' || name.length > MAX_BLOCKED_NAME) {
               sendJson(response, 400, { error: 'name is required / 需要 name' })
@@ -5934,13 +6066,15 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as {
+          const read = await readAdmittedJsonBody<{
             action?: unknown
             name?: unknown
             newName?: unknown
             members?: unknown
             enabled?: unknown
-          }
+          }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const action = typeof body.action === 'string' ? body.action : ''
           const known = action === 'create' || action === 'rename' || action === 'delete'
             || action === 'set-members' || action === 'toggle'
@@ -6056,7 +6190,9 @@ export function mountMarketRoutes(
         if (config.dismissStartupRepair === undefined || config.startupRepair === undefined) {
           return sendJson(response, 404, { error: 'startup repair is unavailable' })
         }
-        const body = await readJsonBody(request).catch(() => null) as { name?: unknown; repairId?: unknown } | null
+        const read = await readAdmittedJsonBody<{ name?: unknown; repairId?: unknown } | null>(request, response, { invalidAsNull: true })
+        if (!read.ok) return
+        const body = read.value
         if (typeof body?.name !== 'string' || !NPM_NAME_RE.test(body.name)
           || typeof body.repairId !== 'string' || body.repairId.trim() === '') {
           return sendJson(response, 400, { error: 'a package name and repair ID are required' })
@@ -6324,7 +6460,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'install', async () => {
-            const body = (await readJsonBody(request)) as { name?: unknown; kind?: unknown; to?: unknown; confirmAgentsRunning?: unknown }
+            const read = await readAdmittedJsonBody<{ name?: unknown; kind?: unknown; to?: unknown; confirmAgentsRunning?: unknown }>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const name = typeof body.name === 'string' ? body.name : ''
             if (!NPM_NAME_RE.test(name) || INBOX_BUNDLES.has(name)) {
               sendJson(response, 400, { error: 'plugin is not installed' })
@@ -6695,7 +6833,7 @@ export function mountMarketRoutes(
         }
         let switchedCheckout: string | undefined
         try {
-          const body = (await readJsonBody(request)) as {
+          const read = await readAdmittedJsonBody<{
             name?: unknown
             force?: unknown
             restore?: unknown
@@ -6703,7 +6841,9 @@ export function mountMarketRoutes(
             eligibleVersion?: unknown
             confirmAgentsRunning?: unknown
             busyPolicy?: unknown
-          }
+          }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const name = typeof body.name === 'string' ? body.name : ''
           const drainCall = drainCallOf(request)
           if (drainCall === undefined && body.busyPolicy === 'drain') {
@@ -8421,7 +8561,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { channel?: unknown }
+          const read = await readAdmittedJsonBody<{ channel?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const wanted = asChannel(body.channel)
           if (wanted === null) {
             sendJson(response, 400, { error: 'channel must be "stable", "beta" or "dev"' })
@@ -8466,7 +8608,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { region?: unknown }
+          const read = await readAdmittedJsonBody<{ region?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const wanted = asRegion(body.region)
           if (wanted === null) {
             sendJson(response, 400, { error: 'region must be "global" or "china"' })
@@ -8528,7 +8672,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { enabled?: unknown }
+          const read = await readAdmittedJsonBody<{ enabled?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           if (typeof body.enabled !== 'boolean') {
             sendJson(response, 400, { error: 'enabled must be true or false' })
             return
@@ -8592,7 +8738,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { settingsSection?: unknown; pluginsTab?: unknown } | null
+          const read = await readAdmittedJsonBody<{ settingsSection?: unknown; pluginsTab?: unknown } | null>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const hasSection = body !== null && body.settingsSection !== undefined
           const hasTab = body !== null && body.pluginsTab !== undefined
           if (!hasSection && !hasTab) {
@@ -8657,7 +8805,9 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as { proxy?: unknown }
+          const read = await readAdmittedJsonBody<{ proxy?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const wanted = body.proxy === null ? null : normalizeGithubProxy(body.proxy)
           if (body.proxy !== null && wanted === null) {
             sendJson(response, 400, {
@@ -8703,7 +8853,9 @@ export function mountMarketRoutes(
           // single maximum-length value plus its JSON wrapper could never be
           // sent — the sanitizer's cap and the transport's cap have to be
           // different sizes for either to mean anything (#527 review).
-          const body = (await readJsonBody(request, 256 * 1024)) as { buildEnv?: unknown }
+          const read = await readAdmittedJsonBody<{ buildEnv?: unknown }>(request, response, { maxBytes: 256 * 1024 })
+          if (!read.ok) return
+          const body = read.value
           if (body.buildEnv === null || typeof body.buildEnv !== 'object' || Array.isArray(body.buildEnv)) {
             sendJson(response, 400, {
               error: 'buildEnv must be a KEY/value 对象（空对象表示清除）/ buildEnv must be a KEY/value object (an empty object clears it)',
@@ -8753,7 +8905,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'install', async () => {
-            const body = (await readJsonBody(request)) as { confirm?: unknown; purge?: unknown }
+            const read = await readAdmittedJsonBody<{ confirm?: unknown; purge?: unknown }>(request, response)
+            if (!read.ok) return
+            const body = read.value
             // An explicit flag, not merely reaching the endpoint: this is the
             // one route whose accidental success cannot be undone from the UI
             // that would have undone it.
@@ -8977,7 +9131,9 @@ export function mountMarketRoutes(
             return at > 0 ? name.slice(0, at) : name
           }
           const PKG_RE = /^(@[A-Za-z0-9-~][A-Za-z0-9._~-]*\/)?[A-Za-z0-9-~][A-Za-z0-9._~-]*$/
-          const body = (await readJsonBody(request)) as { packages?: unknown }
+          const read = await readAdmittedJsonBody<{ packages?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const requested = (Array.isArray(body.packages) ? body.packages.map(String).map(stripVersion) : [])
             .filter(name => PKG_RE.test(name))
           const installed = requested
@@ -9128,13 +9284,15 @@ export function mountMarketRoutes(
           sendJson(response, 403, { error: 'untrusted origin' })
           return
         }
-        let operationId = ''
-        try {
-          const body = await readJsonBody(request) as { operationId?: unknown }
-          if (typeof body.operationId === 'string') operationId = body.operationId
-        } catch {
-          // The existing cancel-active callers post an empty body.
-        }
+        const read = await readAdmittedJsonBody<{ operationId?: unknown } | null>(request, response, {
+          allowEmpty: true,
+          invalidAsNull: true,
+        })
+        if (!read.ok) return
+        const body = read.value
+        const operationId = body !== null && typeof body === 'object' && typeof body.operationId === 'string'
+          ? body.operationId
+          : ''
         if (operationId !== '') {
           if (!drainCoordinator.cancel(operationId)) {
             sendJson(response, 400, { error: 'no deferred operation with that id' })
@@ -9168,12 +9326,14 @@ export function mountMarketRoutes(
           return
         }
         try {
-          const body = (await readJsonBody(request)) as {
+          const read = await readAdmittedJsonBody<{
             name?: unknown
             force?: unknown
             confirmAgentsRunning?: unknown
             busyPolicy?: unknown
-          }
+          }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const name = typeof body.name === 'string' ? body.name : ''
           if (drainCallOf(request) === undefined && body.busyPolicy === 'drain') {
             await handleDrainRequest(response, request, 'uninstall', body as Record<string, unknown>, name)
@@ -9490,7 +9650,9 @@ export function mountMarketRoutes(
         }
         try {
           await withMutationLock(response, 'install', async () => {
-            const body = (await readJsonBody(request)) as { rollbackId?: unknown }
+            const read = await readAdmittedJsonBody<{ rollbackId?: unknown }>(request, response)
+            if (!read.ok) return
+            const body = read.value
             const id = typeof body.rollbackId === 'string' ? body.rollbackId : ''
             const pending = pendingRollbacks.get(id)
             if (pending === undefined) {
@@ -9570,12 +9732,14 @@ export function mountMarketRoutes(
         // Set once the package is on disk, so a failure after that point is not reported as a failed install.
         let installLanded = false
         try {
-          const body = (await readJsonBody(request)) as {
+          const read = await readAdmittedJsonBody<{
             url?: unknown
             force?: unknown
             version?: unknown
             busyPolicy?: unknown
-          }
+          }>(request, response)
+          if (!read.ok) return
+          const body = read.value
           const drainCall = drainCallOf(request)
           if (drainCall === undefined && body.busyPolicy === 'drain') {
             const requestedUrl = typeof body.url === 'string' ? body.url : ''

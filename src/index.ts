@@ -275,7 +275,13 @@ export function useTrustedHosts(ctx: Context): () => void {
   // same reason as the authorities above.
   const previousGate = setRequestGateSource(() => {
     const connection = (gateCtx ?? ctx).get('connection') as { requestRejection?: unknown; admit?: unknown } | undefined
-    const gate = connection?.requestRejection
+    // Fail closed while the host's async `connection` service is still
+    // initializing (or has been disposed). Every supported DSH host —
+    // including 0.1.0-rc.8 — registers `connection` once started; only a
+    // mounted `connection` without `requestRejection` or `admit` means a
+    // legacy host with no browser login.
+    if (connection === undefined) return () => 503
+    const gate = connection.requestRejection
     if (typeof gate === 'function') {
       return request => (gate as (request: unknown) => number | undefined).call(connection, request)
     }
@@ -283,7 +289,7 @@ export function useTrustedHosts(ctx: Context): () => void {
     // fence, then the registered credential providers, answering `{ peer }` or
     // `{ rejection: status }` (#1289). Without this the gate quietly became a
     // no-op on those hosts.
-    const admit = connection?.admit
+    const admit = connection.admit
     return typeof admit === 'function'
       ? (request => {
         const answer = (admit as (facts: unknown) => { rejection?: unknown } | undefined).call(connection, admissionFacts(request))

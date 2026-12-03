@@ -858,7 +858,20 @@ import { FakeAgent, agentsService } from './drain-agent.ts'
 type Handler = (request: unknown, response: unknown) => void | Promise<void>
 
 interface Testbed {
-  dispatch(method: string, path: string, body?: unknown, options?: { crossOrigin?: boolean; remoteAddress?: string; forwarded?: boolean; host?: string; origin?: string }): Promise<{ status: number; json: any }>
+  dispatch(
+    method: string,
+    path: string,
+    body?: unknown,
+    options?: {
+      crossOrigin?: boolean
+      remoteAddress?: string
+      forwarded?: boolean
+      host?: string
+      origin?: string
+      socket?: { remoteAddress?: string }
+      chunks?: AsyncIterable<Buffer>
+    },
+  ): Promise<{ status: number; json: any }>
   loaderEntries: { options: { name: string; disabled?: boolean | null }; fiber?: unknown; update(o: { disabled: boolean | null }): Promise<void> }[]
   /** Every `host.plugin()` call — how a market hot mount shows itself. */
   hostPluginCalls: unknown[]
@@ -905,7 +918,21 @@ function createTestbed(
   // and, as this suite proved once, would let a spec resolve a REAL commit
   // through a REAL proxy. Specs that care about the mirrors set it.
   const dispose = mountMarketRoutes(host as never, { profile: 'web', region: 'global', ...config }, runtime, () => agents, activation)
-  async function dispatch(method: string, path: string, body?: unknown, options?: { crossOrigin?: boolean; host?: string; origin?: string; desktopForwarded?: boolean }) {
+  async function dispatch(
+    method: string,
+    path: string,
+    body?: unknown,
+    options?: {
+      crossOrigin?: boolean
+      host?: string
+      origin?: string
+      desktopForwarded?: boolean
+      forwarded?: boolean
+      remoteAddress?: string
+      socket?: { remoteAddress?: string }
+      chunks?: AsyncIterable<Buffer>
+    },
+  ) {
     const handler = routes.get(path.split('?')[0])
     if (handler === undefined) throw new Error(`no route: ${path}`)
     const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
@@ -923,8 +950,11 @@ function createTestbed(
         ...headers,
         ...(options?.forwarded ? { 'x-forwarded-for': '10.0.0.9' } : {}),
       },
-      socket: { remoteAddress: options?.remoteAddress ?? '127.0.0.1' },
-      async *[Symbol.asyncIterator]() { yield* chunks },
+      socket: options?.socket ?? { remoteAddress: options?.remoteAddress ?? '127.0.0.1' },
+      async *[Symbol.asyncIterator]() {
+        if (options?.chunks !== undefined) yield* options.chunks
+        else yield* chunks
+      },
     }
     let status = 0
     let payload = ''
@@ -13980,6 +14010,114 @@ describe('organization policy enforcement on update, migration, and compatibilit
     expect(res.status).toBe(403)
     expect(String(res.json.error)).toContain('self-updates')
     expect(fake.calls).toEqual([])
+  })
+})
+
+describe('post-read admission and internal replay safeguards (#1345)', () => {
+  let restoreGate: (() => void) | null = null
+  afterEach(() => {
+    vi.useRealTimers()
+    restoreGate?.()
+    restoreGate = null
+  })
+
+  it('refuses an install if host session expires while reading its request body', async () => {
+    let admitted = true
+    const previous = setRequestGateSource(() => () => (admitted ? undefined : 401))
+    restoreGate = () => setRequestGateSource(previous)
+    fake.calls = []
+
+    const chunks = (async function* () {
+      yield Buffer.from('{"url":"https://github.com/o/')
+      admitted = false
+      yield Buffer.from('dsh-loop"}')
+    })()
+
+    const r = await bed.dispatch('POST', '/dsh-market/install', undefined, { chunks })
+    expect(r.status).toBe(401)
+    expect(fake.calls).toEqual([])
+    expect(installedSpec('dsh-loop')).toBeUndefined()
+  })
+
+  it('lets delayed internal /api/v1/updates replay succeed after source socket closes', async () => {
+    fake.npm['dsh-loop'] = {
+      latest: '1.0.0',
+      versions: {
+        '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })).status).toBe(200)
+    fake.npm['dsh-loop']!.latest = '1.2.0'
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(JSON.stringify({ version: '1.2.0' }), { status: 200 })))
+
+    const socket: { remoteAddress?: string } = { remoteAddress: '127.0.0.1' }
+    const previous = setRequestGateSource(() => (req: { socket?: { remoteAddress?: string } }) =>
+      req.socket?.remoteAddress === '127.0.0.1' ? undefined : 401)
+    restoreGate = () => setRequestGateSource(previous)
+
+    const accepted = await bed.dispatch('POST', '/dsh-market/api/v1/updates', { packageName: 'dsh-loop' }, { socket })
+    expect(accepted.status).toBe(202)
+    // Simulate original HTTP socket closing before async invokeLegacy runs.
+    socket.remoteAddress = undefined
+
+    const operationId = String(accepted.json.operation.operationId)
+    let completed = await bed.dispatch('GET', `/dsh-market/api/v1/operations?operationId=${operationId}`)
+    for (let attempt = 0; attempt < 40 && completed.json.operation.state === 'running'; attempt += 1) {
+      await new Promise(resolvePromise => setTimeout(resolvePromise, 5))
+      completed = await bed.dispatch('GET', `/dsh-market/api/v1/operations?operationId=${operationId}`)
+    }
+    expect(completed.json.operation).toMatchObject({
+      state: 'succeeded',
+      installedVersion: '1.2.0',
+    })
+  })
+
+  it('aborts /dsh-market/cancel with 408 on body timeout without cancelling the running operation, and rechecks admission on empty POSTs', async () => {
+    const cancelActive = vi.fn(() => true)
+    const cancelBed = createTestbed({}, {
+      runPlugin: runDshPlugin as never,
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive,
+    })
+
+    try {
+      // 1. Stalled body -> 408 and MUST NOT invoke cancelActive
+      vi.useFakeTimers()
+      const neverEnding = {
+        [Symbol.asyncIterator]() {
+          return { next: () => new Promise<IteratorResult<Buffer>>(() => {}) }
+        },
+      }
+      const stalledPromise = cancelBed.dispatch('POST', '/dsh-market/cancel', undefined, { chunks: neverEnding })
+      await vi.advanceTimersByTimeAsync(15_001)
+      const stalled = await stalledPromise
+      vi.useRealTimers()
+      expect(stalled.status).toBe(408)
+      expect(cancelActive).not.toHaveBeenCalled()
+
+      // 2. Empty POST whose session drops before EOF -> 401 and MUST NOT invoke cancelActive
+      let admitted = true
+      const previous = setRequestGateSource(() => () => (admitted ? undefined : 401))
+      restoreGate = () => setRequestGateSource(previous)
+      const revokedEmpty = (async function* () {
+        admitted = false
+        if (false) yield Buffer.alloc(0)
+      })()
+      const refused = await cancelBed.dispatch('POST', '/dsh-market/cancel', undefined, { chunks: revokedEmpty })
+      expect(refused.status).toBe(401)
+      expect(cancelActive).not.toHaveBeenCalled()
+
+      // 3. Empty POST while still admitted -> 200 and cancels active operation
+      admitted = true
+      const ok = await cancelBed.dispatch('POST', '/dsh-market/cancel')
+      expect(ok.status).toBe(200)
+      expect(ok.json.cancelled).toBe(true)
+      expect(cancelActive).toHaveBeenCalledTimes(1)
+    } finally {
+      cancelBed.dispose()
+    }
   })
 })
 

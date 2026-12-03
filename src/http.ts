@@ -7,10 +7,16 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 /** Write a JSON payload with no-store caching. */
-export function sendJson(response: ServerResponse, status: number, payload: unknown): void {
+export function sendJson(
+  response: ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders?: Record<string, string>,
+): void {
   response.writeHead(status, {
     'cache-control': 'no-store',
     'content-type': 'application/json; charset=utf-8',
+    ...extraHeaders,
   })
   response.end(JSON.stringify(payload))
 }
@@ -96,7 +102,7 @@ export function refuseUnadmitted(request: IncomingMessage, response: ServerRespo
     error: status === 401
       ? '需要先登录 DSH：请重新打开 dsh web 启动时打印的那个网址。 / DSH login required: reopen the URL dsh web printed at startup.'
       : status === 503
-        ? 'DSH 的登录检查暂时出错，请稍后重试。 / DSH\'s login check failed for now. Try again in a moment.'
+        ? 'DSH 的登录检查尚未就绪或暂时出错，请稍后重试。 / DSH\'s login check is not ready or failed for now. Try again in a moment.'
         : '这个请求来自不受信任的地址，已拒绝。 / This request came from an untrusted origin and was refused.',
   })
   return true
@@ -272,28 +278,186 @@ export function sameOrigin(request: IncomingMessage): boolean {
   }
 }
 
-/** Read a request body as bytes, refusing anything over `maxBytes` (stops reading as soon as it is over). */
-export async function readRawBody(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    size += buffer.length
-    if (size > maxBytes) throw new Error('request body too large')
-    chunks.push(buffer)
+export const DEFAULT_BODY_STALL_TIMEOUT_MS = 15_000
+export const DEFAULT_BODY_TOTAL_TIMEOUT_MS = 60_000
+export const LARGE_BODY_TOTAL_TIMEOUT_MS = 600_000
+
+export class RequestBodyTimeoutError extends Error {
+  constructor(message = 'request body timed out') {
+    super(message)
+    this.name = 'RequestBodyTimeoutError'
   }
-  return Buffer.concat(chunks)
 }
 
-/** Read and parse a JSON request body, rejecting anything over 4 KiB. */
-export async function readJsonBody(request: IncomingMessage, maxBytes = 4096): Promise<unknown> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    size += buffer.length
-    if (size > maxBytes) throw new Error('request body too large')
-    chunks.push(buffer)
+export class RequestBodyTooLargeError extends Error {
+  constructor(message = 'request body too large') {
+    super(message)
+    this.name = 'RequestBodyTooLargeError'
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+}
+
+export interface ReadBodyOptions {
+  /** Max silence between chunks (ms). Defaults to `DEFAULT_BODY_STALL_TIMEOUT_MS` (15s). */
+  stallTimeoutMs?: number
+  /** Hard ceiling across the entire read (ms). Defaults to `DEFAULT_BODY_TOTAL_TIMEOUT_MS` (60s), or `LARGE_BODY_TOTAL_TIMEOUT_MS` (10m) when `maxBytes > 1 MiB`. */
+  totalTimeoutMs?: number
+}
+
+/** Flush an HTTP 408 JSON response cleanly and close any incomplete request stream on finish. */
+export function sendBodyTimeout(request: IncomingMessage, response: ServerResponse): void {
+  if (typeof (response as { once?: unknown }).once === 'function') {
+    response.once('finish', () => {
+      if ((request as { complete?: boolean }).complete !== true && typeof (request as { destroy?: unknown }).destroy === 'function') {
+        request.destroy()
+      }
+    })
+  }
+  sendJson(response, 408, { ok: false, error: 'request body timed out' }, { connection: 'close' })
+}
+
+/** Read a request body as bytes, enforcing `maxBytes`, a stall watchdog, and a total ceiling without per-chunk timer churn. */
+export function readRawBody(
+  request: IncomingMessage,
+  maxBytes: number,
+  options?: ReadBodyOptions,
+): Promise<Buffer> {
+  const stallMs = Math.max(1, options?.stallTimeoutMs ?? DEFAULT_BODY_STALL_TIMEOUT_MS)
+  const defaultTotalMs = maxBytes > 1024 * 1024 ? LARGE_BODY_TOTAL_TIMEOUT_MS : DEFAULT_BODY_TOTAL_TIMEOUT_MS
+  const totalMs = Math.max(stallMs, options?.totalTimeoutMs ?? defaultTotalMs)
+
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let settled = false
+    let lastActivityAt = Date.now()
+    let stallTimer: ReturnType<typeof setTimeout> | undefined
+    let ceilingTimer: ReturnType<typeof setTimeout> | undefined
+    let cleanupStream: () => void = () => {}
+
+    const cleanup = (): void => {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer)
+        stallTimer = undefined
+      }
+      if (ceilingTimer !== undefined) {
+        clearTimeout(ceilingTimer)
+        ceilingTimer = undefined
+      }
+      cleanupStream()
+    }
+
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(Buffer.concat(chunks))
+    }
+
+    const fail = (error: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (typeof (request as { pause?: unknown }).pause === 'function') {
+        (request as { pause: () => void }).pause()
+      }
+      reject(error)
+    }
+
+    const scheduleStallCheck = (delayMs: number): void => {
+      stallTimer = setTimeout(() => {
+        if (settled) return
+        const elapsed = Date.now() - lastActivityAt
+        if (elapsed >= stallMs) {
+          fail(new RequestBodyTimeoutError())
+          return
+        }
+        scheduleStallCheck(Math.max(1, stallMs - elapsed))
+      }, Math.max(1, delayMs))
+      stallTimer.unref?.()
+    }
+
+    ceilingTimer = setTimeout(() => {
+      fail(new RequestBodyTimeoutError())
+    }, totalMs)
+    ceilingTimer.unref?.()
+    scheduleStallCheck(stallMs)
+
+    const emitter = request as unknown as {
+      on?: (event: string, listener: (...args: unknown[]) => void) => void
+      removeListener?: (event: string, listener: (...args: unknown[]) => void) => void
+      readableEnded?: boolean
+      complete?: boolean
+    }
+    if (typeof emitter.on === 'function' && typeof emitter.removeListener === 'function') {
+      if (emitter.readableEnded === true) {
+        finish()
+        return
+      }
+      const onData = (chunk: unknown): void => {
+        lastActivityAt = Date.now()
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+        size += buffer.length
+        if (size > maxBytes) {
+          fail(new RequestBodyTooLargeError())
+          return
+        }
+        chunks.push(buffer)
+      }
+      const onEnd = (): void => { finish() }
+      const onError = (err: unknown): void => {
+        fail(err instanceof Error ? err : new Error(String(err)))
+      }
+      const onAborted = (): void => {
+        if (!settled && emitter.readableEnded !== true && emitter.complete !== true) {
+          fail(new Error('request aborted'))
+        }
+      }
+      cleanupStream = (): void => {
+        emitter.removeListener!('data', onData)
+        emitter.removeListener!('end', onEnd)
+        emitter.removeListener!('error', onError)
+        emitter.removeListener!('aborted', onAborted)
+        emitter.removeListener!('close', onAborted)
+      }
+      emitter.on('data', onData)
+      emitter.on('end', onEnd)
+      emitter.on('error', onError)
+      emitter.on('aborted', onAborted)
+      emitter.on('close', onAborted)
+      return
+    }
+
+    // Minimal `[Symbol.asyncIterator]` test doubles (without Node `EventEmitter` methods).
+    const iterator = request[Symbol.asyncIterator]()
+    cleanupStream = (): void => {
+      void iterator.return?.().catch(() => {})
+    }
+    const step = (result: IteratorResult<Buffer>): void => {
+      if (settled) return
+      if (result.done) {
+        finish()
+        return
+      }
+      lastActivityAt = Date.now()
+      const buffer = Buffer.isBuffer(result.value) ? result.value : Buffer.from(result.value)
+      size += buffer.length
+      if (size > maxBytes) {
+        fail(new RequestBodyTooLargeError())
+        return
+      }
+      chunks.push(buffer)
+      iterator.next().then(step, err => fail(err instanceof Error ? err : new Error(String(err))))
+    }
+    iterator.next().then(step, err => fail(err instanceof Error ? err : new Error(String(err))))
+  })
+}
+
+/** Read and parse a JSON request body, enforcing `maxBytes`, a stall watchdog, and a total ceiling. */
+export async function readJsonBody(
+  request: IncomingMessage,
+  maxBytes = 4096,
+  options?: ReadBodyOptions,
+): Promise<unknown> {
+  const raw = await readRawBody(request, maxBytes, options)
+  return JSON.parse(raw.toString('utf8')) as unknown
 }
