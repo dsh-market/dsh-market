@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkUpdates, compatibleUpdateInHistory, compareVersions, fetchNpmLatest, invalidateUpdates, isUpgrade, readVersionMaturity, resolveDesktopMatureUpdate } from '../src/updates.ts'
+import { setNpmrcHome, setNpmrcProfileDir } from '../src/npmrc.ts'
 
 describe('compareVersions', () => {
   it('orders by major, minor, then patch', () => {
@@ -1105,6 +1106,117 @@ describe('checkUpdates — failed npm lookups (#1200)', () => {
     expect(fetchLatest).toHaveBeenCalledTimes(2)
   })
 
+  it('falls back to the packument when the registry has no /latest endpoint (#1346)', async () => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url)
+      // GitHub Packages answers 405 for the dist-tag and version shortcuts.
+      if (url.endsWith('/latest')) return new Response('method not allowed', { status: 405 })
+      return Response.json({
+        name: 'widget',
+        'dist-tags': { latest: '2.0.0' },
+        versions: { '2.0.0': { name: 'widget', version: '2.0.0', dsh: {} } },
+      })
+    }))
+
+    const checked = await checkUpdates('web', false, dir)
+    expect(checked.widget).toMatchObject({ latest: '2.0.0', updateAvailable: true })
+    expect(checked.widget?.checkFailed).toBeUndefined()
+    // The shortcut is still tried first; the packument is only read after it fails.
+    expect(asked.filter(url => url.includes('/widget'))).toHaveLength(2)
+  })
+
+  it.each([
+    ['a 401', () => new Response('unauthorized', { status: 401 })],
+    ['a 403', () => new Response('forbidden', { status: 403 })],
+    ['a 503', () => new Response('service unavailable', { status: 503 })],
+    ['a network failure', (): Response => { throw new Error('fetch failed') }],
+    ['a timeout', (): Response => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError') }],
+  ])('does not read the packument after %s on /latest', async (_failure, fail: () => Response) => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url)
+      if (url.includes('/widget')) return fail()
+      return json('2.0.0')
+    }))
+    const checked = await checkUpdates('web', true, dir)
+    expect(checked.widget).toMatchObject({ latest: null, updateAvailable: false, checkFailed: true, checkError: 'unavailable' })
+    expect(asked.filter(url => url.includes('/widget'))).toHaveLength(1)
+  })
+
+  it('reports the row uncheckable when the fallback packument read fails too', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/widget/latest')) return new Response('method not allowed', { status: 405 })
+      if (url.includes('/widget')) return new Response('service unavailable', { status: 503 })
+      return json('2.0.0')
+    }))
+    const checked = await checkUpdates('web', true, dir)
+    expect(checked.widget).toMatchObject({ latest: null, updateAvailable: false, checkFailed: true, checkError: 'unavailable' })
+  })
+
+  it.each([
+    ['null', null],
+    ['an array', []],
+    ['an error body', { error: 'unavailable' }],
+    ['null dist-tags', { 'dist-tags': null }],
+    ['a non-string latest', { 'dist-tags': { latest: 123 } }],
+  ])('treats a malformed packument (%s) as a failed check, not as unpublished', async (_shape, body: unknown) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/widget/latest')) return new Response('method not allowed', { status: 405 })
+      if (url.includes('/widget')) return Response.json(body)
+      return json('2.0.0')
+    }))
+    const checked = await checkUpdates('web', true, dir)
+    expect(checked.widget).toMatchObject({ latest: null, updateAvailable: false, checkFailed: true, checkError: 'unavailable' })
+  })
+
+  it('keeps a packument without a latest tag as "not published"', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/widget/latest')) return new Response('method not allowed', { status: 405 })
+      if (url.includes('/widget')) return Response.json({ name: 'widget', 'dist-tags': {}, versions: {} })
+      return json('2.0.0')
+    }))
+    const checked = await checkUpdates('web', true, dir)
+    expect(checked.widget).toMatchObject({ latest: null, updateAvailable: false })
+    expect(checked.widget?.checkFailed).toBeUndefined()
+  })
+
+  it('keeps the tagged release manifest so the host guard can judge it (#1346)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/widget/latest')) return new Response('method not allowed', { status: 405 })
+      if (url.includes('/widget')) return Response.json({
+        name: 'widget',
+        'dist-tags': { latest: '2.0.0' },
+        versions: { '2.0.0': { name: 'widget', version: '2.0.0', engines: { dsh: '>=99.0.0' } } },
+      })
+      return json('2.0.0')
+    }))
+    const checked = await checkUpdates('web', true, dir, new Map(), new Map(), new Map(), {
+      hostCompatibility: { version: '0.2.2-rc.5', packages: new Set<string>(), lookupVersion: async () => null },
+    })
+    expect(checked.widget).toMatchObject({
+      latest: '2.0.0',
+      updateAvailable: false,
+      hostUpdateBlocked: { version: '2.0.0', requirement: '>=99.0.0', hostVersion: '0.2.2-rc.5' },
+    })
+  })
+
+  it.each([
+    ['the tagged version is absent', { name: 'widget', 'dist-tags': { latest: '2.0.0' }, versions: { '1.0.0': { name: 'widget', version: '1.0.0' } } }],
+    ['the tagged manifest is another version', { name: 'widget', 'dist-tags': { latest: '2.0.0' }, versions: { '2.0.0': { name: 'widget', version: '1.9.9', engines: { dsh: '>=99.0.0' } } } }],
+  ])('keeps the dist-tag without a matching manifest when %s', async (_case, packument: Record<string, unknown>) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/widget/latest')) return new Response('method not allowed', { status: 405 })
+      if (url.includes('/widget')) return Response.json(packument)
+      return json('2.0.0')
+    }))
+    const checked = await checkUpdates('web', true, dir, new Map(), new Map(), new Map(), {
+      hostCompatibility: { version: '0.2.2-rc.5', packages: new Set<string>(), lookupVersion: async () => null },
+    })
+    expect(checked.widget).toMatchObject({ latest: '2.0.0', updateAvailable: true })
+    expect(checked.widget?.hostUpdateBlocked).toBeUndefined()
+  })
+
   it('reports an unavailable mature-release check to both consumers and retries without caching it', async () => {
     writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 1440\n')
     const fetchLatest = vi.fn(async (url: string) => url.endsWith('/latest')
@@ -1559,6 +1671,66 @@ describe('fetchNpmLatest — packument fallback (#932)', () => {
     }))
     await expect(fetchNpmLatest('dsh-plugin-compat-check')).resolves.toBe('0.1.3')
     expect(calls).toHaveLength(1)
+  })
+
+  it('still reads the packument after a 5xx, unlike the batch update check', async () => {
+    // #932's install lookup is one call, so paying one more read is the
+    // cheaper trade there; checkUpdates is a per-package loop and keeps the
+    // narrow table (#1346).
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).endsWith('/dsh-plugin-compat-check/latest')
+      ? new Response('unavailable', { status: 503 })
+      : new Response(JSON.stringify({ 'dist-tags': { latest: '0.1.3' } }), { status: 200 })))
+    await expect(fetchNpmLatest('dsh-plugin-compat-check')).resolves.toBe('0.1.3')
+  })
+})
+
+describe('checkUpdates — private registry without /latest (#1346)', () => {
+  let root: string
+  let dir: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'dshm-upd-private-'))
+    dir = join(root, 'profile')
+    mkdirSync(join(dir, 'node_modules', '@acme', 'private-plugin'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@acme/private-plugin': '1.0.0' } }))
+    writeFileSync(join(dir, 'node_modules', '@acme', 'private-plugin', 'package.json'),
+      JSON.stringify({ name: '@acme/private-plugin', version: '1.0.0', dsh: {} }))
+    writeFileSync(join(dir, '.npmrc'), '@acme:registry=https://npm.acme.internal/\n//npm.acme.internal/:_authToken=tok-xyz\n')
+    mkdirSync(join(root, 'home'))
+    setNpmrcHome(join(root, 'home'))
+    setNpmrcProfileDir(dir)
+    vi.stubEnv('npm_config_userconfig', '')
+    vi.stubEnv('NPM_CONFIG_USERCONFIG', '')
+  })
+
+  afterEach(() => {
+    setNpmrcHome(null)
+    setNpmrcProfileDir(null)
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    invalidateUpdates()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('reads a scoped private package through the packument, with its .npmrc credential', async () => {
+    const calls: { url: string; authorization: string | undefined }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, authorization: (init?.headers as Record<string, string> | undefined)?.authorization })
+      if (url.endsWith('/latest')) return new Response('method not allowed', { status: 405 })
+      return Response.json({
+        name: '@acme/private-plugin',
+        'dist-tags': { latest: '2.0.0' },
+        versions: { '2.0.0': { name: '@acme/private-plugin', version: '2.0.0', dsh: {} } },
+      })
+    }))
+
+    const checked = await checkUpdates('web', false, dir)
+    expect(checked['@acme/private-plugin']).toMatchObject({ latest: '2.0.0', updateAvailable: true })
+    expect(calls.map(call => call.url)).toEqual([
+      'https://npm.acme.internal/%40acme%2Fprivate-plugin/latest',
+      'https://npm.acme.internal/%40acme%2Fprivate-plugin',
+    ])
+    expect(calls.map(call => call.authorization)).toEqual(['Bearer tok-xyz', 'Bearer tok-xyz'])
   })
 })
 
