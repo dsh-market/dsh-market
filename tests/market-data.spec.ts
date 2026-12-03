@@ -1162,21 +1162,33 @@ describe('local link:/file: matching stays cheap as the catalog grows (#589)', (
     }))
 
   it('makes a RE-render cheap, which is what typing in the search box costs', () => {
-    // Same property and the same sampling as the #262 test above: not a
-    // wall-clock budget, but "the catalog is scanned once, not once per
-    // render". Every keystroke re-renders the discover list.
-    const plugins = catalog(8000)
+    // Same property as #262, checked deterministically instead of via a wall-clock
+    // ratio: #1338's inverted index made the FIRST render 24x faster too (one
+    // scan of the catalog instead of installed × catalog), which shrunk the
+    // first/warm ratio into CI noise. Counting element reads proves both
+    // invariants without timing flakes: cold render scans the catalog once,
+    // and warm re-renders scan zero catalog elements.
+    const raw = catalog(8000)
+    let elementReads = 0
+    const plugins = new Proxy(raw, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) elementReads += 1
+        return Reflect.get(target, prop, receiver)
+      },
+    })
     const installed: Record<string, string> = {}
     for (let i = 0; i < 24; i++) installed[`pkg-${i}`] = `link:../pkg-${i}`
-    const render = (): number => {
-      const t0 = performance.now()
-      for (const p of plugins.slice(0, 48)) isInstalled(p, installed, {}, plugins, {})
-      return performance.now() - t0
-    }
-    const first = render()
-    let warm = Infinity
-    for (let i = 0; i < 5; i++) warm = Math.min(warm, render())
-    expect(first / Math.max(warm, 0.001)).toBeGreaterThan(10)
+    const cards = raw.slice(0, 48)
+    const render = (): boolean[] => cards.map(p => isInstalled(p, installed, {}, plugins, {}))
+
+    const firstMatches = render()
+    expect(firstMatches.slice(0, 24).every(Boolean)).toBe(true)
+    expect(firstMatches.slice(24).every(matched => !matched)).toBe(true)
+    expect(elementReads).toBe(raw.length)
+
+    elementReads = 0
+    for (let i = 0; i < 5; i++) expect(render()).toEqual(firstMatches)
+    expect(elementReads).toBe(0)
   })
 
   it('answers the post-install question, not the pre-install one (#485)', () => {
