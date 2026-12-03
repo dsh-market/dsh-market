@@ -3496,12 +3496,19 @@ export function mountMarketRoutes(
   async function isPackageAllowedByPolicy(
     packageName: string,
     policy: Policy,
-    catalogEntry?: Pick<RegistryPlugin, 'name' | 'npm'> | null,
+    catalogEntry?: (Pick<RegistryPlugin, 'name' | 'npm'> & { owner?: string | null; url?: string | null }) | null,
+    spec?: string,
   ): Promise<boolean> {
+    const repo = typeof spec === 'string' ? repoOfTarget(spec)?.split('#')[0] ?? null : null
+    const repoUrl = repo !== null ? `https://github.com/${repo}` : undefined
+    if (policy.deny.length > 0) {
+      if (catalogEntry != null && !entryAllowed(catalogEntry, null, policy.deny)) return false
+      if (!entryAllowed({ name: packageName, npm: packageName, url: repoUrl }, null, policy.deny)) return false
+    }
     if (policy.allow === null) return true
     if (policy.allow.length === 0) return false
-    if (catalogEntry != null && entryAllowed(catalogEntry, policy.allow)) return true
-    if (entryAllowed({ name: packageName, npm: packageName }, policy.allow)) return true
+    if (catalogEntry != null && entryAllowed(catalogEntry, policy.allow, policy.deny)) return true
+    if (entryAllowed({ name: packageName, npm: packageName, url: repoUrl }, policy.allow, policy.deny)) return true
     if (catalogEntry === undefined) {
       try {
         const registry = await loadRegistry()
@@ -3509,7 +3516,7 @@ export function mountMarketRoutes(
         const matched = registry.plugins.find(p =>
           (typeof p.npm === 'string' && p.npm.toLowerCase() === key) || p.name.toLowerCase() === key,
         )
-        if (matched !== undefined && entryAllowed(matched, policy.allow)) return true
+        if (matched !== undefined && entryAllowed(matched, policy.allow, policy.deny)) return true
       } catch {
         // Fail closed when the catalog cannot be read under an active allowlist.
       }
@@ -4652,6 +4659,10 @@ export function mountMarketRoutes(
             sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
             return
           }
+          if (policy.deny.length > 0 && !entryAllowed({ name: npmName, npm: npmName }, null, policy.deny)) {
+            sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
+            return
+          }
           // Curated-catalog membership is required, not a courtesy: without it
           // this route would be an open "read any packument on npm" proxy for
           // whatever can reach the host, and the market only ever searches for
@@ -4659,14 +4670,14 @@ export function mountMarketRoutes(
           const registry = await loadRegistry()
           const entry = registry.plugins.find(plugin => plugin.npm === npmName)
           if (entry === undefined) {
-            if (policy.allow !== null && !entryAllowed({ name: npmName, npm: npmName }, policy.allow)) {
+            if ((policy.allow !== null || policy.deny.length > 0) && !entryAllowed({ name: npmName, npm: npmName }, policy.allow, policy.deny)) {
               sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
               return
             }
             sendJson(response, 400, { error: 'package is not in the curated registry' })
             return
           }
-          if (!entryAllowed(entry, policy.allow)) {
+          if (!entryAllowed(entry, policy.allow, policy.deny)) {
             sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
             return
           }
@@ -6070,7 +6081,9 @@ export function mountMarketRoutes(
         }
         await dropStaleHotMounts()
         const installed = readInstalled(config.profile, activeProfileDir)
+        const statusPolicy = clientPolicy()
         sendJson(response, 200, {
+          ...(Object.keys(statusPolicy).length > 0 ? { policy: statusPolicy } : {}),
           active: progress.active,
           target: progress.target,
           seconds: progress.active ? Math.round((Date.now() - progress.startedAt) / 1000) : 0,
@@ -6391,7 +6404,7 @@ export function mountMarketRoutes(
                 logEvent('warn', 'source-migration', `${name}: catalog lookup failed — ${error instanceof Error ? error.message : String(error)}`)
               }
               if (!verified) {
-                if (policy.allow !== null && !entryAllowed({ name: to, npm: to }, policy.allow)) {
+                if ((policy.allow !== null || policy.deny.length > 0) && !entryAllowed({ name: to, npm: to }, policy.allow, policy.deny)) {
                   logEvent('warn', 'source-migration-rejected', `${name} -> ${to}: not allowed by policy`)
                   sendJson(response, 403, { error: '你的组织不允许迁移到这个插件 / your organization does not allow migrating to this plugin' })
                   return
@@ -6419,7 +6432,7 @@ export function mountMarketRoutes(
               }
               targetName = migration.target
             }
-            if (!entryAllowed(targetEntry ?? { name: targetName, npm: targetName }, policy.allow)) {
+            if (!entryAllowed(targetEntry ?? { name: targetName, npm: targetName }, policy.allow, policy.deny)) {
               logEvent('warn', 'source-migration-rejected', `${name} -> ${targetName}: not allowed by policy`)
               sendJson(response, 403, { error: '你的组织不允许迁移到这个插件 / your organization does not allow migrating to this plugin' })
               return
@@ -6736,6 +6749,11 @@ export function mountMarketRoutes(
               return
             }
             const policy = getPolicy()
+            if (SELF_NAMES.has(name) && !policy.selfUpdate) {
+              logEvent('warn', 'update-rejected', `${name}: self-update disabled by policy`)
+              sendJson(response, 403, { error: '你的组织已关闭插件市场自更新 / your organization has disabled plugin market self-updates' })
+              return
+            }
             if (policy.allow !== null && policy.allow.length === 0) {
               logEvent('warn', 'update-rejected', `${name}: not allowed by policy`)
               sendJson(response, 403, { error: '你的组织不允许更新这个插件 / your organization does not allow updating this plugin' })
@@ -6782,14 +6800,14 @@ export function mountMarketRoutes(
                 })
                 return
               }
-              if (restoredEntry === null || !entryAllowed(restoredEntry, policy.allow)) {
+              if (restoredEntry === null || !entryAllowed(restoredEntry, policy.allow, policy.deny)) {
                 logEvent('warn', 'update-rejected', `${name}: restore target not allowed by policy`)
                 sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
                 return
               }
               spec = catalogTarget
             }
-            if (!restore && !(await isPackageAllowedByPolicy(name, policy))) {
+            if (!restore && !(await isPackageAllowedByPolicy(name, policy, undefined, spec))) {
               logEvent('warn', 'update-rejected', `${name}: not allowed by policy`)
               sendJson(response, 403, { error: '你的组织不允许更新这个插件 / your organization does not allow updating this plugin' })
               return
@@ -9587,10 +9605,11 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'plugin is not in the curated registry' })
               return
             }
-            // The list above is already narrowed by the policy's `allow`; asked
-            // again here so this route does not depend on that happening
+            // The list above is already narrowed by the policy's `allow`/`deny`;
+            // asked again here so this route does not depend on that happening
             // upstream (the check that matters is the one next to the install).
-            if (!entryAllowed(entry, getPolicy().allow)) {
+            const installPolicy = getPolicy()
+            if (!entryAllowed(entry, installPolicy.allow, installPolicy.deny)) {
               logEvent('warn', 'install-rejected', `not allowed by policy: ${entry.name}`)
               sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
               return

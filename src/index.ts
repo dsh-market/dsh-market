@@ -17,6 +17,7 @@ import { observeStartupRepair } from './startup-repair-report.ts'
 import type { AgentsServiceLike } from './agents.ts'
 import { modelAccess, registerFindPlugin, setModelAccess, type CommandsServiceLike, type LlmLike, type ModelSelectionLike } from './find-plugin.ts'
 import { loadRegistry } from './registry.ts'
+import { setConfigPolicyPath } from './policy.ts'
 import { githubPackageVersionAt } from './github-install-target.ts'
 import { activeRegion } from './regions.ts'
 
@@ -33,8 +34,11 @@ export const name = 'dsh-market'
  */
 const PENDING_UPDATE_REPAIR_DELAY_MS = 8_000
 
-/** Optional cordis.yml configuration; profile defaults to `web`. `findPluginCommand: false` keeps `/find-plugin` out of the slash menu. */
-export type Config = Partial<Pick<MarketConfig, 'profile' | 'allowRestart' | 'maxSnapshots' | 'buildEnv'>> & { findPluginCommand?: boolean }
+/** Optional cordis.yml configuration; profile defaults to `web`. `findPluginCommand: false` keeps `/find-plugin` out of the slash menu. `policy` names an absolute policy.json path below env and OS admin locations. */
+export type Config = Partial<Pick<MarketConfig, 'profile' | 'allowRestart' | 'maxSnapshots' | 'buildEnv'>> & {
+  findPluginCommand?: boolean
+  policy?: string
+}
 
 /** A field the form may edit; newer hosts hand one back as a live reference (#1144). */
 const editable = <S>(schema: S): S => (schema as { extra(key: string, value: unknown): S }).extra('volatile', true)
@@ -49,6 +53,7 @@ export const Config = z.object({
   allowRestart: editable(z.boolean().loose()),
   maxSnapshots: editable(z.number().loose()),
   findPluginCommand: z.boolean().loose(),
+  policy: z.string().loose(),
   buildEnv: z.dict(z.any()).loose().extra('default', undefined),
 }).loose()
 
@@ -328,11 +333,21 @@ export function useLauncherInstallAnchor(ctx: Context): () => void {
   }
 }
 
+/** Wire an optional `policy` path from cordis.yml into policy resolution and restore on dispose. */
+export function useConfigPolicyPath(path: unknown): () => void {
+  const next = typeof path === 'string' && isAbsolute(path.trim()) ? path.trim() : null
+  const previous = setConfigPolicyPath(next)
+  return () => {
+    setConfigPolicyPath(previous)
+  }
+}
+
 export function apply(ctx: Context, config?: Config): void {
   ctx.inject(['webServer', 'loader'], (hostCtx: Context) => {
     const host = hostCtx as unknown as MarketEffectHost
-    // Before any branch mounts: every host-version surface reads detection
-    // through the anchor, so it has to be in place before those exist.
+    // Before any branch mounts: policy resolution and host-version detection
+    // both need their launcher/config inputs ready before routes serve traffic.
+    host.effect(() => useConfigPolicyPath(valueOf(config?.policy)), 'dsh-market: config policy path')
     host.effect(() => useLauncherInstallAnchor(ctx), 'dsh-market: launcher install anchor')
     const desktopProfiles = ctx.get('desktopProfiles') as DesktopProfilesLike | undefined
     if (desktopProfiles === undefined) {

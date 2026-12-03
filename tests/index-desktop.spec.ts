@@ -427,11 +427,10 @@ describe('host adaptation', () => {
       runtime: state.runtime,
     })
 
-    // Two effects: the launcher's install anchor (wired before anything
-    // mounts, #473/#404/#426) and the mount itself. Select the mount by its
-    // label rather than by position — the anchor is registered first, so
-    // index 0 stops meaning "the routes" the moment it exists.
-    expect(ctx.effects).toHaveLength(2)
+    // Three effects: config policy path, launcher install anchor (wired before
+    // anything mounts, #473/#404/#426), and the mount itself. Select the mount
+    // by its label rather than by position.
+    expect(ctx.effects).toHaveLength(3)
     const routes = ctx.effects.find(entry => entry.label.includes('Desktop http routes'))
     expect(routes).toBeDefined()
     await routes!.dispose()

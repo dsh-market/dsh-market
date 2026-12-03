@@ -15,6 +15,7 @@ import {
   IconCopyOutline16,
 } from './icons.ts'
 import { SPONSORS } from './sponsors.generated.ts'
+import { useOrgPolicy } from './org-policy.ts'
 
 /**
  * Sweeping cards or the recent strip must not flash tips. Same dwell as
@@ -450,6 +451,8 @@ export function CatalogVersionMark({ version, tip, dot = true }: { version: stri
  * active sponsor is shown, in sponsors.json order: that order is the ranking.
  */
 export function SponsorMark({ lang, t }: { lang: 'zh' | 'en'; t: Translate }) {
+  const policy = useOrgPolicy()
+  if (!policy.sponsors) return null
   const today = new Date().toISOString().slice(0, 10)
   const list = SPONSORS.filter(sponsor => sponsor.until === null || sponsor.until >= today)
   if (list.length === 0) return null

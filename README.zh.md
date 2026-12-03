@@ -251,18 +251,12 @@ DSHM_REGISTRY_URL=https://your-mirror.example/plugins.json dsh web
 
 </details>
 
-## 企业
+## 开发与企业私有化接入
 
-适合想在公共目录之外加上自己的插件、或需要统一管控市场的团队。全部可选，什么都不配置时市场和以前一样。
+如果你在魔改版 DSH / 自研客户端中接入 `dsh-market`，或在企业内部搭建私有插件市场（在公共源上叠加或完全替换企业插件源、按黑名单隐藏插件、关闭赞助模块、接私有 npm/Git 与离线包，以及本地二次开发），无需 Fork，只需一份 `policy.json`；未配置时对普通用户完全无感。
 
-- **私有目录**：用 URL 或本地文件加上你们自己的 `plugins.json`，插件出现在「发现」页并标出来源，AI 搜索和推荐也会算进去
-- **私有 npm**：通过 profile 的 `.npmrc` 支持 Verdaccio、Nexus、Artifactory、GitHub Packages，私有包同样能查更新、看更新日志
-- **内网 Git**：从 GitLab、Gitea 等通过 https 或 ssh 安装
-- **离线包**：把目录和插件文件打成一个包，在访问不了 npm 的机器上导入安装
-- **策略文件**：管理员决定加载哪些目录、允许装什么、固定哪些版本，以及关闭遥测、评论或外部图片
-- **安全边界不变**：只能安装已加载目录里的插件，token 不会离开服务端
-
-配置方法、`policy.json` 完整说明和示例见 [ENTERPRISE.zh.md](ENTERPRISE.zh.md)。
+- 开发者接入、零 Fork 配置模板与本地开发指南：[DEVELOPMENT.zh.md](DEVELOPMENT.zh.md)
+- `policy.json`、私有 npm、内网 Git 与离线包完整手册：[ENTERPRISE.zh.md](ENTERPRISE.zh.md)
 
 <details>
 <summary>给市场面板做主题（主题作者）</summary>

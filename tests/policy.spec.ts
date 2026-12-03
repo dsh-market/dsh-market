@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  expandEnv, getPolicy, globMatch, loadPolicy, NO_POLICY, policyLocations, readPolicyFields, resetPolicyCache,
+  clientPolicy, expandEnv, getPolicy, globMatch, loadPolicy, NO_POLICY, policyLocations, readPolicyFields, resetPolicyCache, setConfigPolicyPath,
 } from '../src/policy.ts'
+import { useConfigPolicyPath } from '../src/index.ts'
 
 let tmp: string
 beforeEach(() => {
@@ -18,6 +19,7 @@ beforeEach(() => {
   resetPolicyCache()
 })
 afterEach(() => {
+  setConfigPolicyPath(null)
   rmSync(tmp, { recursive: true, force: true })
   resetPolicyCache()
 })
@@ -166,5 +168,83 @@ describe('globMatch', () => {
     // regex characters in a pattern are literal
     expect(globMatch('a.b', 'axb')).toBe(false)
     expect(globMatch('*', 'anything')).toBe(true)
+  })
+})
+
+describe('enterprise customization policy fields', () => {
+  it('places cordis.yml config.policy below env and system paths, above DSH_HOME', () => {
+    const locations = policyLocations(
+      { DSH_MARKET_POLICY: '/srv/env.json' },
+      'linux',
+      '/home/u/.dsh',
+      '/opt/custom-dsh/policy.json',
+    )
+    expect(locations).toEqual([
+      '/srv/env.json',
+      '/etc/dsh-market/policy.json',
+      '/opt/custom-dsh/policy.json',
+      join('/home/u/.dsh', 'dsh-market', 'policy.json'),
+    ])
+    // Relative paths are ignored.
+    expect(policyLocations({}, 'linux', '/home/u/.dsh', 'relative/policy.json')).toEqual([
+      '/etc/dsh-market/policy.json',
+      join('/home/u/.dsh', 'dsh-market', 'policy.json'),
+    ])
+  })
+
+  it('wires and restores cordis.yml config.policy via useConfigPolicyPath', () => {
+    const cfgFile = write(join(tmp, 'app-policy.json'), { sponsors: false })
+    const homeFile = write(join(tmp, 'home', 'dsh-market', 'policy.json'), { sponsors: true })
+    expect(homeFile).toBeTruthy()
+    const restore = useConfigPolicyPath(cfgFile)
+    try {
+      expect(loadPolicy(envFor(), 'win32', join(tmp, 'home')).sponsors).toBe(false)
+    } finally {
+      restore()
+    }
+    expect(loadPolicy(envFor(), 'win32', join(tmp, 'home')).sponsors).toBe(true)
+  })
+
+  it('reads deny, sponsors, selfUpdate, and submitUrl cleanly and fails closed on malformed deny', () => {
+    const ok = readPolicyFields({
+      deny: ['bad-plugin', '@evil/*', 'bad-org/*'],
+      sponsors: false,
+      selfUpdate: false,
+      submitUrl: 'https://plugins.acme.internal/submit',
+    }, '/p.json')
+    expect(ok.deny).toEqual(['bad-plugin', '@evil/*', 'bad-org/*'])
+    expect(ok.sponsors).toBe(false)
+    expect(ok.selfUpdate).toBe(false)
+    expect(ok.submitUrl).toBe('https://plugins.acme.internal/submit')
+    expect(ok.allow).toBeNull()
+    expect(ok.problems).toEqual([])
+
+    // Broken deny must fail closed (allow: []) so blocked plugins cannot slip through.
+    const badDeny = readPolicyFields({ deny: 'bad-plugin' }, '/p.json')
+    expect(badDeny.allow).toEqual([])
+    expect(badDeny.deny).toEqual([])
+    expect(badDeny.problems).toHaveLength(1)
+
+    // submitUrl rejects embedded credentials and non-http schemes.
+    const badSubmit = readPolicyFields({ submitUrl: 'https://u:p@internal/submit' }, '/p.json')
+    expect(badSubmit.submitUrl).toBeNull()
+    expect(badSubmit.problems).toHaveLength(1)
+    expect(readPolicyFields({ submitUrl: 'javascript:alert(1)' }, '/p.json').submitUrl).toBeNull()
+  })
+
+  it('emits only non-default restrictions in clientPolicy and auto-hides submitUrl when publicCatalog is false', () => {
+    expect(clientPolicy(NO_POLICY)).toEqual({})
+    expect(clientPolicy(readPolicyFields({ publicCatalog: false }, '/p.json'))).toEqual({ submitUrl: false })
+    expect(clientPolicy(readPolicyFields({
+      publicCatalog: false,
+      submitUrl: 'https://wiki.acme.internal/dsh-submit',
+      sponsors: false,
+      selfUpdate: false,
+    }, '/p.json'))).toEqual({
+      sponsors: false,
+      selfUpdate: false,
+      submitUrl: 'https://wiki.acme.internal/dsh-submit',
+    })
+    expect(clientPolicy(readPolicyFields({ submitUrl: false }, '/p.json'))).toEqual({ submitUrl: false })
   })
 })

@@ -389,7 +389,7 @@ async function loadMerged(region: Region, config: ReturnType<typeof catalogConfi
     throw new CatalogLoadError(message === '' ? 'no catalog is available' : message, sources)
   }
   const inputs: unknown[] = [publicRegistry, ...extras.map(extra => extra.registry)]
-  const stamp = JSON.stringify([config.policy.allow, config.policy.pins, publicInfo, extras.map(extra => extra.info)])
+  const stamp = JSON.stringify([config.policy.allow, config.policy.deny, config.policy.pins, publicInfo, extras.map(extra => extra.info)])
   if (lastMerged !== null && lastMerged.allow === stamp
     && lastMerged.inputs.length === inputs.length && lastMerged.inputs.every((value, index) => value === inputs[index])) {
     return lastMerged.out
@@ -399,6 +399,7 @@ async function loadMerged(region: Region, config: ReturnType<typeof catalogConfi
     publicInfo: publicResult === null ? null : publicInfo,
     extras,
     allow: config.policy.allow,
+    deny: config.policy.deny,
     pins: config.policy.pins,
   })
   lastMerged = { inputs, allow: stamp, out }

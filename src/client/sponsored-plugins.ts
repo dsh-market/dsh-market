@@ -4,6 +4,7 @@
  * `plugins`: npm names or repository URLs, in sponsor order).
  */
 import type { RegistryPlugin } from './market-data.ts'
+import { orgPolicy } from './org-policy.ts'
 import { SPONSORS } from './sponsors.generated.ts'
 
 const today = (): string => new Date().toISOString().slice(0, 10)
@@ -15,6 +16,7 @@ const active = (sponsors: readonly Sponsor[] = SPONSORS): Sponsor[] =>
 
 /** The sponsor that owns this plugin, or undefined. */
 export function sponsorOfPlugin(plugin: RegistryPlugin, sponsors: readonly Sponsor[] = SPONSORS): Sponsor | undefined {
+  if (!orgPolicy().sponsors) return undefined
   const names = [plugin.npm, plugin.url].filter((value): value is string => typeof value === 'string' && value !== '').map(keyOf)
   return active(sponsors).find(sponsor => sponsor.plugins.some(item => names.includes(keyOf(item))))
 }
@@ -30,6 +32,7 @@ export function withSponsoredFirst(
   eligible: (plugin: RegistryPlugin) => boolean = () => true,
   sponsors: readonly Sponsor[] = SPONSORS,
 ): RegistryPlugin[] {
+  if (!orgPolicy().sponsors) return [...recent]
   const order = active(sponsors).flatMap(sponsor => sponsor.plugins.map(keyOf))
   if (order.length === 0) return [...recent]
   const rank = (plugin: RegistryPlugin): number => {

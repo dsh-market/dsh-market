@@ -13936,5 +13936,50 @@ describe('organization policy enforcement on update, migration, and compatibilit
     expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', '@changfenhuang/dsh-genui@0.9.7']])
     expect(installedSpec('@changfenhuang/dsh-genui')).toBe('^0.9.7')
   })
+
+  it('enforces deny rules across catalog, install, update, and find-compatible, and reports client policy on status', async () => {
+    seedInstalledNpm('dsh-loop', '1.0.0')
+    writePolicy({
+      deny: ['dsh-loop'],
+      sponsors: false,
+      selfUpdate: false,
+      submitUrl: 'https://plugins.acme.internal/submit',
+    })
+    fake.calls = []
+
+    const status = await bed.dispatch('GET', '/dsh-market/status')
+    expect(status.status).toBe(200)
+    expect(status.json.policy).toEqual({
+      sponsors: false,
+      selfUpdate: false,
+      submitUrl: 'https://plugins.acme.internal/submit',
+    })
+
+    const catalog = await bed.dispatch('GET', '/dsh-market/registry')
+    expect(catalog.status).toBe(200)
+    expect(catalog.json.policy).toEqual({
+      sponsors: false,
+      selfUpdate: false,
+      submitUrl: 'https://plugins.acme.internal/submit',
+    })
+
+    // Even when the catalog mock still contains dsh-loop, /install, /update,
+    // and /find-compatible enforce policy.deny directly with 403.
+    expect((await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })).status).toBe(403)
+    expect((await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })).status).toBe(403)
+    expect((await bed.dispatch('POST', '/dsh-market/find-compatible', { npmName: 'dsh-loop' })).status).toBe(403)
+    expect(fake.calls).toEqual([])
+  })
+
+  it('refuses market self-updates with 403 when policy sets selfUpdate: false', async () => {
+    seedInstalledNpm('dshmarket', '1.85.0')
+    writePolicy({ selfUpdate: false })
+    fake.calls = []
+
+    const res = await bed.dispatch('POST', '/dsh-market/update', { name: 'dshmarket' })
+    expect(res.status).toBe(403)
+    expect(String(res.json.error)).toContain('self-updates')
+    expect(fake.calls).toEqual([])
+  })
 })
 

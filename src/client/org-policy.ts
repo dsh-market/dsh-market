@@ -11,25 +11,88 @@
  * it was told it may not have.
  */
 
+import { useSyncExternalStore } from 'react'
+
 export interface OrgPolicy {
   /** false: no image from another origin (screenshots, avatars, icons, README images). */
   externalImages: boolean
   /** false: no comment threads. */
   comments: boolean
+  /** false: hide the sponsor bar/popover and stop pinning sponsor plugins in Recently added. */
+  sponsors: boolean
+  /** false: suppress market self-update offers. */
+  selfUpdate: boolean
+  /** Custom URL for "Submit a plugin", false to hide it, or null for the default link. */
+  submitUrl: string | false | null
 }
 
-const OPEN: OrgPolicy = { externalImages: true, comments: true }
+export interface WireOrgPolicy {
+  externalImages?: unknown
+  comments?: unknown
+  sponsors?: unknown
+  selfUpdate?: unknown
+  submitUrl?: unknown
+}
+
+const OPEN: OrgPolicy = {
+  externalImages: true,
+  comments: true,
+  sponsors: true,
+  selfUpdate: true,
+  submitUrl: null,
+}
 let current: OrgPolicy = OPEN
+const listeners = new Set<() => void>()
+
+function parseSubmitUrl(raw: unknown): string | false | null {
+  if (raw === false) return false
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (trimmed === '') return null
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null
+  } catch {
+    return null
+  }
+}
+
+function samePolicy(a: OrgPolicy, b: OrgPolicy): boolean {
+  return a.externalImages === b.externalImages
+    && a.comments === b.comments
+    && a.sponsors === b.sponsors
+    && a.selfUpdate === b.selfUpdate
+    && a.submitUrl === b.submitUrl
+}
 
 /** Replace the policy with what the server sent (`undefined`/absent = no restrictions). */
-export function setOrgPolicy(sent: { externalImages?: unknown; comments?: unknown } | null | undefined): void {
-  current = sent === null || sent === undefined
+export function setOrgPolicy(sent: WireOrgPolicy | null | undefined): void {
+  const next: OrgPolicy = sent === null || sent === undefined
     ? OPEN
-    : { externalImages: sent.externalImages !== false, comments: sent.comments !== false }
+    : {
+        externalImages: sent.externalImages !== false,
+        comments: sent.comments !== false,
+        sponsors: sent.sponsors !== false,
+        selfUpdate: sent.selfUpdate !== false,
+        submitUrl: parseSubmitUrl(sent.submitUrl),
+      }
+  if (samePolicy(current, next)) return
+  current = next
+  for (const listener of listeners) listener()
 }
 
 export function orgPolicy(): OrgPolicy {
   return current
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+/** Reactive read of the current policy so header/sponsor surfaces update when status or catalog arrives. */
+export function useOrgPolicy(): OrgPolicy {
+  return useSyncExternalStore(subscribe, orgPolicy, orgPolicy)
 }
 
 /** Whether an image URL may be loaded under the policy: any, or only the page's own origin. */

@@ -131,9 +131,10 @@ A JSON file kept by an administrator. The market reads it and never writes it. T
 
 1. env `DSH_MARKET_POLICY` (an absolute path)
 2. macOS / Linux: `/etc/dsh-market/policy.json`; Windows: `%ProgramData%\dsh-market\policy.json`
-3. `<DSH_HOME>/dsh-market/policy.json`
+3. `cordis.yml` plugin config `policy` (an absolute path — for custom DSH apps bundling a default policy while still letting administrators override via 1 or 2)
+4. `<DSH_HOME>/dsh-market/policy.json`
 
-> **"People cannot change it" comes from file permissions.** Make locations 1 and 2 writable by administrators only (for example owned by `root`, mode `644`). Location 3 is in the user's own home, so it suits single-user setups and does not bind the user.
+> **"People cannot change it" comes from file permissions.** Make locations 1 and 2 writable by administrators only (for example owned by `root`, mode `644`). Location 4 is in the user's own home, so it suits single-user setups and does not bind the user.
 
 Full example (every field is optional):
 
@@ -151,7 +152,11 @@ Full example (every field is optional):
   "publicCatalog": true,
   "userCatalogs": false,
   "allow": ["@acme/*", "dsh-notify-me"],
+  "deny": ["some-unwanted-plugin", "untrusted-org/*"],
   "pins": { "dsh-notify-me": "1.21.6" },
+  "sponsors": false,
+  "selfUpdate": false,
+  "submitUrl": "https://wiki.acme.internal/dsh-plugins/submit",
   "telemetry": false,
   "comments": false,
   "externalImages": false,
@@ -166,10 +171,14 @@ Full example (every field is optional):
 | Field | Default | Effect |
 |---|---|---|
 | `catalogs` | none | Additional catalogs. `id` uses lowercase letters, digits and `-`. Give either `url` or `file`. `${ENV}` in `headers` is expanded from the environment at request time and never logged |
-| `publicCatalog` | `true` | `false` loads only your catalogs, not the public one |
+| `publicCatalog` | `true` | `false` loads only your catalogs, not the public one (and hides the default GitHub "Submit a plugin" link unless `submitUrl` is set) |
 | `userCatalogs` | `true` | `false` stops people adding catalogs, and stops loading ones already added |
-| `allow` | anything | Plugins that may be installed, by npm name or entry name, with `*` as the only wildcard. Others can be browsed but not installed |
+| `allow` | anything | Plugins that may appear in Discover and be installed/updated/migrated, by npm name, entry name, or `owner/repo`, with `*` as the only wildcard |
+| `deny` | none | Plugins to hide from Discover and block from install/update/migration, by npm name, entry name, or `owner/repo` (`*` wildcard). Always takes precedence over `allow` |
 | `pins` | none | Fixed versions: installs get exactly this version, and updates are offered up to it at most. Cards say "Version set by your organization" |
+| `sponsors` | `true` | `false` hides the top sponsor bar/popover and stops pinning sponsor plugins in Recently added |
+| `selfUpdate` | `true` | `false` suppresses plugin market self-update offers and blocks self-update requests |
+| `submitUrl` | default link | Custom `http(s)` URL for the header's "Submit a plugin" button, or `false` to hide it. When omitted and `publicCatalog` is `false`, the button is hidden automatically |
 | `telemetry` | `true` | `false` forces the anonymous usage count off and locks its switch |
 | `comments` | `true` | `false` hides comments and never contacts giscus or GitHub |
 | `externalImages` | `true` | `false` loads no outside images: screenshots, avatars, icons, README images |
@@ -177,13 +186,13 @@ Full example (every field is optional):
 
 Settings set by the policy show as locked, with "Set by your organization".
 
-**A broken policy file** (not valid JSON) keeps browsing working but **pauses every install**. Settings name the file and the position of the error, and say to ask your administrator. An administrator who wrote a policy expects it to hold, so a policy that cannot be read is never quietly treated as "no policy". A single bad field is ignored on its own and reported; only a malformed `allow` is read as "allow nothing".
+**A broken policy file** (not valid JSON) keeps browsing working but **pauses every install**. Settings name the file and the position of the error, and say to ask your administrator. An administrator who wrote a policy expects it to hold, so a policy that cannot be read is never quietly treated as "no policy". A single bad field is ignored on its own and reported; a malformed `allow` or `deny` fails closed ("allow nothing").
 
 ## Security boundaries
 
-- The install route still accepts only **entries from loaded catalogs**. The list is now the union of every catalog, filtered by `allow`. A web page cannot make the local server install an arbitrary source.
+- The install route still accepts only **entries from loaded catalogs**. The list is now the union of every catalog, filtered by `allow` and `deny`. A web page cannot make the local server install an arbitrary source.
 - Adding and removing catalogs only accepts requests from the market's own page.
 - Catalog `headers` and `.npmrc` tokens are used only on the server, and never appear in logs, exported logs or the browser.
 - Install paths inside an offline bundle are resolved only on the server, and only to files inside that bundle.
 
-See [SECURITY.md](SECURITY.md) for more.
+See [DEVELOPMENT.md](DEVELOPMENT.md) for custom DSH host integration and ready-to-use deployment recipes, and [SECURITY.md](SECURITY.md) for security boundaries.

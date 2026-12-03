@@ -370,6 +370,8 @@ export interface DrainHistoryWire {
 
 /** Poll payload from /dsh-market/status. */
 export interface MarketStatus {
+  /** Policy switches turned off or overridden by the organization; omitted when open. */
+  policy?: Parameters<typeof import('./org-policy.ts').setOrgPolicy>[0]
   /** The official Desktop host's repair of updates interrupted before this start. */
   startupRepair?: StartupRepairSnapshot
   /** The market's own recovery of local links disconnected by a source switch. */

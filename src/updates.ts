@@ -13,7 +13,7 @@ import { resolveHeadCommit } from './accelerate.ts'
 import { inProbe } from './probe-context.ts'
 import { marketFetch } from './net.ts'
 import { registryFor } from './npmrc.ts'
-import { pinnedVersion } from './policy.ts'
+import { getPolicy, pinnedVersion } from './policy.ts'
 import { deriveHostCompatibility, manifestFacts, type NpmManifestFacts } from './discovery-compatibility.ts'
 import { isRegistryRangeSpec } from './source-migration.ts'
 import { publishedReleaseUpdate, type CatalogReleaseSource } from './release-updates.ts'
@@ -962,11 +962,12 @@ export async function checkUpdates(
   const composed = new Set(readProfileBundles(activeProfileDir))
   const installedIdentity = JSON.stringify(Object.entries(installed).sort(([a], [b]) => a.localeCompare(b))
     .map(([name, spec]) => [name, spec, readInstalledVersion(profile, name, activeProfileDir), readGitResolutionCommit(profile, spec, activeProfileDir)]))
+  const selfUpdateAllowed = getPolicy().selfUpdate
   // The channel is part of the key: switching to betas has to change the
   // answer immediately, and a cache keyed on the profile alone would serve
   // the stable verdict for the rest of the TTL — reading as "the setting did
   // nothing".
-  const cacheKey = `${activeProfileDir}\u0000${options.holdYoungReleases === true ? 'hold' : 'any'}\u0000${[...channelFor].map(([n, c]) => `${n}:${c}`).sort().join(',')}\u0000${[...onlineSourceFor].map(([n, s]) => `${n}:${s}`).sort().join(',')}\u0000${[...catalogNpmByRepo].map(([n, s]) => `${n}:${s}`).sort().join(',')}\u0000${options.holdYoungReleases === true ? profilePolicyFingerprint(activeProfileDir) : ''}` + JSON.stringify([...(options.releaseSources ?? [])]) + installedIdentity + JSON.stringify([...lockCommits].sort())
+  const cacheKey = `${activeProfileDir}\u0000${options.holdYoungReleases === true ? 'hold' : 'any'}\u0000${selfUpdateAllowed ? 'self' : 'noself'}\u0000${[...channelFor].map(([n, c]) => `${n}:${c}`).sort().join(',')}\u0000${[...onlineSourceFor].map(([n, s]) => `${n}:${s}`).sort().join(',')}\u0000${[...catalogNpmByRepo].map(([n, s]) => `${n}:${s}`).sort().join(',')}\u0000${options.holdYoungReleases === true ? profilePolicyFingerprint(activeProfileDir) : ''}` + JSON.stringify([...(options.releaseSources ?? [])]) + installedIdentity + JSON.stringify([...lockCommits].sort())
     + JSON.stringify(options.hostCompatibility === undefined ? null : [options.hostCompatibility.version, [...options.hostCompatibility.packages].sort()])
   if (!force && updatesCache?.key === cacheKey && Date.now() < updatesCache.recheckAt) {
     return updatesCache.data
@@ -977,6 +978,15 @@ export async function checkUpdates(
   await Promise.all(Object.entries(installed).map(async ([name, spec]) => {
     const version = readInstalledVersion(profile, name, activeProfileDir)
     const normalizedSpec = spec.toLowerCase()
+    if (!selfUpdateAllowed && (name === 'dshmarket' || name === 'dsh-market')) {
+      const kind: UpdateStatus['kind'] = normalizedSpec.startsWith('link:')
+        ? (isGenerationLink(spec) ? 'generation' : 'linked')
+        : normalizedSpec.startsWith('file:')
+          ? 'linked'
+          : (spec.startsWith('github:') || isGitHostedSpec(spec)) ? 'github' : 'npm'
+      result[name] = { kind, version, current: version, latest: null, updateAvailable: false }
+      return
+    }
     if (normalizedSpec.startsWith('file:')) {
       const onlineSource = onlineSourceFor.get(name)
       if (onlineSource !== undefined) {

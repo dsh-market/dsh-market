@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { RegistryPlugin } from '../../src/client/market-data.ts'
+import { orgPolicy, setOrgPolicy } from '../../src/client/org-policy.ts'
 import { sponsorOfPlugin, withSponsoredFirst } from '../../src/client/sponsored-plugins.ts'
 
 const sponsor = (over: Record<string, unknown> = {}) => ({
@@ -34,9 +35,32 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
     expect(out.map(p => p.name)).toEqual(['other', 'new-a', 'new-b'])
   })
 
+  afterEach(() => {
+    setOrgPolicy(undefined)
+  })
+
   it('finds the owner by npm name or repository URL, ignoring case and a trailing .git', () => {
     expect(sponsorOfPlugin(plugin('p', { npm: '@S/Provider' }), [sponsor()])).toBeDefined()
     expect(sponsorOfPlugin(plugin('o', { url: 'https://github.com/s/other.git' }), [sponsor()])).toBeDefined()
     expect(sponsorOfPlugin(plugin('z'), [sponsor()])).toBeUndefined()
+  })
+
+  it('suppresses pinned sponsor plugins and badges when org policy disables sponsors', () => {
+    setOrgPolicy({ sponsors: false })
+    expect(withSponsoredFirst(all, recent, () => true, [sponsor()])).toEqual(recent)
+    expect(sponsorOfPlugin(plugin('p', { npm: '@s/provider' }), [sponsor()])).toBeUndefined()
+    expect(orgPolicy().sponsors).toBe(false)
+  })
+
+  it('parses submitUrl and selfUpdate in orgPolicy and rejects unsafe schemes', () => {
+    setOrgPolicy({ selfUpdate: false, submitUrl: 'https://internal.acme.test/submit' })
+    expect(orgPolicy().selfUpdate).toBe(false)
+    expect(orgPolicy().submitUrl).toBe('https://internal.acme.test/submit')
+
+    setOrgPolicy({ submitUrl: false })
+    expect(orgPolicy().submitUrl).toBe(false)
+
+    setOrgPolicy({ submitUrl: 'javascript:alert(1)' })
+    expect(orgPolicy().submitUrl).toBeNull()
   })
 })

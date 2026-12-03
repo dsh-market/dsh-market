@@ -61,6 +61,8 @@ export interface Policy {
   userCatalogs: boolean
   /** Glob list (`*` only); null means "anything that is listed". */
   allow: string[] | null
+  /** Glob list (`*` only); hides and blocks matching entries even when allowed. */
+  deny: string[]
   mirrors: PolicyMirrors
   /** npm package name -> the one version to install; updates are offered only up to it. */
   pins: Record<string, string>
@@ -70,6 +72,12 @@ export interface Policy {
   comments: boolean
   /** false = no images from outside hosts (screenshots, avatars, README images, icons). */
   externalImages: boolean
+  /** false = hide the sponsor bar/popover and stop pinning sponsor plugins in Recently added. */
+  sponsors: boolean
+  /** false = suppress market self-update offers and refuse self-update requests. */
+  selfUpdate: boolean
+  /** Custom URL for the "Submit a plugin" link, false to hide it, or null for default (auto-hidden when publicCatalog is false). */
+  submitUrl: string | false | null
   /** Plain-language problems with the file, for the settings list. */
   problems: PolicyProblem[]
 }
@@ -89,11 +97,15 @@ export const NO_POLICY: Policy = Object.freeze({
   publicCatalog: true,
   userCatalogs: true,
   allow: null,
+  deny: [],
   mirrors: {},
   pins: {},
   telemetry: true,
   comments: true,
   externalImages: true,
+  sponsors: true,
+  selfUpdate: true,
+  submitUrl: null,
   problems: [],
 }) as Policy
 
@@ -101,11 +113,24 @@ export const CATALOG_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
 /** The public catalog's own id: reserved, so a private source can never pose as it. */
 export const PUBLIC_SOURCE_ID = 'public'
 
+/** Optional policy path declared in cordis.yml (`Config.policy`); below env and OS admin paths. */
+let configPolicyPath: string | null = null
+
+/** Install or clear the policy file path declared in cordis.yml. Returns the previous value. */
+export function setConfigPolicyPath(path: string | null): string | null {
+  const previous = configPolicyPath
+  const trimmed = typeof path === 'string' ? path.trim() : ''
+  configPolicyPath = trimmed !== '' && isAbsolute(trimmed) ? trimmed : null
+  if (configPolicyPath !== previous) resetPolicyCache()
+  return previous
+}
+
 /** Candidate policy files in precedence order. */
 export function policyLocations(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   home: string = resolveDshHome(),
+  configPath: string | null = configPolicyPath,
 ): string[] {
   const out: string[] = []
   const explicit = env.DSH_MARKET_POLICY?.trim()
@@ -116,6 +141,8 @@ export function policyLocations(
   } else {
     out.push('/etc/dsh-market/policy.json')
   }
+  const configured = typeof configPath === 'string' ? configPath.trim() : ''
+  if (configured !== '' && isAbsolute(configured)) out.push(configured)
   out.push(join(home, 'dsh-market', 'policy.json'))
   return out
 }
@@ -203,6 +230,30 @@ function readAllow(value: unknown, problems: string[]): string[] | null {
   return (value as string[]).map(item => item.trim()).filter(item => item !== '')
 }
 
+function readDeny(value: unknown, problems: string[]): { deny: string[]; invalid: boolean } {
+  if (value === undefined) return { deny: [], invalid: false }
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    // The unsafe reading of a broken denylist is "block nothing".
+    problems.push('"deny" 不是文字列表，出于安全现在不能安装任何插件 / "deny" is not a list of strings, so for safety nothing can be installed right now')
+    return { deny: [], invalid: true }
+  }
+  return { deny: (value as string[]).map(item => item.trim()).filter(item => item !== ''), invalid: false }
+}
+
+function readSubmitUrl(value: unknown, problems: string[]): string | false | null {
+  if (value === undefined) return null
+  if (value === false) return false
+  if (typeof value === 'string') {
+    const href = asHttpUrl(value)
+    if (href !== null) {
+      const parsed = new URL(href)
+      if (parsed.username === '' && parsed.password === '') return href
+    }
+  }
+  problems.push('"submitUrl" 应该是有效的网址或 false，已忽略 / "submitUrl" should be a valid URL without credentials or false and was ignored')
+  return null
+}
+
 function readMirrors(value: unknown, problems: string[]): PolicyMirrors {
   if (value === undefined) return {}
   if (!isRecord(value)) {
@@ -265,17 +316,23 @@ export function readPolicyFields(doc: unknown, path: string): Policy {
     problems.push(`"${key}" 应该是 true 或 false，已忽略 / "${key}" should be true or false and was ignored`)
     return true
   }
+  const allowRaw = readAllow(doc.allow, problems)
+  const denyRead = readDeny(doc.deny, problems)
   return {
     path,
     catalogs: readCatalogs(doc.catalogs, problems),
     publicCatalog: flag('publicCatalog'),
     userCatalogs: flag('userCatalogs'),
-    allow: readAllow(doc.allow, problems),
+    allow: denyRead.invalid ? [] : allowRaw,
+    deny: denyRead.deny,
     mirrors: readMirrors(doc.mirrors, problems),
     pins: readPins(doc.pins, problems),
     telemetry: flag('telemetry'),
     comments: flag('comments'),
     externalImages: flag('externalImages'),
+    sponsors: flag('sponsors'),
+    selfUpdate: flag('selfUpdate'),
+    submitUrl: readSubmitUrl(doc.submitUrl, problems),
     problems: problems.map(bilingual),
   }
 }
@@ -285,8 +342,9 @@ export function loadPolicy(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   home: string = resolveDshHome(),
+  configPath: string | null = configPolicyPath,
 ): Policy {
-  const path = policyLocations(env, platform, home).find(candidate => existsSync(candidate))
+  const path = policyLocations(env, platform, home, configPath).find(candidate => existsSync(candidate))
   if (path === undefined) return NO_POLICY
   try {
     return readPolicyFields(JSON.parse(readFileSync(path, 'utf8')) as unknown, path)
@@ -365,12 +423,30 @@ export function globMatch(pattern: string, text: string): boolean {
 
 /**
  * What the browser needs to know to reflect the policy: only the switches an
- * administrator turned OFF. Empty — and so absent from the response — for
- * everyone with no policy. The server enforces; the page only follows.
+ * administrator changed from the open default. Empty — and so absent from the
+ * response — for everyone with no policy. The server enforces; the page only follows.
  */
-export function clientPolicy(policy: Policy = getPolicy()): { externalImages?: false; comments?: false } {
+export interface ClientPolicy {
+  externalImages?: false
+  comments?: false
+  sponsors?: false
+  selfUpdate?: false
+  submitUrl?: string | false
+}
+
+export function clientPolicy(policy: Policy = getPolicy()): ClientPolicy {
+  const submitUrl = policy.submitUrl === false
+    ? false as const
+    : typeof policy.submitUrl === 'string'
+      ? policy.submitUrl
+      : !policy.publicCatalog
+        ? false as const
+        : undefined
   return {
     ...(policy.externalImages ? {} : { externalImages: false as const }),
     ...(policy.comments ? {} : { comments: false as const }),
+    ...(policy.sponsors ? {} : { sponsors: false as const }),
+    ...(policy.selfUpdate ? {} : { selfUpdate: false as const }),
+    ...(submitUrl === undefined ? {} : { submitUrl }),
   }
 }

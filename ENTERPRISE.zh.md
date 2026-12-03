@@ -131,9 +131,10 @@ node scripts/offline-pack.mjs --catalog plugins.json --out acme-offline.tgz
 
 1. 环境变量 `DSH_MARKET_POLICY`（绝对路径）
 2. macOS / Linux：`/etc/dsh-market/policy.json`；Windows：`%ProgramData%\dsh-market\policy.json`
-3. `<DSH_HOME>/dsh-market/policy.json`
+3. `cordis.yml` 中的插件配置项 `policy`（绝对路径——适合定制 DSH 随包自带默认策略，同时仍可被第 1、2 级覆盖）
+4. `<DSH_HOME>/dsh-market/policy.json`
 
-> **「员工改不了」靠的是文件权限。** 位置 1 和 2 要设成只有管理员能写，比如 `root` 所有、权限 `644`。位置 3 在用户自己的目录里，只适合个人使用，约束不了用户本人。
+> **「员工改不了」靠的是文件权限。** 位置 1 和 2 要设成只有管理员能写，比如 `root` 所有、权限 `644`。位置 4 在用户自己的目录里，只适合个人使用，约束不了用户本人。
 
 完整示例（所有字段都可选）：
 
@@ -151,7 +152,11 @@ node scripts/offline-pack.mjs --catalog plugins.json --out acme-offline.tgz
   "publicCatalog": true,
   "userCatalogs": false,
   "allow": ["@acme/*", "dsh-notify-me"],
+  "deny": ["some-unwanted-plugin", "untrusted-org/*"],
   "pins": { "dsh-notify-me": "1.21.6" },
+  "sponsors": false,
+  "selfUpdate": false,
+  "submitUrl": "https://wiki.acme.internal/dsh-plugins/submit",
   "telemetry": false,
   "comments": false,
   "externalImages": false,
@@ -166,10 +171,14 @@ node scripts/offline-pack.mjs --catalog plugins.json --out acme-offline.tgz
 | 字段 | 默认 | 作用 |
 |---|---|---|
 | `catalogs` | 无 | 附加目录。`id` 用小写字母、数字和 `-`；`url` 或 `file` 二选一；`headers` 里的 `${ENV}` 在请求时从环境变量展开，不会写入日志 |
-| `publicCatalog` | `true` | `false` 时不加载公共目录，只用你们的目录 |
+| `publicCatalog` | `true` | `false` 时不加载公共目录，只用你们的目录（且未配 `submitUrl` 时自动隐藏外部「提交插件」链接） |
 | `userCatalogs` | `true` | `false` 时员工不能自己添加目录，已添加的也不再加载 |
-| `allow` | 不限 | 允许安装的插件，按 npm 包名或条目名匹配，只支持 `*` 通配；不在名单里的能看不能装 |
+| `allow` | 不限 | 允许在发现页展示以及安装/更新/迁移的插件，按 npm 包名、条目名或 `owner/repo` 匹配，只支持 `*` 通配 |
+| `deny` | 无 | 从发现页隐藏并禁止安装/更新/迁移的插件，按 npm 包名、条目名或 `owner/repo` 匹配（`*` 通配），优先级始终高于 `allow` |
 | `pins` | 无 | 固定版本：安装时只装这个版本，更新最多提示到这个版本；卡片上会显示「版本由你的组织固定」 |
+| `sponsors` | `true` | `false` 时隐藏顶部赞助栏/悬停卡片，并停止在「最新上架」里置顶赞助插件 |
+| `selfUpdate` | `true` | `false` 时关闭插件市场自身的更新提示，并在服务端拒绝自更新请求 |
+| `submitUrl` | 默认链接 | 自定义顶部「提交插件」按钮的 `http(s)` 地址，或设 `false` 隐藏；不配置且 `publicCatalog: false` 时自动隐藏 |
 | `telemetry` | `true` | `false` 时强制关闭匿名使用计数，开关锁定 |
 | `comments` | `true` | `false` 时不显示评论，也不访问 giscus 和 GitHub |
 | `externalImages` | `true` | `false` 时不加载任何外部图片：截图、头像、图标、README 图片 |
@@ -177,13 +186,13 @@ node scripts/offline-pack.mjs --catalog plugins.json --out acme-offline.tgz
 
 被策略设定的项，在设置里显示为锁定，并标注「由你的组织设置」。
 
-**策略文件写坏时**（不是合法的 JSON）：浏览照常，但**所有安装都会暂停**。设置里会写明是哪个文件、错在第几个字符，并提示联系管理员。之所以这样设计，是因为管理员写了策略就会期待它生效，一份读不了的策略不能悄悄当作「没有策略」。单个字段写错只忽略那一个字段并提示；只有 `allow` 写错时会按「什么都不允许」处理。
+**策略文件写坏时**（不是合法的 JSON）：浏览照常，但**所有安装都会暂停**。设置里会写明是哪个文件、错在第几个字符，并提示联系管理员。之所以这样设计，是因为管理员写了策略就会期待它生效，一份读不了的策略不能悄悄当作「没有策略」。单个字段写错只忽略那一个字段并提示；`allow` 或 `deny` 写错时会按「什么都不允许」安全降级。
 
 ## 安全边界
 
-- 安装接口仍然只接受**已加载目录里的条目**，现在的名单是所有目录的并集，再经过 `allow` 过滤。网页不能让本地服务安装任意来源。
+- 安装接口仍然只接受**已加载目录里的条目**，现在的名单是所有目录的并集，再经过 `allow` 与 `deny` 过滤。网页不能让本地服务安装任意来源。
 - 添加和移除目录的接口只接受市场页面本身发来的请求。
 - 目录的 `headers`、`.npmrc` 里的 token 都只在服务端使用，不会出现在日志、导出日志或浏览器里。
 - 离线包里的安装路径只在服务端解析，而且只能指向包内的文件。
 
-更多见 [SECURITY.md](SECURITY.md)。
+自定义宿主集成与常见私有化场景配置模板见 [DEVELOPMENT.zh.md](DEVELOPMENT.zh.md)，安全边界详情见 [SECURITY.md](SECURITY.md)。

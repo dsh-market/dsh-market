@@ -23,6 +23,7 @@ import {
 } from './update-notifications.ts'
 import css from './Market.module.css'
 import { discoveryScan } from './MarketImages.tsx'
+import { setOrgPolicy } from './org-policy.ts'
 import { type MarketStateCtx, observeUpdateCheckBoot, updateCheckBoot } from './market-state.tsx'
 import { RECONNECT_BUDGET_MS, RECONNECT_REQUEST_MS, SLOW_INSTALL_SECONDS } from './market-constants.ts'
 import { installedMap, sameInstalledMap } from './market-helpers.ts'
@@ -534,6 +535,7 @@ const knownHostIdsRef = useRef(new Set<string>())
         // lands later; and if it ever did not, the status poll re-renders
         // within seconds and the images correct themselves.
         applyGithubRouting(status)
+        if (status.policy !== undefined) setOrgPolicy(status.policy)
         if (typeof status.boot === 'string') {
           discoveryScan.setBoot(status.boot)
           if (mounted.current && observeUpdateCheckBoot(status.boot, boot)) refreshInstalled()

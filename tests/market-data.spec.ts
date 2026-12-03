@@ -1459,9 +1459,9 @@ describe('images under the organization\'s policy', () => {
 
   it('treats an absent policy as no restriction', () => {
     setOrgPolicy(undefined)
-    expect(orgPolicy()).toEqual({ externalImages: true, comments: true })
+    expect(orgPolicy()).toEqual({ externalImages: true, comments: true, sponsors: true, selfUpdate: true, submitUrl: null })
     setOrgPolicy({ comments: false })
-    expect(orgPolicy()).toEqual({ externalImages: true, comments: false })
+    expect(orgPolicy()).toEqual({ externalImages: true, comments: false, sponsors: true, selfUpdate: true, submitUrl: null })
     expect(imageAllowed('https://anywhere.example/a.png')).toBe(true)
   })
 })
