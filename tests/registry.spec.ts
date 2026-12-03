@@ -12,10 +12,18 @@
  * assertion below is which call is made and what is done with the answer.
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { describeFetchFailure, forgetCatalog, loadRegistry, pluginPreviousNpm } from '../src/registry.ts'
+import { describeFetchFailure, forgetCatalog, loadRegistry, pluginPreviousNpm, resetServedMemoryForTests } from '../src/registry.ts'
 import { exportLogs } from '../src/log.ts'
 import { configuredProxy, marketFetch } from '../src/net.ts'
+import {
+  flushServedWrites, readServed, servedSnapshotPath, setServedCacheRootForTests, setServedWritesFailForTests,
+} from '../src/catalog-served-cache.ts'
+import { CHINA_NPM_REGISTRY } from '../src/regions.ts'
 
 /**
  * undici stands in for the real outbound path. Every `marketFetch` goes
@@ -59,8 +67,12 @@ const CATALOG = {
 /** Every proxy variable — standard and npm's own config — so one test's environment cannot leak into another. */
 const PROXY_VARS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'npm_config_https_proxy', 'npm_config_proxy', 'npm_config_noproxy'] as const
 let savedProxy: Record<string, string | undefined> = {}
+let servedRoot = ''
 
 beforeEach(() => {
+  servedRoot = mkdtempSync(join(tmpdir(), 'dshm-served-'))
+  setServedCacheRootForTests(servedRoot)
+  setServedWritesFailForTests(false)
   forgetCatalog()
   savedProxy = {}
   for (const key of PROXY_VARS) {
@@ -68,13 +80,17 @@ beforeEach(() => {
     delete process.env[key]
   }
 })
-afterEach(() => {
+afterEach(async () => {
   for (const key of PROXY_VARS) {
     if (savedProxy[key] === undefined) delete process.env[key]
     else process.env[key] = savedProxy[key]
   }
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
+  setServedWritesFailForTests(false)
+  setServedCacheRootForTests(null)
+  await flushServedWrites()
+  rmSync(servedRoot, { recursive: true, force: true })
 })
 
 /** Headers sent on each call, in order — what a conditional request needs. */
@@ -897,6 +913,182 @@ describe('loadRegistry body deadlines (the catalog outgrew a total one)', () => 
     // Before the guard an empty body surfaced as "Unexpected end of JSON
     // input" — a parse error that told the user nothing about the network.
     await expect(loadRegistry()).rejects.toThrow(/the catalog response carried no body/)
+  })
+})
+
+/** One tar entry: a 512-byte header followed by NUL-padded content. */
+function tarEntry(name: string, body: Buffer): Buffer {
+  const header = Buffer.alloc(512)
+  header.write(name, 0, 100, 'utf8')
+  header.write(body.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii')
+  header[156] = '0'.charCodeAt(0)
+  let sum = 0
+  for (let i = 0; i < header.length; i++) sum += header[i]!
+  header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii')
+  const pad = Buffer.alloc(Math.ceil(body.length / 512) * 512 - body.length)
+  return Buffer.concat([header, body, pad])
+}
+
+function catalogTarball(body: unknown): Buffer {
+  const file = Buffer.from(JSON.stringify(body), 'utf8')
+  return gzipSync(Buffer.concat([tarEntry('package/plugins.json', file), Buffer.alloc(1024)]))
+}
+
+const OFFICIAL = 'https://awesome-dsh-plugin.com/plugins.json'
+const OFFICIAL_KEY = `url:${OFFICIAL}`
+const CHINA_PKG = `${CHINA_NPM_REGISTRY}/dsh-plugin-catalog`
+
+describe('loadRegistry served disk revalidation (#1338)', () => {
+  async function restart(): Promise<void> {
+    await flushServedWrites()
+    resetServedMemoryForTests()
+  }
+
+  it('after a restart, still asks the origin and reuses the body on 304', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"disk"'))
+    const first = await loadRegistry('global')
+    await restart()
+
+    const stub = scriptedFetch(notModified())
+    const second = await loadRegistry('global')
+    expect(stub).toHaveBeenCalledTimes(1)
+    expect(sent[0]).toEqual({ 'if-none-match': 'W/"disk"' })
+    expect(second.plugins.map(plugin => plugin.name)).toEqual(first.plugins.map(plugin => plugin.name))
+    expect(String(stub.mock.calls[0]?.[0])).toBe(OFFICIAL)
+  })
+
+  it('reuses an npm package when the published version has not changed', async () => {
+    const tar = `${CHINA_NPM_REGISTRY}/dsh-plugin-catalog/-/catalog.tgz`
+    const urls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      urls.push(url)
+      if (url.endsWith('/latest')) {
+        return new Response(JSON.stringify({ version: '2026.1201.1', dist: { tarball: tar } }), { status: 200 })
+      }
+      if (url === tar) return new Response(catalogTarball(CATALOG))
+      return Promise.reject(new Error(`unexpected ${url}`))
+    }))
+    const first = await loadRegistry('china')
+    expect(first.plugins[0]?.name).toBe('dsh-loop')
+    expect(urls.some(url => url === tar)).toBe(true)
+    await restart()
+
+    urls.length = 0
+    const second = await loadRegistry('china')
+    expect(second.plugins[0]?.name).toBe('dsh-loop')
+    expect(urls).toEqual([`${CHINA_PKG}/latest`])
+    expect(readServed(`npm:${CHINA_PKG}`)?.version).toBe('2026.1201.1')
+  })
+
+  it('does not answer a network failure from the disk snapshot', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"disk"'))
+    await loadRegistry('global')
+    await restart()
+    scriptedFetch(new Error('getaddrinfo ENOTFOUND awesome-dsh-plugin.com'))
+    await expect(loadRegistry('global')).rejects.toThrow(/ENOTFOUND/)
+  })
+
+  it('does not offer one origin the validator another one left on disk', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"official"'))
+    await loadRegistry('global')
+    await restart()
+    vi.stubEnv('DSHM_REGISTRY_URL', 'https://other.example/plugins.json')
+    const stub = scriptedFetch(ok(CATALOG))
+    await loadRegistry('global')
+    expect(String(stub.mock.calls[0]?.[0])).toBe('https://other.example/plugins.json')
+    expect(sent[0]?.['if-none-match']).toBeUndefined()
+  })
+
+  it('replaces the disk snapshot when the origin returns a new body', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"old"'))
+    await loadRegistry('global')
+    await restart()
+    const grown = { ...CATALOG, plugins: [...CATALOG.plugins, { ...CATALOG.plugins[0]!, name: 'dsh-two' }] }
+    scriptedFetch(okTagged(grown, 'W/"new"'))
+    expect((await loadRegistry('global')).plugins).toHaveLength(2)
+    await flushServedWrites()
+    expect(readServed(OFFICIAL_KEY)?.etag).toBe('W/"new"')
+    resetServedMemoryForTests()
+    scriptedFetch(notModified())
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({ 'if-none-match': 'W/"new"' })
+  })
+
+  it('ignores a corrupt, foreign-schema, or mis-keyed disk file', async () => {
+    const file = servedSnapshotPath(OFFICIAL_KEY)
+    mkdirSync(servedRoot, { recursive: true })
+    writeFileSync(file, '{not json')
+    scriptedFetch(okTagged(CATALOG, 'W/"fresh"'))
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({})
+
+    await restart()
+    writeFileSync(file, JSON.stringify({ schema: 'nope', key: OFFICIAL_KEY, etag: 'W/"no"', modified: null, version: null, data: CATALOG }))
+    scriptedFetch(okTagged(CATALOG, 'W/"fresh"'))
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({})
+
+    await restart()
+    writeFileSync(file, JSON.stringify({
+      schema: 'dsh-market/catalog-served/v1', key: 'url:https://elsewhere.example/plugins.json',
+      etag: 'W/"stolen"', modified: null, version: null, data: CATALOG,
+    }))
+    scriptedFetch(okTagged(CATALOG, 'W/"fresh"'))
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({})
+  })
+
+  it('still returns the catalog when remembering it to disk fails', async () => {
+    setServedWritesFailForTests(true)
+    scriptedFetch(okTagged(CATALOG, 'W/"disk"'))
+    await expect(loadRegistry('global')).resolves.toMatchObject({ plugins: [expect.objectContaining({ name: 'dsh-loop' })] })
+    await flushServedWrites()
+    expect(readServed(OFFICIAL_KEY)).toBeNull()
+  })
+
+  it('forgets the disk copy, so the next load asks unconditionally', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"disk"'))
+    await loadRegistry('global')
+    await flushServedWrites()
+    expect(readServed(OFFICIAL_KEY)?.etag).toBe('W/"disk"')
+    forgetCatalog()
+    expect(readServed(OFFICIAL_KEY)).toBeNull()
+    scriptedFetch(okTagged(CATALOG, 'W/"again"'))
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({})
+  })
+
+  it('does not write a snapshot the next restart could not revalidate', async () => {
+    scriptedFetch(ok(CATALOG))
+    await loadRegistry('global')
+    await flushServedWrites()
+    expect(readServed(OFFICIAL_KEY)).toBeNull()
+  })
+
+  it('keeps each source in memory so a later origin does not force a disk re-read', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"global"'))
+    await loadRegistry('global')
+    await flushServedWrites()
+
+    const tar = `${CHINA_NPM_REGISTRY}/dsh-plugin-catalog/-/catalog.tgz`
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.endsWith('/latest')) {
+        return new Response(JSON.stringify({ version: '2026.1201.1', dist: { tarball: tar } }), { status: 200 })
+      }
+      if (url === tar) return new Response(catalogTarball(CATALOG))
+      return Promise.reject(new Error(`unexpected ${url}`))
+    }))
+    await loadRegistry('china')
+
+    // Wipe the disk copy: with a single memory slot the china success would
+    // have displaced the global one and this load would ask unconditionally.
+    rmSync(servedRoot, { recursive: true, force: true })
+    mkdirSync(servedRoot, { recursive: true })
+    scriptedFetch(notModified())
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({ 'if-none-match': 'W/"global"' })
   })
 })
 
