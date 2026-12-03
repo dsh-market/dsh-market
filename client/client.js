@@ -17884,6 +17884,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					children: t("install")
 				});
 			};
+			const repositoryLink = (p) => linksToGithub(p) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+				className: Market_module_css_default.repoMarkLink,
+				href: p.url,
+				target: "_blank",
+				rel: "noreferrer",
+				"aria-label": `${p.name} — ${t("repoLink")}`,
+				title: t("repoLink"),
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GithubRepoMark, { className: Market_module_css_default.repoMark })
+			});
 			const recentTile = (p) => {
 				const desc = p.description && (p.description[lang] || p.description.en) || "";
 				const record = recordForUrl(records, p.url);
@@ -17900,15 +17909,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								trusted: p.source !== void 0,
 								className: Market_module_css_default.recentAv
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-								className: Market_module_css_default.recentName,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: `${Market_module_css_default.recentName} ${Market_module_css_default.nmRow}`,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 									type: "button",
 									className: `${Market_module_css_default.nm} ${Market_module_css_default.nmButton}`,
 									title: p.name,
 									onClick: () => setConfirming(p),
 									children: pluginName(p.name, p.npm)
-								})
+								}), repositoryLink(p)]
 							}),
 							installAction(p)
 						]
@@ -17951,15 +17960,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 													onClick: () => setConfirming(p),
 													children: pluginName(p.name, p.npm)
 												}),
-												linksToGithub(p) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-													className: Market_module_css_default.repoMarkLink,
-													href: p.url,
-													target: "_blank",
-													rel: "noreferrer",
-													"aria-label": `${p.name} — ${t("repoLink")}`,
-													title: t("repoLink"),
-													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GithubRepoMark, { className: Market_module_css_default.repoMark })
-												}),
+												repositoryLink(p),
 												p.deprecated === true && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 													className: Market_module_css_default.depBadge,
 													children: t("deprecatedBadge")
