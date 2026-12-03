@@ -198,6 +198,7 @@ describe('discovery cache journal', () => {
     root.provide('webServer', webServer)
     root.provide('loader', { entries: () => [] })
     root.provide('profileContext', { name: 'web', dir: directory })
+    root.provide('connection', { trustedHosts: [] })
     const plugin = root.plugin(ctx => apply(ctx))
     const path = '/dsh-market/discovery-compatibility'
     try {

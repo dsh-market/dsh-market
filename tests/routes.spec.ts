@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dump } from 'js-yaml'
 import { mountMarketRoutes, type MarketConfig, type MarketHost } from '../src/routes.ts'
-import { sameOrigin } from '../src/http.ts'
+import { sameOrigin, setRequestGateSource } from '../src/http.ts'
 import { readMarketState, writeMarketState } from '../src/hot.ts'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
 import * as orderApi from '../src/order.ts'
@@ -1995,5 +1995,75 @@ describe('a route that cannot be registered takes the ones before it with it (#1
 
     expect(attempts).toBeGreaterThan(1)
     expect([...live.keys()]).toEqual([])
+  })
+})
+
+describe('post-read admission & body timeout across special routes (#1345)', () => {
+  let restoreGate: (() => void) | null = null
+  afterEach(() => {
+    vi.useRealTimers()
+    restoreGate?.()
+    restoreGate = null
+  })
+
+  function neverEndingRequest(path: string): IncomingMessage {
+    return {
+      method: 'POST',
+      url: path,
+      headers: { origin: ORIGIN, host: HOST },
+      socket: { remoteAddress: '127.0.0.1' },
+      [Symbol.asyncIterator]() {
+        return { next: () => new Promise<IteratorResult<Buffer>>(() => {}) }
+      },
+    } as unknown as IncomingMessage
+  }
+
+  it('rechecks admission on POST /dsh-market/startup-repair/dismiss before dismissing', async () => {
+    let admitted = true
+    const prev = setRequestGateSource(() => () => (admitted ? undefined : 401))
+    restoreGate = () => setRequestGateSource(prev)
+    const dismissStartupRepair = vi.fn()
+    const mounted = mount(undefined, {
+      desktopHost: false,
+      startupRepair: () => ({ id: 'boot', revision: 1, checking: false, entries: [] }),
+      dismissStartupRepair,
+    }).routes
+
+    const req = {
+      method: 'POST',
+      url: '/dsh-market/startup-repair/dismiss',
+      headers: { origin: ORIGIN, host: HOST },
+      socket: { remoteAddress: '127.0.0.1' },
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('{"name":"@example/plugin",')
+        admitted = false
+        yield Buffer.from('"repairId":"older-repair"}')
+      },
+    } as unknown as IncomingMessage
+
+    const { response, captured } = makeResponse()
+    await mounted.get('/dsh-market/startup-repair/dismiss')!(req, response)
+    expect(captured().status).toBe(401)
+    expect(dismissStartupRepair).not.toHaveBeenCalled()
+  })
+
+  it('aborts POST /dsh-market/ai-recommend with 408 on timeout instead of falling through to model execution', async () => {
+    vi.useFakeTimers()
+    const { response, captured } = makeResponse()
+    const run = routes.get('/dsh-market/ai-recommend')!(neverEndingRequest('/dsh-market/ai-recommend'), response)
+    await vi.advanceTimersByTimeAsync(15_001)
+    await run
+    expect(captured().status).toBe(408)
+    expect(captured().json()).toEqual({ ok: false, error: 'request body timed out' })
+  })
+
+  it('returns 408 (not 413 too-big) when POST /dsh-market/offline/import stalls', async () => {
+    vi.useFakeTimers()
+    const { response, captured } = makeResponse()
+    const run = routes.get('/dsh-market/offline/import')!(neverEndingRequest('/dsh-market/offline/import'), response)
+    await vi.advanceTimersByTimeAsync(15_001)
+    await run
+    expect(captured().status).toBe(408)
+    expect(captured().json()).toEqual({ ok: false, error: 'request body timed out' })
   })
 })

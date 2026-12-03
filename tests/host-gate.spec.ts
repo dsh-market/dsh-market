@@ -8,6 +8,7 @@
  * deployment behind a proxy or a tunnel. The host publishes the check its own
  * API runs, `connection.requestRejection(request)`; the market now asks it.
  */
+import { readFileSync } from 'node:fs'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
 import { refuseUnadmitted, setRequestGateSource } from '../src/http.ts'
@@ -81,8 +82,10 @@ describe('the gate is the host connection service\'s own, read per request', () 
   it('calls requestRejection on the service, with the service as `this`', () => {
     const services: Record<string, unknown> = {}
     restores.push(useTrustedHosts(contextWith(services)))
-    // Before the host's async init lands: no gate yet, nothing refused.
-    expect(refuseUnadmitted(request, response() as never)).toBe(false)
+    // Before the host's async init lands: fail closed with 503 until connection is mounted.
+    const pendingRes = response()
+    expect(refuseUnadmitted(request, pendingRes as never)).toBe(true)
+    expect(pendingRes.sent.status).toBe(503)
     const connection = {
       trustedHosts: [],
       authenticated: false,
@@ -93,6 +96,16 @@ describe('the gate is the host connection service\'s own, read per request', () 
     expect(refuseUnadmitted(request, res as never)).toBe(true)
     expect(res.sent.status).toBe(401)
     connection.authenticated = true
+    expect(refuseUnadmitted(request, response() as never)).toBe(false)
+  })
+
+  it('lets requests through once a legacy connection service mounts without requestRejection or admit (0.1.0-rc.8)', () => {
+    const services: Record<string, unknown> = {}
+    restores.push(useTrustedHosts(contextWith(services)))
+    const pendingRes = response()
+    expect(refuseUnadmitted(request, pendingRes as never)).toBe(true)
+    expect(pendingRes.sent.status).toBe(503)
+    services.connection = { trustedHosts: [] }
     expect(refuseUnadmitted(request, response() as never)).toBe(false)
   })
 
@@ -196,5 +209,42 @@ describe('the gate is read from a scope that declared the login registry', () =>
       restore()
       await root.fiber.dispose()
     }
+  })
+
+  it('answers 503 before Connection registers on real Cordis, then admits valid cookies once ready', async () => {
+    const root = new Context()
+    await root.plugin(WebServer)
+    let restore: (() => void) | undefined
+    await root.plugin({
+      inject: ['webServer'],
+      apply(ctx: Context) { restore = useTrustedHosts(ctx) },
+    })
+    try {
+      const early = response()
+      expect(refuseUnadmitted(admitted('valid'), early as never)).toBe(true)
+      expect(early.sent.status).toBe(503)
+
+      await root.plugin(Authentication)
+      await root.plugin(Connection)
+      await new Promise(resolve => setTimeout(resolve, 50))
+
+      expect(refuseUnadmitted(admitted('valid'), response() as never)).toBe(false)
+      const anon = response()
+      expect(refuseUnadmitted(admitted('absent'), anon as never)).toBe(true)
+      expect(anon.sent.status).toBe(401)
+    } finally {
+      restore?.()
+      await root.fiber.dispose()
+    }
+  })
+})
+
+describe('route body-read admission guardrail', () => {
+  it('routes every body read in src/routes.ts through readAdmittedJsonBody / readAdmittedRawBody', () => {
+    const routesSource = readFileSync(new URL('../src/routes.ts', import.meta.url), 'utf8')
+    const directJsonReads = routesSource.match(/\breadJsonBody\s*\(/g) ?? []
+    const directRawReads = routesSource.match(/\breadRawBody\s*\(/g) ?? []
+    expect(directJsonReads).toHaveLength(0)
+    expect(directRawReads).toHaveLength(1)
   })
 })
