@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invalidateUpdateNotes, loadUpdateNotes, sliceCommitsAt, sourceWebUrl, updateNotesFor } from '../src/changelog.ts'
 import { forgetCatalog } from '../src/registry.ts'
+import { flushServedWrites, setServedCacheRootForTests } from '../src/catalog-served-cache.ts'
 
 const SHA_A = 'a'.repeat(40)
 const SHA_B = 'b'.repeat(40)
@@ -163,11 +164,17 @@ describe('updateNotesFor', () => {
   let dir: string
   beforeEach(() => {
     invalidateUpdateNotes()
+    dir = mkdtempSync(join(tmpdir(), 'dshm-notes-'))
+    setServedCacheRootForTests(join(dir, 'served'))
     forgetCatalog()
     vi.unstubAllGlobals()
-    dir = mkdtempSync(join(tmpdir(), 'dshm-notes-'))
   })
-  afterEach(() => { vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => {
+    setServedCacheRootForTests(null)
+    await flushServedWrites()
+    vi.unstubAllGlobals()
+    rmSync(dir, { recursive: true, force: true })
+  })
 
   it('slices release-less repos at the installed sha read from the lockfile', async () => {
     writeProfile(dir, { 'some-plugin': 'github:o/r' }, [['o/r', SHA_B]])
@@ -627,10 +634,16 @@ describe('updateNotesFor — release history (#1193)', () => {
   }
   beforeEach(() => {
     invalidateUpdateNotes()
-    forgetCatalog()
     dir = mkdtempSync(join(tmpdir(), 'dshm-release-history-'))
+    setServedCacheRootForTests(join(dir, 'served'))
+    forgetCatalog()
   })
-  afterEach(() => { vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => {
+    setServedCacheRootForTests(null)
+    await flushServedWrites()
+    vi.unstubAllGlobals()
+    rmSync(dir, { recursive: true, force: true })
+  })
 
   it('returns the target and intermediate releases, with the newer release separate', async () => {
     install()
@@ -774,11 +787,17 @@ describe('updateNotesFor — sources other than npm (#819)', () => {
 
   beforeEach(() => {
     invalidateUpdateNotes()
+    dir = mkdtempSync(join(tmpdir(), 'dshm-notes-819-'))
+    setServedCacheRootForTests(join(dir, 'served'))
     forgetCatalog()
     vi.unstubAllGlobals()
-    dir = mkdtempSync(join(tmpdir(), 'dshm-notes-819-'))
   })
-  afterEach(() => { vi.unstubAllGlobals(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => {
+    setServedCacheRootForTests(null)
+    await flushServedWrites()
+    vi.unstubAllGlobals()
+    rmSync(dir, { recursive: true, force: true })
+  })
 
   it('never asks npm about a gitee install, and points at its repository', async () => {
     writeProfile({ 'dsh-codearts-auth': GITEE })

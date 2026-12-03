@@ -31,6 +31,7 @@ import {
   type SourceInfo,
 } from '../src/catalogs.ts'
 import { CatalogLoadError, forgetCatalog, loadRegistry, type Registry, type RegistryPlugin } from '../src/registry.ts'
+import { flushServedWrites, setServedCacheRootForTests } from '../src/catalog-served-cache.ts'
 import { resetPolicyCache } from '../src/policy.ts'
 import { installTargetFor } from '../src/sources.ts'
 import { exportLogs } from '../src/log.ts'
@@ -219,15 +220,18 @@ const PRIVATE_DOC = {
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'dshm-catalogs-'))
+  setServedCacheRootForTests(join(tmp, 'served'))
   forgetCatalog()
   resetPolicyCache()
   setUserCatalogs([])
   vi.stubEnv('DSH_HOME', join(tmp, 'home'))
   vi.stubEnv('DSH_MARKET_POLICY', '')
 })
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
+  setServedCacheRootForTests(null)
+  await flushServedWrites()
   setUserCatalogs([])
   resetPolicyCache()
   rmSync(tmp, { recursive: true, force: true })
