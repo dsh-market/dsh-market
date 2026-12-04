@@ -16,6 +16,7 @@ import {
   type OfficialPluginManagerLike,
 } from '../src/official-desktop.ts'
 import { progress } from '../src/dsh-cli.ts'
+import { exportLogs } from '../src/log.ts'
 import { PendingUpdateJournal, pendingUpdatesFile } from '../src/pending-updates.ts'
 import { setActiveRegion } from '../src/regions.ts'
 
@@ -604,6 +605,59 @@ describe('every way the in-place update can fail says what happened and what to 
     expect(result.stderr).toContain('1.0.0')
     expect(service.installBundle).not.toHaveBeenCalled()
     expect(journalOf(dir).list()).toMatchObject([{ name: 'example', to: '1.0.0', spec: 'example@1.0.0' }])
+  })
+
+  it('the old version only failed to ACTIVATE: it is still installed, so it is not reported missing (#1354)', async () => {
+    // The reporter's `plugin-operations` record: 0.1.25 installed and failed at
+    // `enable`, the host's restore put 0.1.24 back and failed at `enable` too —
+    // while 0.1.24 was in `dependencies`, in `node_modules`, and its fibers
+    // were still active. The market called that plugin missing and told the
+    // user to reinstall the version they already had.
+    const { result, service, dir } = await failWith(updated({
+      result: failed({
+        stage: 'enable',
+        error: { code: 'operation-error', diagnostic: 'service "fs" has been registered' },
+        packageResult: { exitCode: 0, output: 'Done in 1.8s' },
+      }),
+      restore: { application: 'failed', stage: 'enable', error: { code: 'operation-error' } },
+    }))
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).not.toContain('这个插件现在是缺的')
+    expect(result.stderr).toContain('1.0.0')
+    expect(result.stderr).toContain('还在')
+    // Nothing to repair on the next start, and nothing for the route to roll
+    // back: the profile on disk is the one the user had.
+    expect(result.repairOnRestart).toBeUndefined()
+    expect(result.wroteNothing).toBe(true)
+    expect(service.removeBundle).not.toHaveBeenCalled()
+    expect(service.installBundle).not.toHaveBeenCalled()
+    expect(journalOf(dir).list()).toEqual([])
+    // The log is where the verdict is explained later: which step answered,
+    // and the host's own diagnosis that the truncated `err=` line drops.
+    expect(exportLogs({})).toContain('at step install/enable')
+    expect(exportLogs({})).toContain('service "fs" has been registered')
+  })
+
+  it('the same record with the files gone from disk is still a missing plugin', async () => {
+    // `stage: 'enable'` alone does not prove the old build is there: read the
+    // disk instead of trusting either verdict.
+    const dir = profile()
+    rmSync(join(dir, 'node_modules', 'example'), { recursive: true, force: true })
+    const service = host({
+      update: vi.fn(async () => updated({
+        result: failed({ stage: 'enable', error: { code: 'operation-error' }, packageResult: { exitCode: 0, output: 'ok' } }),
+        restore: { application: 'failed', stage: 'enable', error: { code: 'operation-error' } },
+      })),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      expect(result.repairOnRestart).toBe(true)
+      expect(result.stderr).toContain('这个插件现在是缺的')
+      expect(journalOf(dir).list()).toMatchObject([{ name: 'example', to: '1.0.0' }])
+    } finally {
+      await runtime.dispose()
+    }
   })
 
   it('a cancelled install is cancelled, not failed, and leaves the profile whole', async () => {

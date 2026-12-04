@@ -125,7 +125,7 @@ export interface ManagedUpdateResult {
   step: 'check' | 'remove' | 'install'
   result: ManagedResult & { changed?: boolean; stage?: string; target?: string }
   /** Present when the install failed after the old version was removed: the old version's reinstall. */
-  restore?: ManagedResult
+  restore?: ManagedResult & { stage?: string }
 }
 
 /** The part of one `listBundles` row the in-place update decision reads. */
@@ -538,6 +538,21 @@ function kept(result: { application: string } | undefined): boolean {
 }
 
 /**
+ * The step the host stopped at, for the log: `install` wrote the files,
+ * `enable` is the live activation that runs after it (#1354).
+ */
+function stageOf(result: { stage?: string } | undefined): string {
+  return result?.stage === undefined ? '' : `/${result.stage}`
+}
+
+/** The host's own diagnosis, clipped, for the log line that answers "why". */
+function diagnosticNote(error: unknown): string {
+  const diagnostic = (error as { diagnostic?: unknown } | null | undefined)?.diagnostic
+  if (typeof diagnostic !== 'string' || diagnostic.trim() === '') return ''
+  return ` — ${diagnostic.trim().slice(0, 200)}`
+}
+
+/**
  * Update one bundle with the host's `updateBundle`: one call that checks the
  * target, swaps the versions and, when the new one does not install, puts the
  * old one back by itself.
@@ -605,7 +620,10 @@ async function updateInPlace(
     try { unwatch?.() } catch { /* nothing left to release */ }
   }
   const last = outcome.result
-  logEvent('info', 'update-in-place', `${plan.name}: the host answered at step ${outcome.step}: ${last.application}${managementCode(last.error) === undefined ? '' : ` (${managementCode(last.error)!})`}${outcome.restore === undefined ? '' : `; restore ${outcome.restore.application}`}`)
+  // Which step of the sequence answered, and the host's own diagnosis: an
+  // `operation-error` at `enable` says nothing about the files, and the line
+  // this writes is the only place the log can tell the two apart (#1354).
+  logEvent('info', 'update-in-place', `${plan.name}: the host answered at step ${outcome.step}${stageOf(last)}: ${last.application}${managementCode(last.error) === undefined ? '' : ` (${managementCode(last.error)!})`}${outcome.restore === undefined ? '' : `; restore ${outcome.restore.application}${stageOf(outcome.restore)}`}${diagnosticNote(last.error)}`)
   const asManaged = (result: typeof last): ManagedResult => ({
     application: result.application,
     ...(result.error === undefined ? {} : { error: result.error }),
@@ -654,6 +672,22 @@ async function updateInPlace(
         ...asManaged(last),
         untouched: true,
         note: '旧版本已经装回，没有丢东西。 / The old version was put back; nothing was lost.',
+      }
+    }
+    // The restore's install landed and only its activation failed (#1354).
+    // `stage: 'enable'` comes after pnpm wrote the files, so the old build is
+    // on disk even though the host calls its own restore `failed` — and the
+    // disk, not the host's verdict, is what says whether anything is missing.
+    // Claiming the plugin was gone about a package that was installed and
+    // running sent the user to reinstall the version they already had.
+    if (outcome.restore.stage === 'enable'
+      && context !== undefined
+      && readInstalledVersion(context.profile, plan.name, context.profileDirectory) === plan.from) {
+      settle()
+      return {
+        ...asManaged(last),
+        untouched: true,
+        note: `新版本没能启用，旧版本 ${plan.from} 还在，没有丢东西。可以完全退出 DSH 再打开，然后重试这次更新。 / The new version failed to start; ${plan.from} is still installed and nothing was lost. Quit DSH completely, reopen it, then try the update again.`,
       }
     }
     // Neither version is installed. Do not ask the same host to restore it
