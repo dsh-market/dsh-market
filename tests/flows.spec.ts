@@ -1645,6 +1645,89 @@ describe('backup and restore (#55)', () => {
     expect(restored.json.unportable).toEqual([{ name: 'dev-plugin', spec: 'link:/Users/rudy/dev/dev-plugin' }])
     expect(installedSpec('dsh-loop')).toBe('^1.0.0')
   })
+
+  it('hands off the per-plugin restore loop to a remounted runtime after HMR disposal (#1358)', async () => {
+    const exported = await bed.dispatch('GET', '/dsh-market/backup')
+    const backupManifest = exported.json.files.find((file: { path: string }) => file.path === 'package.json')
+    backupManifest.json.dependencies = { 'dsh-one': '^1.0.0', 'dsh-two': '^1.0.0', 'dsh-three': '^1.0.0' }
+    backupManifest.json.dsh = { profile: { bundles: ['dsh-one', 'dsh-two', 'dsh-three'] } }
+    for (const pkg of ['dsh-one', 'dsh-two', 'dsh-three']) {
+      fake.npm[pkg] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    }
+
+    let disposed = false
+    const secondRunnerCalls: string[][] = []
+    const replacementRunner = async (profile: string, argv: string[]) => {
+      secondRunnerCalls.push(argv)
+      return await runDshPlugin(profile, argv)
+    }
+    const restoreBed = createTestbed({}, {
+      runPlugin: async (profile, argv) => {
+        if (argv[0] === 'install') return { exitCode: 127, timedOut: false, stdout: '', stderr: 'unsupported', cancelled: false, wroteNothing: true }
+        if (disposed) return { exitCode: 127, timedOut: false, stdout: '', stderr: 'official desktop plugin runtime is disposed', cancelled: false, wroteNothing: true, runtimeDisposed: true }
+        const res = await runDshPlugin(profile, argv)
+        if (argv[1]?.startsWith('dsh-one@')) disposed = true
+        return res
+      },
+      waitForReplacement: async () => replacementRunner,
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive: () => false,
+    })
+
+    try {
+      const restored = await restoreBed.dispatch('POST', '/dsh-market/restore', { backup: exported.json })
+      expect(restored.status).toBe(200)
+      expect(restored.json.errors).toEqual([])
+      expect(installedSpec('dsh-one')).toBe('^1.0.0')
+      expect(installedSpec('dsh-two')).toBe('^1.0.0')
+      expect(installedSpec('dsh-three')).toBe('^1.0.0')
+      expect(secondRunnerCalls).toEqual([['add', 'dsh-two@^1.0.0'], ['add', 'dsh-three@^1.0.0']])
+    } finally {
+      restoreBed.dispose()
+    }
+  })
+
+  it('aborts the restore loop cleanly with an actionable message if no replacement runtime mounts after disposal (#1358)', async () => {
+    const exported = await bed.dispatch('GET', '/dsh-market/backup')
+    const backupManifest = exported.json.files.find((file: { path: string }) => file.path === 'package.json')
+    backupManifest.json.dependencies = { 'dsh-one': '^1.0.0', 'dsh-two': '^1.0.0', 'dsh-three': '^1.0.0' }
+    backupManifest.json.dsh = { profile: { bundles: ['dsh-one', 'dsh-two', 'dsh-three'] } }
+    for (const pkg of ['dsh-one', 'dsh-two', 'dsh-three']) {
+      fake.npm[pkg] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    }
+
+    let disposed = false
+    const seenAdds: string[] = []
+    const restoreBed = createTestbed({}, {
+      runPlugin: async (profile, argv) => {
+        if (argv[0] === 'install') return { exitCode: 127, timedOut: false, stdout: '', stderr: 'unsupported', cancelled: false, wroteNothing: true }
+        if (argv[0] === 'add') seenAdds.push(argv[1] ?? '')
+        if (disposed) return { exitCode: 127, timedOut: false, stdout: '', stderr: 'official desktop plugin runtime is disposed', cancelled: false, wroteNothing: true, runtimeDisposed: true }
+        const res = await runDshPlugin(profile, argv)
+        if (argv[1]?.startsWith('dsh-one@')) disposed = true
+        return res
+      },
+      waitForReplacement: async () => null,
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive: () => false,
+    })
+
+    try {
+      const restored = await restoreBed.dispatch('POST', '/dsh-market/restore', { backup: exported.json })
+      expect(restored.status).toBe(200)
+      expect(installedSpec('dsh-one')).toBe('^1.0.0')
+      // Stopped after hitting disposal on dsh-two: never tried dsh-three against the dead runtime.
+      expect(seenAdds).toEqual(['dsh-one@^1.0.0', 'dsh-two@^1.0.0'])
+      expect(restored.json.errors).toHaveLength(2)
+      expect(restored.json.errors.map((e: { name: string }) => e.name)).toEqual(['dsh-two', 'dsh-three'])
+      expect(restored.json.errors[0].error).toContain('2')
+      expect(restored.json.errors[0].error).not.toContain('official desktop plugin runtime is disposed')
+    } finally {
+      restoreBed.dispose()
+    }
+  })
 })
 
 describe('install flow', () => {

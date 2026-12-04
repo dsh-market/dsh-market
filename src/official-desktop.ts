@@ -2,6 +2,7 @@
 
 import { clearStartupRepairEntry } from './startup-repair-report.ts'
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
 import {
   acceptsManagedAddTarget,
   cancelActive as cancelHostChild,
@@ -756,6 +757,9 @@ function marketOverlayResult(run: InstallResult, spec: string, name: string, wan
           packageResult: { exitCode: 1, output },
         }
       }
+      // A successful self-update overlay supersedes any earlier interrupted
+      // update record for the market itself (#1356).
+      context.journal.forget(context.profile, name)
       return { application: 'restart-required', packageResult: { exitCode: 0, output: run.stdout } }
     }
     return {
@@ -951,6 +955,79 @@ const RESTART_FIRST_MESSAGE = '这一轮只能更新到这里。重启后再点�
 
 const OPERATION_SLOT = Symbol.for('dshmarket.officialDesktop.operation')
 const WRITE_SLOT = Symbol.for('dshmarket.officialDesktop.packageWrites')
+const LIVE_RUNTIMES_SLOT = Symbol.for('dshmarket.officialDesktop.liveRuntimes')
+const DEFAULT_REPLACEMENT_WAIT_MS = 10_000
+
+interface LiveRuntimeEntry {
+  token: symbol
+  runPlugin: DesktopPluginRuntime['runPlugin']
+}
+
+interface LiveRuntimeRegistry {
+  byKey: Map<string, LiveRuntimeEntry>
+  waiters: Map<string, Set<(entry: LiveRuntimeEntry) => void>>
+}
+
+function liveRuntimeRegistry(): LiveRuntimeRegistry {
+  const processState = globalThis as { [LIVE_RUNTIMES_SLOT]?: LiveRuntimeRegistry }
+  return processState[LIVE_RUNTIMES_SLOT] ??= { byKey: new Map(), waiters: new Map() }
+}
+
+function runtimeSlotKey(profile: string, directory: string | undefined): string {
+  const normalizedProfile = profile.toLowerCase()
+  if (directory === undefined) return normalizedProfile
+  const absolute = resolve(directory)
+  return `${normalizedProfile}\0${process.platform === 'win32' ? absolute.toLowerCase() : absolute}`
+}
+
+function registerLiveRuntime(slotKey: string, entry: LiveRuntimeEntry): void {
+  const registry = liveRuntimeRegistry()
+  registry.byKey.set(slotKey, entry)
+  const pending = registry.waiters.get(slotKey)
+  if (pending !== undefined) {
+    for (const notify of [...pending]) notify(entry)
+  }
+}
+
+function unregisterLiveRuntime(slotKey: string, token: symbol): void {
+  const registry = liveRuntimeRegistry()
+  if (registry.byKey.get(slotKey)?.token === token) registry.byKey.delete(slotKey)
+}
+
+function waitForLiveRuntime(
+  slotKey: string,
+  previous: DesktopPluginRuntime['runPlugin'],
+  timeoutMs = DEFAULT_REPLACEMENT_WAIT_MS,
+): Promise<DesktopPluginRuntime['runPlugin'] | null> {
+  const registry = liveRuntimeRegistry()
+  const existing = registry.byKey.get(slotKey)
+  if (existing !== undefined && existing.runPlugin !== previous) return Promise.resolve(existing.runPlugin)
+  if (timeoutMs <= 0) return Promise.resolve(null)
+  return new Promise(resolveWait => {
+    let settled = false
+    const listeners = registry.waiters.get(slotKey) ?? new Set()
+    registry.waiters.set(slotKey, listeners)
+    const cleanup = (): void => {
+      listeners.delete(onMount)
+      if (listeners.size === 0) registry.waiters.delete(slotKey)
+      clearTimeout(timer)
+    }
+    const onMount = (entry: LiveRuntimeEntry): void => {
+      if (settled || entry.runPlugin === previous) return
+      settled = true
+      cleanup()
+      resolveWait(entry.runPlugin)
+    }
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolveWait(null)
+    }, timeoutMs)
+    ;(timer as { unref?: () => void }).unref?.()
+    listeners.add(onMount)
+  })
+}
 
 /** Keep the native promises across a market reload, including after a route deadline. */
 function pendingManagerWrites(): Set<Promise<unknown>> {
@@ -1050,7 +1127,13 @@ export function createOfficialDesktopRuntime(
   const busy = (): boolean => active !== undefined || repairing || runningOperation() !== undefined
 
   const runPlugin: DesktopPluginRuntime['runPlugin'] = (profile, argv) => {
-    if (disposed) return Promise.resolve(failure('official desktop plugin runtime is disposed', 127))
+    if (disposed) {
+      return Promise.resolve({
+        ...failure('official desktop plugin runtime is disposed', 127),
+        wroteNothing: true,
+        runtimeDisposed: true,
+      })
+    }
     if (profile !== profileName) return Promise.resolve(failure('refusing to change a different profile', 127))
     // A repair uses the same manager; overlapping the two would race the
     // profile's write lock and the route's single-operation rule.
@@ -1220,6 +1303,10 @@ export function createOfficialDesktopRuntime(
     }
   }
 
+  const slotKey = runtimeSlotKey(profileName, directory)
+  const runtimeToken = Symbol('official-desktop-runtime')
+  registerLiveRuntime(slotKey, { token: runtimeToken, runPlugin })
+
   return {
     runPlugin,
     repairPendingUpdates,
@@ -1238,12 +1325,15 @@ export function createOfficialDesktopRuntime(
       return true
     },
     supportsExactRollbackTarget: acceptsManagedAddTarget,
+    waitForReplacement: (previous = runPlugin, timeoutMs = DEFAULT_REPLACEMENT_WAIT_MS) =>
+      waitForLiveRuntime(slotKey, previous, timeoutMs),
     // The reason the flag exists (#732): this manager takes exactly
     // `add <target>` or `remove <target>`, so every recovery step that needs
     // an option has to be left out here rather than sent and refused.
     acceptsMarketPnpmFlags: false,
     dispose: async () => {
       disposed = true
+      unregisterLiveRuntime(slotKey, runtimeToken)
       const running = active
       // An operation inside the host's manager is the host's to finish (#1151).
       // The host reloads the market in the middle of the operation the market
