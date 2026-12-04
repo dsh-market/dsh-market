@@ -63,8 +63,12 @@ export function asChannel(value: unknown): Channel | null {
  * schema (no `.default`) and state.json (field omitted) or "never chose"
  * silently becomes "chose stable".
  *
+ * A dev build (`1.15.0-dev.…`, see `DIST_TAG`) is the dev channel, not beta:
+ * it is a minor ahead of every beta, so on beta nothing is ever newer and the
+ * next dev build is never offered either.
  */
 export function resolveChannel(setting: Channel | undefined, version: string): Channel {
   if (setting !== undefined) return setting
+  if (/^[^-]*-dev(?:[.+]|$)/u.test(version)) return 'dev'
   return version.includes('-') ? 'beta' : 'stable'
 }

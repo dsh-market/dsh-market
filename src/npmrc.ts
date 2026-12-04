@@ -76,7 +76,7 @@ function unquote(value: string): string {
 
 /**
  * Parse one `.npmrc`. Lines are `key=value`; `;` and `#` start a comment line.
- * `${NAME}` is expanded from `env`, as npm does; a line that needs a variable
+ * `${NAME}` is expanded from `env` in keys and values, as npm does; a line that needs a variable
  * that is not set is dropped (and the name reported) rather than becoming an
  * empty, wrong credential.
  */
@@ -90,10 +90,8 @@ export function parseNpmrc(text: string, env: NodeJS.ProcessEnv = process.env): 
     if (trimmed === '' || trimmed.startsWith(';') || trimmed.startsWith('#')) continue
     const at = trimmed.indexOf('=')
     if (at <= 0) continue
-    const key = trimmed.slice(0, at).trim()
-    let value = unquote(trimmed.slice(at + 1))
     let dropped = false
-    value = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu, (_match, name: string) => {
+    const expand = (text: string): string => text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu, (_match, name: string) => {
       const found = env[name]
       if (found === undefined || found === '') {
         dropped = true
@@ -102,6 +100,9 @@ export function parseNpmrc(text: string, env: NodeJS.ProcessEnv = process.env): 
       }
       return found
     })
+    // npm expands variables in the key as well (`//${HOST}/:_authToken=…`).
+    const key = expand(trimmed.slice(0, at).trim())
+    const value = expand(unquote(trimmed.slice(at + 1)))
     if (dropped) continue
     raw.set(key, value)
   }
