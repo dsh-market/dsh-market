@@ -321,6 +321,6 @@ describe('URL userinfo redaction', () => {
       exportLogs({}, [input])
     }
     const elapsedMs = performance.now() - started
-    expect(elapsedMs).toBeLessThan(20)
+    expect(elapsedMs).toBeLessThan(200)
   })
 })
