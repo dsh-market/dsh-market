@@ -68,6 +68,19 @@ describe('parseNpmrc', () => {
     expect(config.missingEnv).toEqual(['NOT_SET'])
   })
 
+  it('expands ${ENV} in a key too, as npm does, so a templated credential reaches its registry', () => {
+    // GitLab's documented project-level .npmrc puts variables in the key.
+    const config = parseNpmrc([
+      '@acme:registry=https://${GL_HOST}/api/v4/projects/${GL_PROJECT}/packages/npm/',
+      '//${GL_HOST}/api/v4/projects/${GL_PROJECT}/packages/npm/:_authToken=${GL_TOKEN}',
+      '//${NOT_SET_HOST}/:_authToken=dropped',
+    ].join('\n'), { GL_HOST: 'gitlab.acme.example', GL_PROJECT: '42', GL_TOKEN: 'glpat-x' })
+    expect(config.credentials.get('//gitlab.acme.example/api/v4/projects/42/packages/npm/')?.header).toBe('Bearer glpat-x')
+    expect([...config.credentials.keys()].some(key => key.includes('${'))).toBe(false)
+    expect(config.missingEnv).toEqual(['NOT_SET_HOST'])
+    expect(authorizationIn(config, 'https://gitlab.acme.example/api/v4/projects/42/packages/npm/@acme%2fplugin')).toBe('Bearer glpat-x')
+  })
+
   it('ignores a registry that is not an http(s) URL', () => {
     expect(parseNpmrc('@x:registry=file:///tmp/r\n@y:registry=nonsense').scopes.size).toBe(0)
   })
