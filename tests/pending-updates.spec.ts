@@ -429,6 +429,53 @@ describe('repairing an update a previous start interrupted', () => {
     expect(journal.list()).toHaveLength(1)
   })
 
+  it('retires an interrupted upgrade when a newer version is already installed and composed (#1356)', async () => {
+    const dir = profile()
+    install(dir, 'dshmarket', '1.86.0')
+    declare(dir, 'dshmarket', '1.86.0')
+    const journal = new PendingUpdateJournal(pendingUpdatesFile(dir))
+    const entry = journal.begin({ profile: 'desktop', name: 'dshmarket', from: '1.84.2', to: '1.85.1', spec: 'dshmarket@1.85.1' })
+    for (let i = 0; i < MAX_AUTO_REPAIR_ATTEMPTS; i += 1) journal.bump(entry.id)
+
+    const service = manager(async () => {
+      throw new Error('must not reinstall when already past target')
+    })
+    const report = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+
+    expect(service.installBundle).not.toHaveBeenCalled()
+    expect(report.finished).toEqual(['dshmarket'])
+    expect(report.failed).toEqual([])
+    expect(report.abandoned).toEqual([])
+    expect(journal.list()).toEqual([])
+  })
+
+  it('caps version-changed attempts and moves the record to abandoned so it can be dismissed (#1356)', async () => {
+    const dir = profile()
+    install(dir, 'example', '1.5.0')
+    declare(dir, 'example', '^1.5.0')
+    const journal = new PendingUpdateJournal(pendingUpdatesFile(dir))
+    const entry = journal.begin({ profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' })
+    const service = manager(async () => {
+      throw new Error('must not reinstall over an explicit choice')
+    })
+
+    for (let start = 0; start < MAX_AUTO_REPAIR_ATTEMPTS - 1; start += 1) {
+      const report = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+      expect(report.failed).toMatchObject([{ name: 'example', cause: 'version-changed' }])
+      expect(report.abandoned).toEqual([])
+    }
+    const capped = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    expect(capped.abandoned).toEqual(['example'])
+    expect(capped.failed).toMatchObject([{ name: 'example', cause: 'abandoned' }])
+
+    // Subsequent boots do not keep bumping attempts past the cap and allow dismissal.
+    const again = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    expect(again.abandoned).toEqual(['example'])
+    expect(journal.list()).toMatchObject([{ id: entry.id, attempts: MAX_AUTO_REPAIR_ATTEMPTS }])
+    expect(journal.dismissAbandoned('desktop', 'example', entry.id)).toBe(true)
+    expect(journal.list()).toEqual([])
+  })
+
   it('stops retrying a package that failed on every start, and keeps the record (#1061)', async () => {
     // Each attempt may spend the full REPAIR_INSTALL_TIMEOUT_MS (5 min) before
     // giving up, on every boot, for a spec that will never install. The
