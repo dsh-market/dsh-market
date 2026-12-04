@@ -119,6 +119,23 @@ describe('which requests carry a credential', () => {
     expect(authorizationIn(config, 'https://npm.acme.internal/repository/npm/@acme/plug/-/plug-1.0.0.tgz')).toBe('Bearer scoped-token')
   })
 
+  it('uses a credential keyed at a parent path for a routed registry', () => {
+    const parentConfig = parseNpmrc([
+      'registry=https://npm.example.com/repository/npm/',
+      '@acme:registry=https://npm.example.com/repository/acme/',
+      '//npm.example.com/:_authToken=host-token',
+      '//npm.example.com/repository/:_authToken=path-token',
+    ].join('\n'))
+    const hostOnly = parseNpmrc([
+      'registry=https://npm.example.com/repository/npm/',
+      '//npm.example.com/:_authToken=host-token',
+    ].join('\n'))
+
+    expect(authorizationIn(hostOnly, 'https://npm.example.com/repository/npm/plain/latest')).toBe('Bearer host-token')
+    expect(authorizationIn(parentConfig, 'https://npm.example.com/repository/npm/plain/latest')).toBe('Bearer path-token')
+    expect(authorizationIn(parentConfig, 'https://npm.example.com/repository/acme/@acme%2Fplug')).toBe('Bearer path-token')
+  })
+
   it('never attaches a credential to a registry no scope points at', () => {
     // A publish token for the public registry must not ride along on the
     // market's metadata reads just because it is in ~/.npmrc.
