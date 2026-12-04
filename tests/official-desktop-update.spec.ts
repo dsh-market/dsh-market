@@ -660,6 +660,30 @@ describe('every way the in-place update can fail says what happened and what to 
     }
   })
 
+  it('old version still in node_modules but no longer declared: half-removed, so still missing', async () => {
+    // #928 / #949: the manager can write `node_modules/<name>` and lose the
+    // profile's declaration. The version on disk then proves nothing — calling
+    // that untouched would clear the repair record of a profile that cannot
+    // load the plugin at all.
+    const dir = profile()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }))
+    const service = host({
+      update: vi.fn(async () => updated({
+        result: failed({ stage: 'enable', error: { code: 'operation-error' }, packageResult: { exitCode: 0, output: 'ok' } }),
+        restore: { application: 'failed', stage: 'enable', error: { code: 'operation-error' } },
+      })),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      expect(result.repairOnRestart).toBe(true)
+      expect(result.stderr).toContain('这个插件现在是缺的')
+      expect(journalOf(dir).list()).toMatchObject([{ name: 'example', to: '1.0.0' }])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('a cancelled install is cancelled, not failed, and leaves the profile whole', async () => {
     const { result, dir } = await failWith(updated({
       result: failed({ application: 'cancelled', stage: 'install' }),

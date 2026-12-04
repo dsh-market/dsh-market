@@ -17,6 +17,7 @@ import { classifyPnpmFailure } from './pnpm-compat.ts'
 import { compareSemver, isSemver } from './check.ts'
 import {
   DeadlineExceeded,
+  isPackageComposed,
   PendingUpdateJournal,
   repairInterruptedUpdates,
   withDeadline,
@@ -678,11 +679,15 @@ async function updateInPlace(
     // `stage: 'enable'` comes after pnpm wrote the files, so the old build is
     // on disk even though the host calls its own restore `failed` — and the
     // disk, not the host's verdict, is what says whether anything is missing.
-    // Claiming the plugin was gone about a package that was installed and
-    // running sent the user to reinstall the version they already had.
+    // A version in `node_modules` is not enough either (#928 / #949): the
+    // manager can write the files and fail before the profile declares the
+    // package, so the same version check that `repairInterruptedUpdates` uses
+    // applies here — otherwise a half-removed profile is called untouched and
+    // its repair record is cleared.
     if (outcome.restore.stage === 'enable'
       && context !== undefined
-      && readInstalledVersion(context.profile, plan.name, context.profileDirectory) === plan.from) {
+      && readInstalledVersion(context.profile, plan.name, context.profileDirectory) === plan.from
+      && isPackageComposed(context.profile, context.profileDirectory, plan.name)) {
       settle()
       return {
         ...asManaged(last),
