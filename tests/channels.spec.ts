@@ -23,6 +23,18 @@ describe('resolveChannel', () => {
     expect(resolveChannel(undefined, '1.13.1')).toBe('stable')
   })
 
+  it('treats a dev BUILD as the dev channel when nothing is on record', () => {
+    // A dev build is the next MINOR plus a timestamp and SHA. Read as beta,
+    // no beta of the minor below it is newer, and the next dev build is not
+    // on the beta tag, so the market answers "up to date" for good. The dev
+    // channel still takes a newer beta or stable release (newest wins).
+    expect(resolveChannel(undefined, '1.15.0-dev.202608181345-9860a1b')).toBe('dev')
+    expect(resolveChannel(undefined, '1.16.0-dev.202608191514-19afba9')).toBe('dev')
+    // Only the dev identifier itself, not a beta that merely mentions it.
+    expect(resolveChannel(undefined, '1.14.0-beta.1')).toBe('beta')
+    expect(resolveChannel(undefined, '1.14.0-beta.devtools')).toBe('beta')
+  })
+
   it('lets a choice on record win, including the way back off a channel', () => {
     // A setting the user cannot un-set is not a setting.
     expect(resolveChannel('stable', '1.14.0-beta.1')).toBe('stable')
