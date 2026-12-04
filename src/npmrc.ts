@@ -195,8 +195,9 @@ export function authorizationIn(config: NpmrcConfig, url: string): string | null
     if (key !== null) routed.add(key)
   }
   let best: string | null = null
+  const routedTo = [...routed].some(route => target.startsWith(route))
   for (const key of config.credentials.keys()) {
-    if (!routed.has(key) || !target.startsWith(key)) continue
+    if (!routedTo || !target.startsWith(key)) continue
     if (best === null || key.length > best.length) best = key
   }
   return best === null ? null : config.credentials.get(best)!.header
