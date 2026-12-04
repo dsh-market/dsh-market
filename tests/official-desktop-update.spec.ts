@@ -839,3 +839,51 @@ describe('a Git bundle', () => {
     }
   })
 })
+
+describe('self-update overlay retires stale pending-update records (#1356)', () => {
+  it('forgets an earlier interrupted dshmarket journal entry once the overlay lands', async () => {
+    const dir = profile('1.84.2', 'dshmarket')
+    const journal = journalOf(dir)
+    journal.begin({ profile: 'desktop', name: 'dshmarket', from: '1.84.2', to: '1.85.1', spec: 'dshmarket@1.85.1' })
+    expect(journal.list()).toHaveLength(1)
+
+    const service = host({ rows: [row({ name: 'dshmarket', version: '1.84.2', source: 'dshmarket@1.84.2' })] })
+    const overlay = overlayInstalling({ name: 'dshmarket', version: '1.86.0', dsh: { bundle: {} } })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir, overlay)
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.86.0'])
+      expect(result.exitCode).toBe(0)
+      expect(journal.list()).toEqual([])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+})
+
+describe('runtime disposal and HMR replacement handoff (#1358)', () => {
+  it('marks disposed calls as runtimeDisposed/wroteNothing and hands off to a remounted runtime for the same profile', async () => {
+    const dir = profile()
+    const service1 = host()
+    const runtime1 = createOfficialDesktopRuntime(() => service1, 'desktop', dir)
+    await runtime1.dispose()
+
+    const refused = await runtime1.runPlugin('desktop', ['add', 'example@2.0.0'])
+    expect(refused).toMatchObject({ exitCode: 127, wroteNothing: true, runtimeDisposed: true })
+    // No replacement yet within a short timeout -> null.
+    expect(await runtime1.waitForReplacement?.(runtime1.runPlugin, 25)).toBeNull()
+
+    // Replacement mounts while the caller is waiting.
+    const waiting = runtime1.waitForReplacement!(runtime1.runPlugin, 1000)
+    const service2 = host()
+    const runtime2 = createOfficialDesktopRuntime(() => service2, 'desktop', dir)
+    try {
+      const replacement = await waiting
+      expect(replacement).toBe(runtime2.runPlugin)
+      const second = await replacement!('desktop', ['add', 'example@2.0.0'])
+      expect(second.exitCode).toBe(0)
+      expect(service2.updateBundle).toHaveBeenCalledTimes(1)
+    } finally {
+      await runtime2.dispose()
+    }
+  })
+})

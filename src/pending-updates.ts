@@ -26,6 +26,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { logEvent } from './log.ts'
 import { readInstalledManifest, readInstalledVersion, readManifestDeps, readProfileBundles } from './profile.ts'
+import { compareVersions } from './updates.ts'
 
 /** One removal that has not been answered by a settled install. */
 export interface PendingUpdate {
@@ -398,23 +399,33 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
     // Settled means every half agrees: the build is on disk, the profile
     // declares it, and a bundle-layer package is listed as one. "On disk but
     // no longer composed" is the interrupted removal itself, so it falls
-    // through to the reinstall.
-    if (installed !== null && settled && (entry.to === '' || installed === entry.to || installed === entry.from)) {
+    // through to the reinstall. A later update that already moved an upgrade
+    // past `entry.to` (e.g. a self-update overlay or manual upgrade, #1356)
+    // has also fulfilled the interrupted update, so retire the record cleanly.
+    const surpassedTarget = installed !== null && entry.to !== ''
+      && (entry.from === '' || (compareVersions(entry.to, entry.from) ?? 0) >= 0)
+      && (compareVersions(installed, entry.to) ?? -1) >= 0
+    if (installed !== null && settled && (entry.to === '' || installed === entry.to || installed === entry.from || surpassedTarget)) {
       journal.finish(entry.id)
       report.finished.push(entry.name)
       continue
     }
+    if (entry.attempts >= MAX_AUTO_REPAIR_ATTEMPTS) {
+      journal.reportAbandoned(entry.id, report)
+      continue
+    }
     if (installed !== null && settled) {
+      const reason = `installed version ${installed} is neither ${entry.from || 'the previous build'} nor ${entry.to || 'the requested build'}`
       journal.bump(entry.id)
+      if (entry.attempts + 1 >= MAX_AUTO_REPAIR_ATTEMPTS) {
+        journal.reportAbandoned(entry.id, report, reason)
+        continue
+      }
       report.failed.push({
         name: entry.name,
         cause: 'version-changed',
-        reason: `installed version ${installed} is neither ${entry.from || 'the previous build'} nor ${entry.to || 'the requested build'}`,
+        reason,
       })
-      continue
-    }
-    if (entry.attempts >= MAX_AUTO_REPAIR_ATTEMPTS) {
-      journal.reportAbandoned(entry.id, report)
       continue
     }
     const spec = entry.to === '' ? entry.spec : `${entry.name}@${entry.to}`

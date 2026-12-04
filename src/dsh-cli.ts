@@ -525,6 +525,12 @@ export interface InstallResult {
    */
   wroteNothing?: boolean
   /**
+   * The host disposed this market plugin runtime before the command reached
+   * the package manager (for example, HMR reloaded the market mid-restore,
+   * #1358). Nothing was submitted or written by this call.
+   */
+  runtimeDisposed?: boolean
+  /**
    * The desktop manager stopped answering, and the profile may be
    * half-updated: a removal it was asked to perform can already be on disk.
    *
@@ -607,6 +613,13 @@ export interface PluginCommandRuntime {
   cancelActive(): boolean
   /** Whether this host can execute an immutable rollback add target. */
   supportsExactRollbackTarget?(target: string): boolean
+  /**
+   * Wait for a newly mounted replacement runtime for the same profile after
+   * this runtime was disposed mid-sequence (for example, an HMR reload during
+   * backup restore, #1358). Returns the replacement's `runPlugin`, or null if
+   * no replacement mounts before `timeoutMs`.
+   */
+  waitForReplacement?(previous?: PluginRunner, timeoutMs?: number): Promise<PluginRunner | null>
   /**
    * Whether this runtime runs pnpm itself and therefore accepts the market's
    * own arguments — `--config.*` overrides, `--force`, `--no-frozen-lockfile`.

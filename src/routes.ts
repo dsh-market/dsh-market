@@ -2976,10 +2976,36 @@ export function mountMarketRoutes(
       writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
       const errors: { name: string; error: string }[] = []
       let installed = 0
-      for (const [name, spec] of retryDependencies) {
+      let activeRunPlugin = runPlugin
+      let runtimeHandoffs = 0
+      const MAX_RUNTIME_HANDOFFS = 8
+      for (let index = 0; index < retryDependencies.length; index += 1) {
+        const [name, spec] = retryDependencies[index]!
         const target = /^(?:file|link|github|git\+|https?):/.test(spec) ? spec : `${name}@${spec}`
+        let item: InstallResult | null = null
         try {
-          const item = await runPlugin(config.profile, ['add', target])
+          item = await activeRunPlugin(config.profile, ['add', target])
+          // #1358: HMR can reload the market itself mid-restore, disposing the
+          // runtime closure held by this in-flight loop. Hand off to the newly
+          // mounted runtime for the same profile instead of failing the rest of
+          // the backup against a disposed runtime.
+          while (item.runtimeDisposed === true && runtimeHandoffs < MAX_RUNTIME_HANDOFFS) {
+            const replacement = await commandRuntime?.waitForReplacement?.(activeRunPlugin)
+            if (replacement === null || replacement === undefined || replacement === activeRunPlugin) break
+            runtimeHandoffs += 1
+            activeRunPlugin = replacement
+            logEvent('warn', 'restore', `market runtime was reloaded during restore; continuing from ${name} on the new runtime`)
+            item = await activeRunPlugin(config.profile, ['add', target])
+          }
+          if (item.runtimeDisposed === true) {
+            const remaining = retryDependencies.slice(index)
+            const reason = `宿主重载或停止了插件市场，未能继续安装此插件（共 ${String(remaining.length)} 个未安装）。请重启 DSH 后重新导入备份。 / The host reloaded or stopped the market before this plugin could be installed (${String(remaining.length)} remaining). Restart DSH and restore the backup again.`
+            logEvent('warn', 'restore', `aborted restore after runtime disposal with ${String(remaining.length)} plugin(s) not attempted`)
+            for (const [pendingName] of remaining) {
+              errors.push({ name: pendingName, error: reason })
+            }
+            break
+          }
           if (item.exitCode === 0 && !item.timedOut && !item.cancelled
             && existsSync(join(activeProfileDir, 'node_modules', name, 'package.json'))) {
             installed += 1
@@ -2988,8 +3014,10 @@ export function mountMarketRoutes(
               current.dsh ??= {}
               current.dsh.profile ??= {}
               current.dsh.profile.bundles ??= []
-              if (!current.dsh.profile.bundles.includes(name)) current.dsh.profile.bundles.push(name)
-              writeFileSync(manifestFile, `${JSON.stringify(current, null, 2)}\n`)
+              if (!current.dsh.profile.bundles.includes(name)) {
+                current.dsh.profile.bundles.push(name)
+                writeFileSync(manifestFile, `${JSON.stringify(current, null, 2)}\n`)
+              }
             }
             continue
           }
@@ -2997,9 +3025,13 @@ export function mountMarketRoutes(
         } catch (error) {
           errors.push({ name, error: error instanceof Error ? error.message : String(error) })
         }
-        const current = JSON.parse(readFileSync(manifestFile, 'utf8')) as typeof manifest
-        if (current.dependencies !== undefined) delete current.dependencies[name]
-        writeFileSync(manifestFile, `${JSON.stringify(current, null, 2)}\n`)
+        if (item?.wroteNothing !== true) {
+          const current = JSON.parse(readFileSync(manifestFile, 'utf8')) as typeof manifest
+          if (current.dependencies !== undefined && Object.hasOwn(current.dependencies, name)) {
+            delete current.dependencies[name]
+            writeFileSync(manifestFile, `${JSON.stringify(current, null, 2)}\n`)
+          }
+        }
       }
       if (installed === 0 && retryDependencies.length > 0) {
         restored.rollback()
