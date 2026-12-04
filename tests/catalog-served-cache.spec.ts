@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   SERVED_SCHEMA, SERVED_TMP_STALE_MS, flushServedWrites, forgetServedAll, readServed, scheduleServedWrite,
-  servedKeyHash, servedSnapshotPath, setServedCacheRootForTests, setServedWritesFailForTests,
-  sweepStaleServedTemps,
+  servedDiskReadableForTests, servedKeyHash, servedSnapshotPath, setServedCacheRootForTests,
+  setServedForgetFailForTests, setServedWritesFailForTests, sweepStaleServedTemps,
 } from '../src/catalog-served-cache.ts'
 
 const KEY = 'url:https://user:secret@example.test/plugins.json?token=abc'
@@ -28,9 +28,11 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dshm-served-unit-'))
   setServedCacheRootForTests(root)
   setServedWritesFailForTests(false)
+  setServedForgetFailForTests(false)
 })
 afterEach(async () => {
   setServedWritesFailForTests(false)
+  setServedForgetFailForTests(false)
   // Cancel any write aimed at this root before deleting it, then wait so a
   // deferred write cannot recreate files under a path we are about to rm.
   setServedCacheRootForTests(null)
@@ -97,6 +99,24 @@ describe('catalog served cache', () => {
     await flushServedWrites()
     forgetServedAll()
     expect(readServed(KEY)).toBeNull()
+  })
+
+  it('ignores leftover files when forget cannot clear the directory', async () => {
+    scheduleServedWrite(RECORD)
+    await flushServedWrites()
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+
+    setServedForgetFailForTests(true)
+    forgetServedAll()
+    expect(servedDiskReadableForTests()).toBe(false)
+    expect(existsSync(servedSnapshotPath(KEY))).toBe(true)
+    expect(readServed(KEY)).toBeNull()
+
+    setServedForgetFailForTests(false)
+    scheduleServedWrite(RECORD)
+    await flushServedWrites()
+    expect(servedDiskReadableForTests()).toBe(true)
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
   })
 
   it('removes stale .tmp-* orphans but leaves a fresh in-flight temp alone', () => {

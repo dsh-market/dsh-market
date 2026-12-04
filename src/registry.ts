@@ -241,7 +241,7 @@ type ServedSnapshot = {
  *
  * Snapshots are kept per source key so a multi-source public list does not
  * force a disk re-read of every earlier origin just because the last success
- * was a fallback. `served` is the most recent of those.
+ * was a fallback.
  *
  * This map is only the public `fetchCatalog` path (official URL / catalog npm
  * package — typically 1–3 keys per region). User and policy catalogs go
@@ -258,7 +258,6 @@ type ServedSnapshot = {
  * `plugins.json`, so it cannot be mistaken for the catalog itself.
  */
 const servedByKey = new Map<string, ServedSnapshot>()
-let served: ServedSnapshot | null = null
 
 let pendingCatalog: { key: string; result: Promise<Registry> } | null = null
 // Each new load or explicit reset supersedes the previous cache writer.
@@ -294,7 +293,6 @@ function asRegistry(value: unknown): Registry {
  */
 export function forgetCatalog(): void {
   servedByKey.clear()
-  served = null
   pendingCatalog = null
   pendingMerged = null
   lastMerged = null
@@ -313,7 +311,6 @@ export function forgetCatalog(): void {
  */
 export function resetServedMemoryForTests(): void {
   servedByKey.clear()
-  served = null
   pendingCatalog = null
   pendingMerged = null
   lastMerged = null
@@ -335,9 +332,9 @@ export function resetServedMemoryForTests(): void {
  * published this morning reads as "does not exist". So there is one source
  * now, and a failure is a failure — the caller reports it and offers a
  * retry, which is a state the user can act on. In particular a network
- * failure is NEVER answered from `served`: an origin that cannot be reached
- * has not confirmed anything, and quietly handing back the last catalog
- * would rebuild exactly the fallback this replaced.
+ * failure is NEVER answered from a previous snapshot: an origin that cannot
+ * be reached has not confirmed anything, and quietly handing back the last
+ * catalog would rebuild exactly the fallback this replaced.
  * @throws when the catalog cannot be fetched or does not look like one.
  */
 function loadPublicCatalog(region: Region): Promise<Registry> {
@@ -477,7 +474,6 @@ function hasValidator(snapshot: ServedSnapshot): boolean {
 function publishServed(revision: number, snapshot: ServedSnapshot, persist: boolean): void {
   if (revision !== catalogRevision) return
   servedByKey.set(snapshot.key, snapshot)
-  served = snapshot
   // A 200 with no etag, last-modified, or npm version cannot be revalidated
   // after a restart — writing ~20 MB would only pay for a full download later.
   if (!persist || !hasValidator(snapshot)) return

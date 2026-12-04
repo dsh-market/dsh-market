@@ -37,14 +37,33 @@ export interface ServedRecord {
 let rootOverride: string | null = null
 let diskGeneration = 0
 let writes: Promise<void> = Promise.resolve()
+/**
+ * When false, {@link readServed} ignores leftover files. Set after
+ * {@link forgetServedAll} cannot delete the directory, so a "force refresh"
+ * cannot keep sending validators from a wipe that did not happen. A later
+ * successful write turns it back on for the snapshot we just confirmed.
+ */
+let diskReadable = true
 /** Test hook: the next disk write throws, the way a full disk would. */
 let failWrites = false
+/** Test hook: the next forget throws, the way a locked Windows file would. */
+let failForget = false
 /** One sweep per directory until the root changes or the cache is forgotten. */
 let tempsSweptDir: string | null = null
 
 /** Test hook. Production writes do not consult this. */
 export function setServedWritesFailForTests(fail: boolean): void {
   failWrites = fail
+}
+
+/** Test hook. Production forgets do not consult this. */
+export function setServedForgetFailForTests(fail: boolean): void {
+  failForget = fail
+}
+
+/** Test hook: whether disk reads are currently allowed. */
+export function servedDiskReadableForTests(): boolean {
+  return diskReadable
 }
 
 /**
@@ -56,6 +75,7 @@ export function setServedCacheRootForTests(root: string | null): void {
   diskGeneration += 1
   rootOverride = root
   tempsSweptDir = null
+  diskReadable = true
 }
 
 export function servedCacheDir(): string {
@@ -139,6 +159,7 @@ export function discardServed(key: string): void {
  * pay another 20 MB read for the same miss.
  */
 export function readServed(key: string): ServedRecord | null {
+  if (!diskReadable) return null
   const dir = servedCacheDir()
   maybeSweepTemps(dir)
   const file = servedSnapshotPath(key)
@@ -212,6 +233,8 @@ async function writeServedAsync(
       return
     }
     await rename(temp, file)
+    // A successful write after a failed forget is the new source of truth.
+    diskReadable = true
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {})
     throw error
@@ -246,13 +269,21 @@ export function flushServedWrites(): Promise<void> {
   return writes
 }
 
-/** Drop every slot. In-flight writes from before this call do not land. */
+/**
+ * Drop every slot. In-flight writes from before this call do not land.
+ * If the directory cannot be removed, disk reads stay off for this process
+ * until a later write lands — leftover files must not keep answering
+ * conditional requests after the caller asked to forget.
+ */
 export function forgetServedAll(): void {
   diskGeneration += 1
   tempsSweptDir = null
   try {
+    if (failForget) throw new Error('EBUSY')
     rmSync(servedCacheDir(), { recursive: true, force: true })
+    diskReadable = true
   } catch (error) {
+    diskReadable = false
     const reason = error instanceof Error ? error.message : String(error)
     logEvent('warn', 'registry', `catalog: could not clear the served catalog on disk — ${reason}`)
   }
