@@ -777,7 +777,9 @@ export function mountMarketRoutes(
     journal: drainJournal,
     bootId: BOOT_ID,
     log: (level, event, detail) => logEvent(level, event, detail),
-    abortMutation: () => commands.cancelActive(),
+    abortMutation: reason => reason === 'dispose' && commands.cancelForDispose !== undefined
+      ? commands.cancelForDispose()
+      : commands.cancelActive(),
   })
   /**
    * Whether this host runs pnpm itself and so takes the market's own options
@@ -6864,6 +6866,7 @@ export function mountMarketRoutes(
           return
         }
         let switchedCheckout: string | undefined
+        let updateLanded = false
         try {
           const read = await readAdmittedJsonBody<{
             name?: unknown
@@ -8251,6 +8254,7 @@ export function mountMarketRoutes(
               rollbackUnavailable?: string
             } | undefined
             if (ok) {
+              updateLanded = true
               invalidateUpdates()
               // Remembered, not just reported: the listing recomputes
               // activation on every page load and would otherwise call this
@@ -8262,11 +8266,17 @@ export function mountMarketRoutes(
               const staleModule = wasLive && result.liveSwap !== true
               if (staleModule) replacedWhileLive.add(name)
               else replacedWhileLive.delete(name)
-              activation = {
-                [name]: activationAfterReplace(
-                  verifyActivation(config.profile, name, liveNames(), activeProfileDir, disabled.has(name)),
-                  staleModule,
-                ),
+              if (!disposed) {
+                try {
+                  activation = {
+                    [name]: activationAfterReplace(
+                      verifyActivation(config.profile, name, liveNames(), activeProfileDir, disabled.has(name)),
+                      staleModule,
+                    ),
+                  }
+                } catch {
+                  // The host disposed this market context while reloading the updated plugin (#1360).
+                }
               }
               const after = assessProfile(config.profile, activeProfileDir)
               const risks = introducedRisks(compatibilityBefore, after)
@@ -8530,6 +8540,10 @@ export function mountMarketRoutes(
           const message = error instanceof Error ? error.message : String(error)
           if (!inProbe()) host.logger?.warn(`[dsh-market] update failed: ${message}`)
           logEvent('error', 'update', `route error: ${message}`)
+          if (updateLanded && disposed) {
+            sendJson(response, 200, { ok: true, marketReloaded: true })
+            return
+          }
           sendJson(response, 500, { error: message })
         } finally {
           if (switchedCheckout !== undefined) startCheckoutRepair(switchedCheckout)

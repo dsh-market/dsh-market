@@ -887,3 +887,42 @@ describe('runtime disposal and HMR replacement handoff (#1358)', () => {
     }
   })
 })
+
+describe('HMR unload during an in-place update does not taint an applied result as cancelled (#1360)', () => {
+  it('never reports cancelled: true when the host answered applied after cancelActive raced it', async () => {
+    const dir = profile()
+    let finish!: (outcome: ManagedUpdateResult) => void
+    const service = host({
+      update: vi.fn(() => new Promise<ManagedUpdateResult>(resolve => { finish = resolve })),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const running = runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      await vi.waitFor(() => expect(service.updateBundle).toHaveBeenCalledTimes(1))
+      expect(runtime.cancelActive()).toBe(true)
+      finish(updated())
+      await expect(running).resolves.toMatchObject({ exitCode: 0, cancelled: false, liveSwap: true })
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('cancelForDispose leaves a host-owned updateBundle running instead of calling cancelInstall', async () => {
+    const dir = profile()
+    let finish!: (outcome: ManagedUpdateResult) => void
+    const service = host({
+      update: vi.fn(() => new Promise<ManagedUpdateResult>(resolve => { finish = resolve })),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const running = runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      await vi.waitFor(() => expect(service.updateBundle).toHaveBeenCalledTimes(1))
+      expect(runtime.cancelForDispose?.()).toBe(false)
+      expect(service.cancelInstall).not.toHaveBeenCalled()
+      finish(updated())
+      await expect(running).resolves.toMatchObject({ exitCode: 0, cancelled: false, liveSwap: true })
+    } finally {
+      await runtime.dispose()
+    }
+  })
+})

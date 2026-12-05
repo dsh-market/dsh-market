@@ -1288,7 +1288,12 @@ export function createOfficialDesktopRuntime(
         timedOut: false,
         stdout: output,
         stderr: message,
-        cancelled: current.cancelled || result.application === 'cancelled',
+        // A cancel request that raced an already-applied manager result did not
+        // cancel the change — the host already applied it on disk (#1360).
+        // Returning `{ exitCode: 0, cancelled: true }` turned a landed update
+        // into `{ ok: false, cancelled: true }` and defeated drain's `landed()`
+        // check whenever the updated plugin reloaded the market tree.
+        cancelled: !ok && (current.cancelled || result.application === 'cancelled'),
         // No package result means the manager stopped before it ran pnpm: the
         // profile is untouched, and the route must not try to "restore" it.
         // A pre-install host check (#912) is the same shape even when the
@@ -1360,6 +1365,16 @@ export function createOfficialDesktopRuntime(
       const manager = managerLookup()
       if (active.requestId !== undefined && manager !== undefined) void manager.cancelInstall(active.requestId).catch(() => {})
       // A self-update overlay is a host pnpm child, not a manager install.
+      cancelHostChild()
+      return true
+    },
+    cancelForDispose: () => {
+      // Match `dispose()` (#1151, #1360): an operation inside the host's
+      // in-process manager is the host's to finish. Cancelling it when HMR
+      // unloads the market aborts or taints the update the user asked for.
+      if (active === undefined || !ownsChild) return false
+      active.cancelled = true
+      progress.cancelling = true
       cancelHostChild()
       return true
     },

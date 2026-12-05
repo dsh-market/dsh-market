@@ -12635,6 +12635,63 @@ describe('a pinned install is judged on its own release, not on latest (#581)', 
     expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
     expect(installedSpec('dsh-loop')).toBe('^1.0.0')
   })
+
+  it('keeps an applied update as succeeded with marketReloaded when HMR unloads the market mid-update (#1360)', async () => {
+    const pkg = { dsh: {}, main: 'lib/index.js' }
+    fake.npm['dsh-loop'] = {
+      latest: '1.0.0',
+      versions: {
+        '1.0.0': { manifest: pkg, artifacts: ['lib/index.js'] },
+        '2.0.0': { manifest: pkg, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: '1.0.0' })).status).toBe(200)
+    fake.npm['dsh-loop']!.latest = '2.0.0'
+    const oldTime = new Date(Date.now() - 72 * 3_600_000).toISOString()
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(JSON.stringify({
+      version: '2.0.0',
+      'dist-tags': { latest: '2.0.0' },
+      versions: { '1.0.0': { version: '1.0.0' }, '2.0.0': { version: '2.0.0' } },
+      time: { '1.0.0': oldTime, '2.0.0': oldTime },
+    }), { status: 200 })))
+
+    const cancelActive = vi.fn(() => true)
+    const cancelForDispose = vi.fn(() => false)
+    let updateBed!: ReturnType<typeof createTestbed>
+    updateBed = createTestbed({ desktopHost: true }, {
+      runPlugin: async (profile, argv) => {
+        const res = await runDshPlugin(profile, argv)
+        if (argv[0] === 'add' && argv[1]?.startsWith('dsh-loop@2.0.0')) {
+          // Simulate host HMR unloading the market right before updateBundle resolves `applied`.
+          updateBed.dispose()
+          updateBed.loaderEntries.push({
+            options: { id: 'other' },
+            get fiber() {
+              throw new Error('cannot get required service "loader" in inactive context')
+            },
+          } as never)
+          return { ...res, exitCode: 0, cancelled: false, liveSwap: true }
+        }
+        return res
+      },
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive,
+      cancelForDispose,
+    }, agentsService([]))
+
+    try {
+      const answer = await updateBed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', busyPolicy: 'drain' })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
+      expect(answer.json.cancelled).toBeUndefined()
+      expect(answer.json.failureCode).toBeUndefined()
+      expect(cancelActive).not.toHaveBeenCalled()
+      expect(cancelForDispose).toHaveBeenCalledTimes(1)
+    } finally {
+      updateBed.dispose()
+    }
+  })
 })
 
 describe('Issue #991 Desktop stable npm update route', () => {

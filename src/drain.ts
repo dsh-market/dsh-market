@@ -230,8 +230,8 @@ export interface DrainCoordinatorOptions {
   now?: () => number
   maxRetained?: number
   log?: (level: 'info' | 'warn' | 'error', event: string, detail: string) => void
-  /** Stop the package command when a hold is lost mid-mutation. */
-  abortMutation?: () => boolean
+  /** Stop the package command when cancelled, when a hold is lost, or on dispose. */
+  abortMutation?: (reason?: 'cancel' | 'barrier' | 'dispose') => boolean
 }
 
 const MAX_RETAINED = 50
@@ -296,7 +296,7 @@ export class DrainCoordinator {
   private readonly now: () => number
   private readonly maxRetained: number
   private readonly log: NonNullable<DrainCoordinatorOptions['log']>
-  private readonly abortMutation: (() => boolean) | undefined
+  private readonly abortMutation: ((reason?: 'cancel' | 'barrier' | 'dispose') => boolean) | undefined
   private readonly operations = new Map<string, Operation>()
   private readonly holds = new Map<string, Hold>()
   /** New Agents still inside their factory's maintenance, claimed when it ends. */
@@ -519,7 +519,7 @@ export class DrainCoordinator {
     operation.cancelRequested = true
     this.notifyActivity()
     if (operation.state === 'running' || operation.state === 'verifying') {
-      this.abortMutation?.()
+      this.abortMutation?.('cancel')
       this.notify(operation)
       return true
     }
@@ -574,7 +574,7 @@ export class DrainCoordinator {
       // holds and the Agent subscription in place until the drain loop's
       // finally runs: releasing or detaching now would leave a live command
       // changing files with nobody watching the Agents.
-      this.abortMutation?.()
+      this.abortMutation?.('dispose')
       return
     }
     if (active !== null && !active.settled) {
@@ -927,7 +927,7 @@ export class DrainCoordinator {
       // The package command is already replacing files. Stop it rather than
       // leaving a turn running against them; the operation reports failure.
       this.barrierBroken = true
-      this.abortMutation?.()
+      this.abortMutation?.('barrier')
       this.log('error', 'drain', 'maintenance hold was lost during the package operation; aborting it')
     }
     this.notifyActivity()
@@ -948,7 +948,7 @@ export class DrainCoordinator {
       const active = this.active
       if (active !== null && !active.settled) {
         this.barrierBroken = true
-        if (active.state === 'running' || active.state === 'verifying') this.abortMutation?.()
+        if (active.state === 'running' || active.state === 'verifying') this.abortMutation?.('barrier')
       }
       this.notifyActivity()
       return
@@ -959,7 +959,7 @@ export class DrainCoordinator {
       if (!claimed && (active.state === 'running' || active.state === 'verifying')) {
         if (drainable.status === 'running') {
           this.barrierBroken = true
-          this.abortMutation?.()
+          this.abortMutation?.('barrier')
         } else {
           this.claimAfterFactory(drainable)
         }
@@ -1009,7 +1009,7 @@ export class DrainCoordinator {
 
   private loseNewAgent(why: string): void {
     this.barrierBroken = true
-    this.abortMutation?.()
+    this.abortMutation?.('barrier')
     this.log('error', 'drain', `${why}; aborting the package operation`)
   }
 

@@ -611,6 +611,13 @@ export interface PluginCommandRuntime {
   probePnpm(): Promise<boolean>
   provisionPnpm(): Promise<{ ok: boolean; hint?: string }>
   cancelActive(): boolean
+  /**
+   * Optional dispose-time cancellation hook used by the Agent drain coordinator
+   * when the market itself is unloaded mid-operation (#1360). Official Desktop
+   * leaves in-flight host-manager operations running across HMR reloads (#1151)
+   * while still cancelling market-owned child processes.
+   */
+  cancelForDispose?(): boolean
   /** Whether this host can execute an immutable rollback add target. */
   supportsExactRollbackTarget?(target: string): boolean
   /**
