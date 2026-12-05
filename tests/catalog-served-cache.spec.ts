@@ -9,17 +9,25 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   SERVED_SCHEMA, SERVED_TMP_STALE_MS, flushServedWrites, forgetServedAll, readServed, scheduleServedWrite,
-  servedKeyHash, servedSnapshotPath, setServedCacheRootForTests, setServedWritesFailForTests,
-  sweepStaleServedTemps,
+  servedKeyHash, servedReadableKeysForTests, servedSnapshotPath, setServedCacheRootForTests,
+  setServedForgetFailForTests, setServedWritesFailForTests, sweepStaleServedTemps,
 } from '../src/catalog-served-cache.ts'
 
 const KEY = 'url:https://user:secret@example.test/plugins.json?token=abc'
+const KEY_B = 'url:https://other.example/plugins.json'
 const RECORD = {
   key: KEY,
   etag: 'W/"abc"',
   modified: null,
   version: null,
   data: { plugins: [{ name: 'one' }] },
+}
+const RECORD_B = {
+  key: KEY_B,
+  etag: 'W/"bbb"',
+  modified: null,
+  version: null,
+  data: { plugins: [{ name: 'two' }] },
 }
 
 let root = ''
@@ -28,9 +36,11 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dshm-served-unit-'))
   setServedCacheRootForTests(root)
   setServedWritesFailForTests(false)
+  setServedForgetFailForTests(false)
 })
 afterEach(async () => {
   setServedWritesFailForTests(false)
+  setServedForgetFailForTests(false)
   // Cancel any write aimed at this root before deleting it, then wait so a
   // deferred write cannot recreate files under a path we are about to rm.
   setServedCacheRootForTests(null)
@@ -97,6 +107,46 @@ describe('catalog served cache', () => {
     await flushServedWrites()
     forgetServedAll()
     expect(readServed(KEY)).toBeNull()
+  })
+
+  it('ignores leftover files when forget cannot clear the directory', async () => {
+    scheduleServedWrite(RECORD)
+    await flushServedWrites()
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+
+    setServedForgetFailForTests(true)
+    forgetServedAll()
+    expect(servedReadableKeysForTests()).toEqual(new Set())
+    expect(existsSync(servedSnapshotPath(KEY))).toBe(true)
+    expect(readServed(KEY)).toBeNull()
+
+    setServedForgetFailForTests(false)
+    scheduleServedWrite(RECORD)
+    await flushServedWrites()
+    expect(servedReadableKeysForTests()).toEqual(new Set([KEY]))
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+  })
+
+  it('re-admits only the key rewritten after a failed forget, not sibling leftovers', async () => {
+    scheduleServedWrite(RECORD)
+    scheduleServedWrite(RECORD_B)
+    await flushServedWrites()
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+    expect(readServed(KEY_B)?.etag).toBe('W/"bbb"')
+
+    setServedForgetFailForTests(true)
+    forgetServedAll()
+    expect(existsSync(servedSnapshotPath(KEY))).toBe(true)
+    expect(existsSync(servedSnapshotPath(KEY_B))).toBe(true)
+    expect(readServed(KEY)).toBeNull()
+    expect(readServed(KEY_B)).toBeNull()
+
+    setServedForgetFailForTests(false)
+    scheduleServedWrite(RECORD)
+    await flushServedWrites()
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+    expect(readServed(KEY_B)).toBeNull()
+    expect(existsSync(servedSnapshotPath(KEY_B))).toBe(true)
   })
 
   it('removes stale .tmp-* orphans but leaves a fresh in-flight temp alone', () => {

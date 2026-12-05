@@ -12,7 +12,7 @@
  * assertion below is which call is made and what is done with the answer.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -21,7 +21,8 @@ import { describeFetchFailure, forgetCatalog, loadRegistry, pluginPreviousNpm, r
 import { exportLogs } from '../src/log.ts'
 import { configuredProxy, marketFetch } from '../src/net.ts'
 import {
-  flushServedWrites, readServed, servedSnapshotPath, setServedCacheRootForTests, setServedWritesFailForTests,
+  flushServedWrites, readServed, servedSnapshotPath, setServedCacheRootForTests,
+  setServedForgetFailForTests, setServedWritesFailForTests,
 } from '../src/catalog-served-cache.ts'
 import { CHINA_NPM_REGISTRY } from '../src/regions.ts'
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   servedRoot = mkdtempSync(join(tmpdir(), 'dshm-served-'))
   setServedCacheRootForTests(servedRoot)
   setServedWritesFailForTests(false)
+  setServedForgetFailForTests(false)
   forgetCatalog()
   savedProxy = {}
   for (const key of PROXY_VARS) {
@@ -88,6 +90,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   setServedWritesFailForTests(false)
+  setServedForgetFailForTests(false)
   setServedCacheRootForTests(null)
   await flushServedWrites()
   rmSync(servedRoot, { recursive: true, force: true })
@@ -1054,6 +1057,23 @@ describe('loadRegistry served disk revalidation (#1338)', () => {
     expect(readServed(OFFICIAL_KEY)?.etag).toBe('W/"disk"')
     forgetCatalog()
     expect(readServed(OFFICIAL_KEY)).toBeNull()
+    scriptedFetch(okTagged(CATALOG, 'W/"again"'))
+    await loadRegistry('global')
+    expect(sent[0]).toEqual({})
+  })
+
+  it('asks unconditionally when forget cannot delete the leftover disk file', async () => {
+    scriptedFetch(okTagged(CATALOG, 'W/"disk"'))
+    await loadRegistry('global')
+    await flushServedWrites()
+    expect(readServed(OFFICIAL_KEY)?.etag).toBe('W/"disk"')
+
+    setServedForgetFailForTests(true)
+    forgetCatalog()
+    // The bytes are still there, but must not be offered as a validator.
+    expect(existsSync(servedSnapshotPath(OFFICIAL_KEY))).toBe(true)
+    expect(readServed(OFFICIAL_KEY)).toBeNull()
+
     scriptedFetch(okTagged(CATALOG, 'W/"again"'))
     await loadRegistry('global')
     expect(sent[0]).toEqual({})
