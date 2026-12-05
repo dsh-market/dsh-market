@@ -9,17 +9,25 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   SERVED_SCHEMA, SERVED_TMP_STALE_MS, flushServedWrites, forgetServedAll, readServed, scheduleServedWrite,
-  servedDiskReadableForTests, servedKeyHash, servedSnapshotPath, setServedCacheRootForTests,
+  servedKeyHash, servedReadableKeysForTests, servedSnapshotPath, setServedCacheRootForTests,
   setServedForgetFailForTests, setServedWritesFailForTests, sweepStaleServedTemps,
 } from '../src/catalog-served-cache.ts'
 
 const KEY = 'url:https://user:secret@example.test/plugins.json?token=abc'
+const KEY_B = 'url:https://other.example/plugins.json'
 const RECORD = {
   key: KEY,
   etag: 'W/"abc"',
   modified: null,
   version: null,
   data: { plugins: [{ name: 'one' }] },
+}
+const RECORD_B = {
+  key: KEY_B,
+  etag: 'W/"bbb"',
+  modified: null,
+  version: null,
+  data: { plugins: [{ name: 'two' }] },
 }
 
 let root = ''
@@ -108,15 +116,37 @@ describe('catalog served cache', () => {
 
     setServedForgetFailForTests(true)
     forgetServedAll()
-    expect(servedDiskReadableForTests()).toBe(false)
+    expect(servedReadableKeysForTests()).toEqual(new Set())
     expect(existsSync(servedSnapshotPath(KEY))).toBe(true)
     expect(readServed(KEY)).toBeNull()
 
     setServedForgetFailForTests(false)
     scheduleServedWrite(RECORD)
     await flushServedWrites()
-    expect(servedDiskReadableForTests()).toBe(true)
+    expect(servedReadableKeysForTests()).toEqual(new Set([KEY]))
     expect(readServed(KEY)?.etag).toBe('W/"abc"')
+  })
+
+  it('re-admits only the key rewritten after a failed forget, not sibling leftovers', async () => {
+    scheduleServedWrite(RECORD)
+    scheduleServedWrite(RECORD_B)
+    await flushServedWrites()
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+    expect(readServed(KEY_B)?.etag).toBe('W/"bbb"')
+
+    setServedForgetFailForTests(true)
+    forgetServedAll()
+    expect(existsSync(servedSnapshotPath(KEY))).toBe(true)
+    expect(existsSync(servedSnapshotPath(KEY_B))).toBe(true)
+    expect(readServed(KEY)).toBeNull()
+    expect(readServed(KEY_B)).toBeNull()
+
+    setServedForgetFailForTests(false)
+    scheduleServedWrite(RECORD)
+    await flushServedWrites()
+    expect(readServed(KEY)?.etag).toBe('W/"abc"')
+    expect(readServed(KEY_B)).toBeNull()
+    expect(existsSync(servedSnapshotPath(KEY_B))).toBe(true)
   })
 
   it('removes stale .tmp-* orphans but leaves a fresh in-flight temp alone', () => {

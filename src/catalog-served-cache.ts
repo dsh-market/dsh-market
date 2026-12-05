@@ -38,12 +38,19 @@ let rootOverride: string | null = null
 let diskGeneration = 0
 let writes: Promise<void> = Promise.resolve()
 /**
- * When false, {@link readServed} ignores leftover files. Set after
- * {@link forgetServedAll} cannot delete the directory, so a "force refresh"
- * cannot keep sending validators from a wipe that did not happen. A later
- * successful write turns it back on for the snapshot we just confirmed.
+ * Which on-disk keys {@link readServed} may use — this process only.
+ *
+ * `null` — unrestricted (normal). After {@link forgetServedAll} cannot delete
+ * the directory, this becomes an empty {@link Set}: leftover files must not
+ * keep answering conditional requests. Only a key that later writes
+ * successfully under the same generation is added back. A successful wipe
+ * restores `null`.
+ *
+ * The allowlist is not persisted. A restart with leftover files on disk
+ * starts unrestricted again (`null`); lasting forget across restarts would
+ * need a durable marker, which this cache does not keep.
  */
-let diskReadable = true
+let readableKeys: Set<string> | null = null
 /** Test hook: the next disk write throws, the way a full disk would. */
 let failWrites = false
 /** Test hook: the next forget throws, the way a locked Windows file would. */
@@ -61,9 +68,12 @@ export function setServedForgetFailForTests(fail: boolean): void {
   failForget = fail
 }
 
-/** Test hook: whether disk reads are currently allowed. */
-export function servedDiskReadableForTests(): boolean {
-  return diskReadable
+/**
+ * Test hook: `null` means unrestricted reads; a Set is the allowlist after a
+ * failed forget (empty until a later write re-admits a key).
+ */
+export function servedReadableKeysForTests(): Set<string> | null {
+  return readableKeys === null ? null : new Set(readableKeys)
 }
 
 /**
@@ -75,7 +85,7 @@ export function setServedCacheRootForTests(root: string | null): void {
   diskGeneration += 1
   rootOverride = root
   tempsSweptDir = null
-  diskReadable = true
+  readableKeys = null
 }
 
 export function servedCacheDir(): string {
@@ -145,6 +155,7 @@ function maybeSweepTemps(dir: string): void {
 
 /** Drop a slot that will never become usable, so the next start does not re-read it. */
 export function discardServed(key: string): void {
+  readableKeys?.delete(key)
   try {
     rmSync(servedSnapshotPath(key), { force: true })
   } catch (error) {
@@ -159,7 +170,7 @@ export function discardServed(key: string): void {
  * pay another 20 MB read for the same miss.
  */
 export function readServed(key: string): ServedRecord | null {
-  if (!diskReadable) return null
+  if (readableKeys !== null && !readableKeys.has(key)) return null
   const dir = servedCacheDir()
   maybeSweepTemps(dir)
   const file = servedSnapshotPath(key)
@@ -233,8 +244,13 @@ async function writeServedAsync(
       return
     }
     await rename(temp, file)
-    // A successful write after a failed forget is the new source of truth.
-    diskReadable = true
+    // Re-check after rename: a failed forget during the await must not be
+    // undone by admitting this key (or any other leftover) again.
+    if (generation !== diskGeneration) {
+      await rm(file, { force: true }).catch(() => {})
+      return
+    }
+    readableKeys?.add(record.key)
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {})
     throw error
@@ -271,9 +287,10 @@ export function flushServedWrites(): Promise<void> {
 
 /**
  * Drop every slot. In-flight writes from before this call do not land.
- * If the directory cannot be removed, disk reads stay off for this process
- * until a later write lands — leftover files must not keep answering
- * conditional requests after the caller asked to forget.
+ * If the directory cannot be removed, only keys rewritten after this call
+ * in this process become readable again — leftover files must not keep
+ * answering conditional requests after the caller asked to forget. The
+ * shield does not survive a restart (see `readableKeys` above).
  */
 export function forgetServedAll(): void {
   diskGeneration += 1
@@ -281,9 +298,9 @@ export function forgetServedAll(): void {
   try {
     if (failForget) throw new Error('EBUSY')
     rmSync(servedCacheDir(), { recursive: true, force: true })
-    diskReadable = true
+    readableKeys = null
   } catch (error) {
-    diskReadable = false
+    readableKeys = new Set()
     const reason = error instanceof Error ? error.message : String(error)
     logEvent('warn', 'registry', `catalog: could not clear the served catalog on disk — ${reason}`)
   }
