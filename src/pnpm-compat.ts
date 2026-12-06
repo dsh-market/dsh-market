@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CHINA_NPM_REGISTRY } from './regions.ts'
 import { classifyPeer } from './compatibility.ts'
+import { strictPublishTime } from './release-candidates.ts'
 
 /**
  * Decide the argv for a `dsh plugin <add|remove> …` call in the given profile.
@@ -524,6 +525,19 @@ function hostVersionInRejection(output: string): string | null {
 }
 
 /**
+ * Diagnostic evidence only: every named refusal must carry a usable publication
+ * time. A timestamp for the cutoff (or a different entry) does not establish
+ * the publication time of the refused release.
+ */
+export function releaseAgePublicationTimesKnown(output: string): boolean {
+  const entries = [...output.matchAll(/^[ \t]*(?:@[^/\s@]+\/)?[^@\s/]+@\d[^\s]*[ \t]+was published at\b([^\r\n]*)/gim)]
+  return entries.length > 0 && entries.every(entry => {
+    const time = /^[ \t]*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?=\s|,|$)/.exec(entry[1] ?? '')?.[1]
+    return strictPublishTime(time) !== null
+  })
+}
+
+/**
  * Which side of its declared range the host actually sits on (#1210).
  *
  * The host's line carries both facts this needs: the version it rejected
@@ -869,7 +883,9 @@ export function classifyPnpmFailure(output: string, exitCode?: number | null, co
     return {
       code: 'release-age-violation',
       recoverable: false,
-      message: 'pnpm 的安全等待期校验未通过，本次改动被拒绝。发布时间信息可能缺失，仅等待不一定能解决。请导出日志反馈 / pnpm could not verify the safety wait and refused this change. Publication time may be missing; waiting alone may not help. Export the log for troubleshooting',
+      message: releaseAgePublicationTimesKnown(output)
+        ? 'pnpm 报告有版本还在新版本等待期内，本次改动被拒绝。等安全等待期结束后再试；若仍失败，请导出日志反馈 / pnpm reports a release is still inside the fresh-release wait and refused this change. Try again after the safety wait; if it still fails, export the log for troubleshooting'
+        : 'pnpm 的安全等待期校验未通过，本次改动被拒绝。发布时间信息可能缺失，仅等待不一定能解决。请导出日志反馈 / pnpm could not verify the safety wait and refused this change. Publication time may be missing; waiting alone may not help. Export the log for troubleshooting',
     }
   }
   // DSH 0.2.1 enforces the compatibility gate ITSELF, at install time, in the

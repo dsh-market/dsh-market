@@ -814,7 +814,7 @@ function marketOverlayResult(run: InstallResult, spec: string, name: string, wan
     return {
       application: 'failed',
       error: {
-        message: '安全等待期校验未通过。发布时间信息可能缺失，仅等待不一定能解决。请导出日志反馈。 / Release safety verification failed. Publication time may be missing; waiting alone may not help. Export the log for troubleshooting.',
+        message: classified.message,
       },
       packageResult: { exitCode: run.exitCode || 1, output },
     }

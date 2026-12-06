@@ -3799,6 +3799,8 @@ describe('update flow — no npm publishing required', () => {
       expect(first.status).toBe(502)
       expect(String(first.json.error)).toContain('无法确认安全等待期结束时间')
       expect(String(first.json.error)).toContain('dsh-mobile-plugin@0.5.71')
+      expect(String(first.json.error)).toContain('不是你要装的这个插件')
+      expect(String(first.json.error)).toContain('请导出日志反馈')
       const second = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
       expect(second.status).toBe(409)
       expect(String(second.json.error)).toContain('发布时间信息可能缺失')

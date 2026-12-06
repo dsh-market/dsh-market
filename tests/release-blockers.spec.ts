@@ -143,6 +143,13 @@ describe('the words (#1252)', () => {
     expect(en).toMatch(/dsh-mobile-plugin 0\.5\.71 has passed the safety wait \(about \d\d-\d\d \d\d:\d\d\)/)
   })
 
+  it('does not blame missing publication time when the end alone is unknown (#1363)', () => {
+    const message = releaseBlockedMessage({ name: 'dsh-mobile-plugin', version: '0.5.71', publishedAt: '2026-11-19T04:56:47.000Z', readyAt: null })
+    expect(message).toContain('发布时间已知')
+    expect(message).not.toContain('发布时间信息可能缺失')
+    expect(message).toContain('请导出日志反馈')
+  })
+
   it('explains an unverified safety wait without promising a date (#1363)', () => {
     const message = releaseBlockedMessage({ name: 'dsh-mobile-plugin', version: '0.5.71', publishedAt: null, readyAt: null })
     expect(message).toContain('dsh-mobile-plugin 0.5.71')

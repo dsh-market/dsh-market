@@ -195,6 +195,22 @@ describe('classifyPnpmFailure', () => {
     expect(classifyPnpmFailure('some other failure')).toBeNull()
   })
 
+  it('distinguishes a reported fresh release from unverified release-age metadata (#1363)', () => {
+    const prefix = '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n'
+    const valid = '  @scope/thing@1.0.0 was published at 2026-11-18T04:56:47.000Z, within the minimumReleaseAge cutoff'
+    const waiting = classifyPnpmFailure(prefix + valid)
+    expect(waiting?.message).toContain('还在新版本等待期内')
+    expect(waiting?.message).not.toContain('发布时间信息可能缺失')
+    for (const unknown of [
+      '  thing@1.0.0 was published at undefined, within the minimumReleaseAge cutoff (2026-11-18T04:56:47.000Z)',
+      '  thing@1.0.0 was published at 2026-02-30T04:56:47.000Z, within the minimumReleaseAge cutoff',
+      '  within the minimumReleaseAge cutoff (2026-11-18T04:56:47.000Z)',
+      valid + '\n  other@1.0.0 was published at undefined',
+    ]) {
+      expect(classifyPnpmFailure(prefix + unknown)?.message).toContain('发布时间信息可能缺失')
+    }
+  })
+
   it('recognizes an unresolvable dependency and names it, decoding the scoped-URL form (#65)', () => {
     const missing = classifyPnpmFailure('[ERR_PNPM_FETCH_404] GET https://registry.npmjs.org/@deepseek-ai%2Fdsh-client-ui-theme-toggle: Not Found - 404\n\nThis error happened while installing a direct dependency of /home/u/.dsh/profiles/web')
     expect(missing?.code).toBe('fetch-404')

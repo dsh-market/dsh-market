@@ -714,6 +714,37 @@ describe('withHoistRecovery', () => {
     expect(result.stderr).toContain('无法确认安全等待期结束时间')
     expect(result.stderr).not.toContain('等这个版本过了等待期再更新一次即可')
     expect(result.stderr).not.toMatch(/还剩 \d+ 小时|about \d+ hour/i)
+    expect(result.stderr).toContain('等待期配置无法确认')
+    expect(result.stderr).not.toContain('发布时间信息可能缺失')
+  })
+
+  it('names an unrelated refused dependency even when the publication time is unknown (#1363)', async () => {
+    const stderr = '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n  other@1.0.0 was published at undefined, within the minimumReleaseAge cutoff'
+    const run = async (): Promise<InstallResult> => ({ exitCode: 1, timedOut: false, stdout: '', stderr, cancelled: false })
+    const result = await withHoistRecovery(run, 'desktop', ['add', 'thing'], undefined, { marketFlags: false })
+    expect(result.stderr).toContain('拦住你的是 other@1.0.0，不是你要装的这个插件')
+    expect(result.stderr).toContain('发布时间信息可能缺失')
+    expect(result.stderr).toContain('请导出日志反馈')
+    expect(result.stderr).not.toMatch(/还剩 \d+ 小时|about \d+ hour/i)
+  })
+
+  it('does not attribute another entry’s timestamp to a refusal with missing metadata (#1363)', async () => {
+    const published = new Date(Date.now() - 3_600_000).toISOString()
+    const stderr = `[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 2 lockfile entries failed verification:\n  other@1.0.0 was published at undefined, within the minimumReleaseAge cutoff\n  thing@1.0.0 was published at ${published}, within the minimumReleaseAge cutoff`
+    const run = async (): Promise<InstallResult> => ({ exitCode: 1, timedOut: false, stdout: '', stderr, cancelled: false })
+    const result = await withHoistRecovery(run, 'desktop', ['add', 'thing'], undefined, { marketFlags: false })
+    expect(result.stderr).toContain('发布时间信息可能缺失')
+    expect(result.stderr).not.toMatch(/还剩 \d+ 小时|about \d+ hour/i)
+  })
+
+  it('distinguishes a timestamp contradicting the locally calculated wait (#1363)', async () => {
+    const published = new Date(Date.now() - 48 * 3_600_000).toISOString()
+    const stderr = `[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n  thing@1.0.0 was published at ${published}, within the minimumReleaseAge cutoff`
+    const run = async (): Promise<InstallResult> => ({ exitCode: 1, timedOut: false, stdout: '', stderr, cancelled: false })
+    const result = await withHoistRecovery(run, 'desktop', ['add', 'thing'], undefined, { marketFlags: false })
+    expect(result.stderr).toContain('与 pnpm 的拒绝结果不一致')
+    expect(result.stderr).not.toContain('发布时间信息可能缺失')
+    expect(result.stderr).not.toContain('现在再试一次即可')
   })
 
   it('uses the profile\'s own minimumReleaseAge window for the remaining wait (#919)', async () => {

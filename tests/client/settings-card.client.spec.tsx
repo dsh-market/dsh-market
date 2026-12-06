@@ -791,7 +791,7 @@ describe('SettingsCard — market release waiting status (#1254)', () => {
     })
     await open()
     expect(await screen.findByText('Update blocked')).toBeTruthy()
-    expect(screen.getByText(/Publication time may be missing.*waiting alone may not help/)).toBeTruthy()
+    expect(screen.getByText(/Publication time or the safety-wait duration could not be verified.*Export the log/)).toBeTruthy()
     expect(screen.queryByText('New version pending')).toBeNull()
     expect(screen.queryByRole('button', { name: en.setSelfUpdate })).toBeNull()
   })

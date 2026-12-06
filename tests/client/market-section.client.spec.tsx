@@ -3537,7 +3537,7 @@ describe('MarketSection (jsdom)', () => {
       render(<MarketSection {...props()} />)
       await screen.findByText('dsh-loop')
       fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
-      expect(await screen.findByText(/Publication time may be missing.*waiting alone may not help/)).toBeTruthy()
+      expect(await screen.findByText(/Publication time or the safety-wait duration could not be verified.*Export the log/)).toBeTruthy()
       expect(screen.getByText('Update blocked')).toBeTruthy()
       expect(screen.queryByText(en.profileBlockedBeside)).toBeNull()
       expect(screen.queryByRole('button', { name: rowUpdateName })).toBeNull()
