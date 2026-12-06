@@ -10471,6 +10471,24 @@ export function mountMarketRoutes(
     })),
   ]
 
+  /**
+   * Undo the module-level state and timers created before the route table.
+   *
+   * `buildRouteTable()` throws when another plugin already owns a path, and the
+   * host then treats this mount as failed: it never calls the disposer below.
+   * Anything set up in the body before the table therefore has to be released
+   * here too, or it outlives a market that never finished starting (#1364).
+   */
+  const releasePreamble = (): void => {
+    updateNotifications.dispose()
+    // Release Agent maintenance holds before the routes disappear. This is the
+    // disposer half of the single-finally + disposer guarantee (#411): an
+    // unloaded market must never leave an Agent parked behind a hold.
+    drainCoordinator.dispose()
+    setBuildEnvSource(previousBuildEnvSource)
+    configurePersistentLog(null)
+  }
+
   let disposers: (() => void)[]
   try {
     disposers = buildRouteTable()
@@ -10480,7 +10498,17 @@ export function mountMarketRoutes(
     // after the market is stopped (answering 401 instead of 404), and the
     // next start collides with the market's own leftovers — only a host
     // restart cleared it (#1309).
+    //
+    // The routes are not the only thing that stays live: the background update
+    // check keeps its 30s timer (it went on querying and writing to the
+    // profile's `log.ndjson` past DISPOSED, once a minute, until the host
+    // exited) and the persistent log stayed bound to this profile, so the next
+    // mount inherited a log owned by a market that had already failed. Both
+    // are released by the same code the disposer runs, not a second copy of it
+    // that can drift (#1364).
+    releasePreamble()
     for (const dispose of [...settledRoutes].reverse()) dispose()
+    void Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
     throw error
   }
 
@@ -10495,13 +10523,7 @@ export function mountMarketRoutes(
     stopHeartbeat()
     checkoutRepairRound = undefined
     if (checkoutRepairTimer !== undefined) clearTimeout(checkoutRepairTimer)
-    updateNotifications.dispose()
-    // Release Agent maintenance holds before the routes disappear. This is the
-    // disposer half of the single-finally + disposer guarantee (#411): an
-    // unloaded market must never leave an Agent parked behind a hold.
-    drainCoordinator.dispose()
-    setBuildEnvSource(previousBuildEnvSource)
-    configurePersistentLog(null)
+    releasePreamble()
     for (const dispose of disposers) dispose()
     await Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
   }

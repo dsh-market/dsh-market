@@ -23,7 +23,7 @@ import { dump } from 'js-yaml'
 import { mountMarketRoutes, type MarketConfig, type MarketHost } from '../src/routes.ts'
 import { sameOrigin, setRequestGateSource } from '../src/http.ts'
 import { readMarketState, writeMarketState } from '../src/hot.ts'
-import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
+import { configurePersistentLog, logEvent, readPersistentLog } from '../src/log.ts'
 import * as orderApi from '../src/order.ts'
 import * as registryApi from '../src/registry.ts'
 import * as catalogsApi from '../src/catalogs.ts'
@@ -1995,6 +1995,49 @@ describe('a route that cannot be registered takes the ones before it with it (#1
 
     expect(attempts).toBeGreaterThan(1)
     expect([...live.keys()]).toEqual([])
+  })
+
+  it('releases the update check and persistent log it had already set up (#1364)', async () => {
+    vi.useFakeTimers()
+    try {
+      // The profile asks for background update checks, so the monitor binds a
+      // timer at mount; without that flag there is nothing to leak here.
+      writeMarketState(dir, { ...readMarketState(dir), backgroundUpdateChecks: true })
+
+      const live = new Map<string, RouteHandler>()
+      let attempts = 0
+      const host: MarketHost = {
+        webServer: {
+          register(route) {
+            attempts += 1
+            if (attempts === 2) throw new Error(`duplicate exact route "${route.path}"`)
+            live.set(route.path, route.handler)
+            return () => { live.delete(route.path) }
+          },
+        },
+        loader: { entries: () => [] },
+        plugin: () => ({ await: async () => undefined, dispose: async () => undefined }),
+      }
+
+      expect(() => mountMarketRoutes(host, { profile: 'web', profileDirectory: dir, region: 'global' })).toThrow(/duplicate exact route/)
+      expect([...live.keys()]).toEqual([])
+
+      // The check is a timer, so a leftover one has no other handle: it was
+      // still re-arming here, and once a minute it queried an update source
+      // and wrote the failure into the profile's log.ndjson from a market the
+      // host had already marked failed, until the host exited.
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(vi.getTimerCount()).toBe(0)
+
+      // The persistent log was bound to this profile before the route table, so
+      // a failure left the module writing into a market that never started.
+      const logFile = join(dir, '.dsh-market', 'log.ndjson')
+      logEvent('warn', 'after-failure', 'still bound')
+      expect(readPersistentLog(logFile).join('\n')).not.toContain('after-failure')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
