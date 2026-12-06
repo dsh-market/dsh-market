@@ -222,7 +222,7 @@ describe('official Electron profile runtime', () => {
     expect(runtime.supportsExactRollbackTarget('github:o/r#stable&path:/plugins/editor')).toBe(false)
     for (const fragment of ['stable&path:/a&path:/b', 'stable&path:/a/../b', 'stable&path:/', 'stable&other&path:/a']) {
       const result = await runtime.runPlugin('desktop', ['add', `github:o/r#${fragment}`])
-      expect(result.exitCode).not.toBe(0)
+      expect(result).toMatchObject({ exitCode: 127, wroteNothing: true })
     }
     expect(service.installBundle).not.toHaveBeenCalled()
     await runtime.dispose()

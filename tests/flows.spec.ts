@@ -3580,6 +3580,21 @@ describe('update flow — no npm publishing required', () => {
     expect(adds).toHaveLength(1)
   })
 
+  it('does not dispatch a rollback when Desktop cannot start the requested update', async () => {
+    advanceNpmLatest('1.2.0')
+    bed.dispose()
+    const directory = profileDir('web')
+    const runtime = createOfficialDesktopRuntime(() => undefined, 'web', directory)
+    const calls = vi.spyOn(runtime, 'runPlugin')
+    bed = createTestbed({}, runtime)
+
+    const result = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(result.status).toBe(502)
+    const mutations = calls.mock.calls.map(([, args]) => args).filter(([command]) => command !== 'store')
+    expect(mutations).toEqual([['add', 'dsh-loop@1.2.0']])
+  })
+
   it('does not try to restore a profile pnpm refused for release-age (#919)', async () => {
     // Desktop's manager DID run pnpm; pnpm then exited 1 on
     // ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION without writing anything.
@@ -4632,7 +4647,10 @@ describe('update flow — no npm publishing required', () => {
     expect(fake.calls.some(call => call.some(arg => /themer@(latest|9\.9\.9)/.test(arg)))).toBe(false)
   })
 
-  it('re-resolves a floating git spec with `add` on a host that refuses `update` (#786)', async () => {
+  it.each([
+    'git+https://gitea.example.com/me/themer.git',
+    'github:example/collection#stock-stable&path:/plugins/themer',
+  ])('re-resolves %s through the official desktop update route (#786, #1362)', async target => {
     // The official desktop profile's in-process manager takes exactly
     // `add <target>` or `remove <target>` and answers anything else with exit
     // 127 (official-desktop.ts). The in-place re-resolve above went out as
@@ -4647,11 +4665,10 @@ describe('update flow — no npm publishing required', () => {
     // commit alone, while `pnpm add <that identical spec>` re-resolved it to
     // the new HEAD. So the re-resolve is expressible as `add <spec>`, which
     // this host does take.
-    const gitea = 'git+https://gitea.example.com/me/themer.git'
-    fake.repos[gitea] = { name: 'themer', manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] }
+    fake.repos[target] = { name: 'themer', manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] }
     const manifestPath = join(profileDir('web'), 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    manifest.dependencies = { ...(manifest.dependencies ?? {}), themer: gitea }
+    manifest.dependencies = { ...(manifest.dependencies ?? {}), themer: target }
     writeFileSync(manifestPath, JSON.stringify(manifest))
     mkdirSync(join(profileDir('web'), 'node_modules', 'themer'), { recursive: true })
     writeFileSync(
@@ -4686,10 +4703,10 @@ describe('update flow — no npm publishing required', () => {
     const updated = await bed.dispatch('POST', '/dsh-market/update', { name: 'themer' })
     expect(updated.status).toBe(200)
     expect(fake.calls.at(-1)?.[0], 'this host takes `add`; `update` is refused before pnpm runs').toBe('add')
-    expect(fake.calls.at(-1)).toContain(gitea)
+    expect(fake.calls.at(-1)).toContain(target)
     expect(fake.calls.some(call => call[0] === 'update')).toBe(false)
     // Still an in-place re-resolve: the remote stays the source.
-    expect(installedSpec('themer')).toBe(gitea)
+    expect(installedSpec('themer')).toBe(target)
     const ran = fake.calls.map(call => call.join(' ')).join('\n')
     expect(ran).not.toContain('themer@latest')
   })
