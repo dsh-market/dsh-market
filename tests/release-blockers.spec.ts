@@ -143,11 +143,12 @@ describe('the words (#1252)', () => {
     expect(en).toMatch(/dsh-mobile-plugin 0\.5\.71 has passed the safety wait \(about \d\d-\d\d \d\d:\d\d\)/)
   })
 
-  it('says the time is unknown when it is', () => {
+  it('explains an unverified safety wait without promising a date (#1363)', () => {
     const message = releaseBlockedMessage({ name: 'dsh-mobile-plugin', version: '0.5.71', publishedAt: null, readyAt: null })
-    expect(message).toContain('时间未知')
-    expect(message).toContain('time unknown')
-    expect(message).not.toMatch(/约 \d/)
+    expect(message).toContain('dsh-mobile-plugin 0.5.71')
+    expect(message).toContain('发布时间信息可能缺失')
+    expect(message).toContain('waiting alone may not help')
+    expect(message).not.toMatch(/约 \d|Updates wait until/)
   })
 })
 

@@ -3529,7 +3529,7 @@ describe('MarketSection (jsdom)', () => {
       expect(screen.queryByRole('button', { name: new RegExp(en.updateAll) })).toBeNull()
     })
 
-    it('says the time is unknown when the server does not know it', async () => {
+    it('shows an unverified safety check, not a countdown, when the end is unknown (#1363)', async () => {
       stubFetch({
         '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '^1.0.0' }, live: [] },
         '/dsh-market/updates': { updates: { 'dsh-loop': row({ profileBlocked: { ...blocked, readyAt: null } }) } },
@@ -3537,7 +3537,11 @@ describe('MarketSection (jsdom)', () => {
       render(<MarketSection {...props()} />)
       await screen.findByText('dsh-loop')
       fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
-      expect(await screen.findByText(/has passed the safety wait \(time unknown\)/)).toBeTruthy()
+      expect(await screen.findByText(/Publication time may be missing.*waiting alone may not help/)).toBeTruthy()
+      expect(screen.getByText('Update blocked')).toBeTruthy()
+      expect(screen.queryByText(en.profileBlockedBeside)).toBeNull()
+      expect(screen.queryByRole('button', { name: rowUpdateName })).toBeNull()
+      expect(screen.queryByRole('button', { name: new RegExp(en.updateAll) })).toBeNull()
     })
 
     it('does not start queued updates while the wait holds, and says why', async () => {
@@ -3643,7 +3647,7 @@ describe('MarketSection (jsdom)', () => {
       // The batch stopped at the refusal, as before.
       expect(sent()).toEqual(['dsh-w'])
       fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
-      expect(await screen.findByText(en.profileBlockedBeside)).toBeTruthy()
+      expect(await screen.findByText('Update blocked')).toBeTruthy()
       expect(screen.queryByText(/Updates wait until dsh-mobile-plugin 0\.5\.71/)).toBeNull()
 
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(en.updateAll) }))

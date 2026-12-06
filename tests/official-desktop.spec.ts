@@ -524,7 +524,8 @@ describe('official Electron profile runtime', () => {
     try {
       const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
       expect(result.exitCode).not.toBe(0)
-      expect(result.stderr).toMatch(/等待期|fresh-release wait/)
+      expect(result.stderr).toContain('发布时间信息可能缺失')
+      expect(result.stderr).toContain('waiting alone may not help')
       expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.36')
     } finally {
       await runtime.dispose()

@@ -3790,15 +3790,20 @@ describe('update flow — no npm publishing required', () => {
       expect(adds).toHaveLength(2)
     })
 
-    it('says the time is unknown rather than inventing one', async () => {
+    it('reports an unverified wait on the first failure and later refusal (#1363)', async () => {
       advanceNpmLatest('1.2.0')
       const adds: string[][] = []
       desktopRefusing(() => refusal('sometime-yesterday'), adds)
       pinInLockfile()
-      expect((await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })).status).toBe(502)
+      const first = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+      expect(first.status).toBe(502)
+      expect(String(first.json.error)).toContain('无法确认安全等待期结束时间')
+      expect(String(first.json.error)).toContain('dsh-mobile-plugin@0.5.71')
       const second = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
       expect(second.status).toBe(409)
-      expect(String(second.json.error)).toContain('时间未知')
+      expect(String(second.json.error)).toContain('发布时间信息可能缺失')
+      expect(String(second.json.error)).toContain('waiting alone may not help')
+      expect(String(second.json.error)).not.toContain('Updates wait until')
       expect(second.json.profileBlocked).toMatchObject({ name: 'dsh-mobile-plugin', readyAt: null })
       expect(adds).toHaveLength(1)
     })

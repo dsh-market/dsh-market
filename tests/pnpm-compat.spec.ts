@@ -189,7 +189,8 @@ describe('classifyPnpmFailure', () => {
     // The sentence has to name the waiting period: nothing else in that text
     // tells a user why an unrelated plugin refused to uninstall.
     expect(unhandled?.message).toContain('等待期')
-    expect(unhandled?.message).toContain('retries once')
+    expect(unhandled?.message).toContain('发布时间信息可能缺失')
+    expect(unhandled?.message).toContain('waiting alone may not help')
     // Unrecognized output → null, the raw text is then surfaced as-is.
     expect(classifyPnpmFailure('some other failure')).toBeNull()
   })

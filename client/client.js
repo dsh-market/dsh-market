@@ -579,8 +579,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateHeldHint: "当前设置要求新版本发布满一段时间才允许安装，大约还要 {1} 小时。",
 			updateHeldEstimatedHint: "新版本已出现，但目录信息还没同步，所以先不提供更新；大约 {1} 分钟后会再检查。",
 			profileBlockedBeside: "等待中",
+			profileBlockedBesideUnknown: "更新受阻",
 			profileBlockedNote: "要等 {0} {1} 满安全等待期（约 {2}）后才能更新。到时再点更新即可。",
-			profileBlockedNoteUnknown: "要等 {0} {1} 满安全等待期后才能更新（时间未知）。稍后市场会再确认。",
+			profileBlockedNoteUnknown: "无法确认 {0} {1} 是否已通过安全等待期。发布时间信息可能缺失，更新暂不可用；仅等待不一定能解决。",
 			profileBlockedSkipped: "已跳过：{0}",
 			restartFirstNote: "这一轮只能更新到这里。重启后再点「全部更新」继续。",
 			newerPrereleaseAvailable: "预发布版 {0} 已发布",
@@ -1595,8 +1596,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateHeldHint: "Your settings wait a while before installing a fresh release; about {1} hour(s) left.",
 			updateHeldEstimatedHint: "The new version is listed, but the registry mirror has not caught up with its metadata, so the update is held; the market checks again in about {1} minute(s).",
 			profileBlockedBeside: "waiting",
+			profileBlockedBesideUnknown: "Update blocked",
 			profileBlockedNote: "Updates wait until {0} {1} has passed the safety wait (about {2}). Update again then.",
-			profileBlockedNoteUnknown: "Updates wait until {0} {1} has passed the safety wait (time unknown). The market will check again shortly.",
+			profileBlockedNoteUnknown: "Unable to verify the safety wait for {0} {1}. Publication time may be missing. Updates remain blocked; waiting alone may not help.",
 			profileBlockedSkipped: "Skipped: {0}",
 			restartFirstNote: "This run can only go this far. Restart, then click Update all to continue.",
 			newerPrereleaseAvailable: "prerelease {0} published",
@@ -2611,8 +2613,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateHeldHint: "現在の設定では、新しいバージョンが公開されてから一定期間が経つまでインストールできません。あと約 {1} 時間です。",
 			updateHeldEstimatedHint: "新しいバージョンは出ていますが、ディレクトリ情報がまだ同期されていないため、更新は保留しています。約 {1} 分後に再確認します。",
 			profileBlockedBeside: "待機中",
+			profileBlockedBesideUnknown: "更新不可",
 			profileBlockedNote: "{0} {1} が安全待機期間を過ぎる（約 {2}）まで更新できません。その頃にもう一度更新してください。",
-			profileBlockedNoteUnknown: "{0} {1} が安全待機期間を過ぎるまで更新できません（時刻は不明）。しばらくしてからもう一度確認します。",
+			profileBlockedNoteUnknown: "{0} {1} の安全待機期間を確認できません。公開日時が取得できない可能性があります。更新は保留され、待つだけでは解決しないことがあります。",
 			profileBlockedSkipped: "スキップしました：{0}",
 			restartFirstNote: "今回の更新はここまでです。再起動してから「すべて更新」をもう一度押してください。",
 			newerPrereleaseAvailable: "プレリリース版 {0} が公開されました",
@@ -5406,10 +5409,14 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		function hostUpdateBlockedText(blocked, t) {
 			return blocked.requirement === null ? t("hostUpdateBlockedUnknown").replace("{0}", blocked.version) : t("hostUpdateBlockedRequirement").replace("{0}", blocked.version).replace("{1}", blocked.requirement);
 		}
+		/** Whether the blocked update has a known safety-wait end for display. */
+		function profileBlockedEndKnown(blocked) {
+			return blocked.readyAt !== null && Number.isFinite(Date.parse(blocked.readyAt));
+		}
 		/**
 		* The one plain sentence for "another release in this profile is still inside
-		* the safety wait" (#1252): what to wait for, and until when. Says the time is
-		* unknown when it is, instead of inventing one.
+		* the safety wait" (#1252): what to wait for, and until when. When no end can
+		* be verified, explain the uncertainty instead of promising that waiting helps (#1363).
 		* @param blocked - the blocker the server named.
 		* @param t - the locale lookup; `{0}` package, `{1}` version, `{2}` time.
 		* @param now - injectable for tests.
@@ -22902,7 +22909,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 													maxWidth: 280,
 													children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 														className: Market_module_css_default.irowTrailingHint,
-														children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconClock, { size: 12 }), t("profileBlockedBeside")]
+														children: [profileBlockedEndKnown(status.profileBlocked) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconClock, { size: 12 }), t(profileBlockedEndKnown(status.profileBlocked) ? "profileBlockedBeside" : "profileBlockedBesideUnknown")]
 													})
 												}) : status && status.updateAvailable ? (() => {
 													const held = status.heldUpdate !== void 0 ? heldUpdateBeside(status.heldUpdate, t) : null;
@@ -25343,7 +25350,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const offeredVersion = update?.eligibleVersion ?? update?.latest ?? null;
 			const held = update?.heldUpdate;
 			const heldVersionText = held != null && typeof held.latest === "string" && held.latest !== "" && (update?.updateAvailable !== true || held.latest !== offeredVersion) ? marketHeldVersionText(held, activeLocale, t) : null;
-			const body = phase === "removed" ? row(t("setSelfRemoved"), t("setSelfRemovedHint"), null) : (0, react.createElement)(react.Fragment, null, advanced, row(t("setIndexSource"), t("setIndexSourceHint"), null), status?.selfManaged === true ? row((update?.updateAvailable === true || update?.hostManaged === true) && offeredVersion !== null ? `${t("setSelfUpdateReady")} ${offeredVersion}` : update?.channelSwitch != null ? `${t("setChannelSwitch")} ${update.channelSwitch}` : checkFailed ? t("updateChecksFailed") : pluginListChanged ? t("updateChecksChanged") : update?.profileBlocked != null || heldVersionText !== null ? t("setSelfUpdateWaiting") : update === null ? t("updateChecksPending") : t("setSelfUpToDate"), phase === "updated" ? t("setSelfUpdatedHint") : update?.channelSwitch != null ? t("setChannelSwitchHint") : update?.updateAvailable === true ? [t("setSelfUpdateHint"), heldVersionText].filter(Boolean).join(" · ") : update?.hostManaged === true && update.latest !== null ? t("setSelfHostManagedHint") : checkFailed ? t("updateChecksFailedHint") : pluginListChanged ? t("setSelfChangedHint") : update?.profileBlocked != null ? profileBlockedText(update.profileBlocked, t) : heldVersionText ?? t("setSelfUpToDateHint"), phase === "updated" ? null : update?.updateAvailable === true ? (0, react.createElement)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			const body = phase === "removed" ? row(t("setSelfRemoved"), t("setSelfRemovedHint"), null) : (0, react.createElement)(react.Fragment, null, advanced, row(t("setIndexSource"), t("setIndexSourceHint"), null), status?.selfManaged === true ? row((update?.updateAvailable === true || update?.hostManaged === true) && offeredVersion !== null ? `${t("setSelfUpdateReady")} ${offeredVersion}` : update?.channelSwitch != null ? `${t("setChannelSwitch")} ${update.channelSwitch}` : checkFailed ? t("updateChecksFailed") : pluginListChanged ? t("updateChecksChanged") : update?.profileBlocked != null && !profileBlockedEndKnown(update.profileBlocked) ? t("profileBlockedBesideUnknown") : update?.profileBlocked != null || heldVersionText !== null ? t("setSelfUpdateWaiting") : update === null ? t("updateChecksPending") : t("setSelfUpToDate"), phase === "updated" ? t("setSelfUpdatedHint") : update?.channelSwitch != null ? t("setChannelSwitchHint") : update?.updateAvailable === true ? [t("setSelfUpdateHint"), heldVersionText].filter(Boolean).join(" · ") : update?.hostManaged === true && update.latest !== null ? t("setSelfHostManagedHint") : checkFailed ? t("updateChecksFailedHint") : pluginListChanged ? t("setSelfChangedHint") : update?.profileBlocked != null ? profileBlockedText(update.profileBlocked, t) : heldVersionText ?? t("setSelfUpToDateHint"), phase === "updated" ? null : update?.updateAvailable === true ? (0, react.createElement)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				variant: "primary",
 				size: "sm",
 				disabled: busy,

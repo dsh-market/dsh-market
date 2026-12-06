@@ -692,10 +692,13 @@ describe('withHoistRecovery', () => {
     expect(result.stderr).toMatch(/还剩|约|小时|hour/i)
   })
 
-  it('still names the wait when pnpm did not include a publish time (#919)', async () => {
+  it('does not promise waiting will resolve an unknown publication time (#1363)', async () => {
     const run = async (): Promise<InstallResult> => ({ exitCode: 1, timedOut: false, stdout: '', stderr: AGE_VIOLATION_STDERR, cancelled: false })
     const result = await withHoistRecovery(run, 'desktop', ['add', 'thing'], undefined, { marketFlags: false })
-    expect(result.stderr).toContain('等这个版本过了等待期再更新一次即可')
+    expect(result.stderr).toContain('无法确认安全等待期结束时间')
+    expect(result.stderr).toContain('发布时间信息可能缺失')
+    expect(result.stderr).toContain('waiting alone may not help')
+    expect(result.stderr).not.toContain('等这个版本过了等待期再更新一次即可')
     expect(result.stderr).not.toMatch(/dsh web|plain dsh web/)
     expect(result.stderr).not.toMatch(/已自动放行重试|already retried|retries once with a one-shot/)
     expect(result.stderr).toContain('没有自动重试')
@@ -708,7 +711,8 @@ describe('withHoistRecovery', () => {
     const stderr = `[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n  thing@1.0.0 was published at ${published}, within the minimumReleaseAge cutoff`
     const run = async (): Promise<InstallResult> => ({ exitCode: 1, timedOut: false, stdout: '', stderr, cancelled: false })
     const result = await withHoistRecovery(run, 'desktop', ['add', 'thing'], dir, { marketFlags: false })
-    expect(result.stderr).toContain('等这个版本过了等待期再更新一次即可')
+    expect(result.stderr).toContain('无法确认安全等待期结束时间')
+    expect(result.stderr).not.toContain('等这个版本过了等待期再更新一次即可')
     expect(result.stderr).not.toMatch(/还剩 \d+ 小时|about \d+ hour/i)
   })
 

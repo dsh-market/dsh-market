@@ -869,7 +869,7 @@ export function classifyPnpmFailure(output: string, exitCode?: number | null, co
     return {
       code: 'release-age-violation',
       recoverable: false,
-      message: '这个 profile 里有一个刚发布不久的插件版本，pnpm 的安全等待期检查因此拒绝了本次改动（即使改的是别的插件）。市场已自动放行重试一次；若仍看到本条，请导出日志反馈 / a recently-published plugin version in this profile trips pnpm\'s fresh-release safety check, blocking any change (even to other plugins); the market retries once with a one-shot bypass — if you still see this, export the log and report it',
+      message: 'pnpm 的安全等待期校验未通过，本次改动被拒绝。发布时间信息可能缺失，仅等待不一定能解决。请导出日志反馈 / pnpm could not verify the safety wait and refused this change. Publication time may be missing; waiting alone may not help. Export the log for troubleshooting',
     }
   }
   // DSH 0.2.1 enforces the compatibility gate ITSELF, at install time, in the

@@ -550,7 +550,7 @@ function clock(at: string): string {
 export function releaseBlockedMessage(blocker: ReleaseBlocker): string {
   const what = `${blocker.name} ${blocker.version}`
   if (blocker.readyAt === null) {
-    return `要等 ${what} 满安全等待期后才能更新（时间未知）。在那之前，任何插件都更新不了，所以没有开始。 / Updates wait until ${what} has passed the safety wait (time unknown). Until then no plugin can be updated, so nothing was started.`
+    return `无法确认 ${what} 是否已通过安全等待期。发布时间信息可能缺失，更新未开始；仅等待不一定能解决。请导出日志反馈。 / Unable to verify the safety wait for ${what}. Publication time may be missing. The update was not started; waiting alone may not help. Export the log for troubleshooting.`
   }
   const when = clock(blocker.readyAt)
   return `要等 ${what} 满安全等待期（约 ${when}）后才能更新。在那之前，任何插件都更新不了，所以没有开始。 / Updates wait until ${what} has passed the safety wait (about ${when}). Until then no plugin can be updated, so nothing was started.`

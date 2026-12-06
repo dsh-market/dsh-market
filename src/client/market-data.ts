@@ -2252,10 +2252,15 @@ export function hostUpdateBlockedText(blocked: NonNullable<UpdateStatus['hostUpd
     : t('hostUpdateBlockedRequirement').replace('{0}', blocked.version).replace('{1}', blocked.requirement)
 }
 
+/** Whether the blocked update has a known safety-wait end for display. */
+export function profileBlockedEndKnown(blocked: { readyAt: string | null }): boolean {
+  return blocked.readyAt !== null && Number.isFinite(Date.parse(blocked.readyAt))
+}
+
 /**
  * The one plain sentence for "another release in this profile is still inside
- * the safety wait" (#1252): what to wait for, and until when. Says the time is
- * unknown when it is, instead of inventing one.
+ * the safety wait" (#1252): what to wait for, and until when. When no end can
+ * be verified, explain the uncertainty instead of promising that waiting helps (#1363).
  * @param blocked - the blocker the server named.
  * @param t - the locale lookup; `{0}` package, `{1}` version, `{2}` time.
  * @param now - injectable for tests.
