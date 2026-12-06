@@ -24,7 +24,7 @@ import {
   withDeadline,
   type RepairReport,
 } from './pending-updates.ts'
-import { githubShortcut, NPM_NAME_RE } from './sources.ts'
+import { githubRefOfTarget, githubShortcut, NPM_NAME_RE } from './sources.ts'
 import { profileDir, readInstalledManifest, readInstalledVersion, readProfileManifestSnapshot } from './profile.ts'
 import { withIdleProfileAsync } from './pending-checkout-links.ts'
 import { defaultHostRuntimeFacts, hostPeerGate } from './verify.ts'
@@ -178,6 +178,12 @@ export const OFFICIAL_PAGE_HINT = '官方桌面客户端的这个插件操作需
 
 function failure(message: string, exitCode = 1): InstallResult {
   return { exitCode, timedOut: false, stdout: '', stderr: message, cancelled: false }
+}
+
+// No manager operation has started. The update route can report the refusal
+// directly without reinstalling an unchanged package as a rollback.
+function refusedBeforeDispatch(message: string): InstallResult {
+  return { ...failure(message, 127), wroteNothing: true }
 }
 
 /**
@@ -446,6 +452,17 @@ function pinnedGitOrigin(spec: string): string | null {
   else if (/^(?:git\+)?https?:\/\/[^@]+$/i.test(location)) location = location.replace(/^git\+/i, '').replace(/^https?:\/\//i, '')
   else return null
   return location.replace(/\/+$/, '').replace(/\.git$/i, '').replace(/^[^/]+/, host => host.toLowerCase())
+}
+
+// Desktop passes the spec as a single argument to installBundle. Keep a named
+// ref for future updates, while exact rollback continues to require a commit.
+function acceptsDesktopAddTarget(target: string): boolean {
+  if (acceptsManagedAddTarget(target)) return true
+  const source = githubShortcut(target)
+  if (source?.subpath == null) return false
+  const ref = githubRefOfTarget(target)
+  return ref !== null && /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(ref)
+    && target === `github:${source.repo}#${ref}&path:/${source.subpath}`
 }
 
 /** Identify one declared subpackage after the manager reports already-installed. */
@@ -1168,12 +1185,11 @@ export function createOfficialDesktopRuntime(
   const runPlugin: DesktopPluginRuntime['runPlugin'] = (profile, argv) => {
     if (disposed) {
       return Promise.resolve({
-        ...failure('official desktop plugin runtime is disposed', 127),
-        wroteNothing: true,
+        ...refusedBeforeDispatch('official desktop plugin runtime is disposed'),
         runtimeDisposed: true,
       })
     }
-    if (profile !== profileName) return Promise.resolve(failure('refusing to change a different profile', 127))
+    if (profile !== profileName) return Promise.resolve(refusedBeforeDispatch('refusing to change a different profile'))
     // A repair uses the same manager; overlapping the two would race the
     // profile's write lock and the route's single-operation rule.
     if (busy()) return Promise.resolve({ ...failure('another plugin operation is running', 127), busy: true })
@@ -1182,13 +1198,13 @@ export function createOfficialDesktopRuntime(
       || typeof manager.installBundle !== 'function'
       || typeof manager.removeBundle !== 'function'
       || typeof manager.cancelInstall !== 'function') {
-      return Promise.resolve(failure(OFFICIAL_PAGE_HINT, 127))
+      return Promise.resolve(refusedBeforeDispatch(OFFICIAL_PAGE_HINT))
     }
 
     // Market sends pnpm argv. Only operations representable by the official
     // manager are accepted; silently dropping pnpm flags would change intent.
     const [command, target, ...extra] = argv
-    if (extra.length !== 0 || typeof target !== 'string' || !(command === 'add' ? acceptsManagedAddTarget(target) : TARGET_RE.test(target))) {
+    if (extra.length !== 0 || typeof target !== 'string' || !(command === 'add' ? acceptsDesktopAddTarget(target) : TARGET_RE.test(target))) {
       // The market's own options are what usually lands here, and they are
       // spelled with a leading `-` — and they sit in the TARGET slot, because
       // the market writes `add <option> <target>`. The OPERATION is supported
@@ -1196,9 +1212,9 @@ export function createOfficialDesktopRuntime(
       // operation is not supported" is what made #732 read as a broken
       // profile. Name the option and the way out instead.
       const options = argv.slice(1).filter(argument => argument.startsWith('-')).join(' ')
-      return Promise.resolve(failure(options === ''
+      return Promise.resolve(refusedBeforeDispatch(options === ''
         ? 'this desktop operation is not supported by the official plugin manager'
-        : `官方桌面客户端自己执行这次安装，不接受市场附加的参数（${options}），这个选项在它这里用不了。可以改用普通 dsh web 安装，或等这个版本过了新版本等待期再试。 / The official desktop app runs this install itself and takes no options from the market (${options}); that option cannot be used here. Install from plain dsh web, or try again once the release is past the fresh-release wait.`, 127))
+        : `官方桌面客户端自己执行这次安装，不接受市场附加的参数（${options}），这个选项在它这里用不了。可以改用普通 dsh web 安装，或等这个版本过了新版本等待期再试。 / The official desktop app runs this install itself and takes no options from the market (${options}); that option cannot be used here. Install from plain dsh web, or try again once the release is past the fresh-release wait.`))
     }
     const spec = target
     // Only `add` and `remove` map onto the manager. `update` reached here only
@@ -1210,7 +1226,7 @@ export function createOfficialDesktopRuntime(
     // release channel, which is a different operation, so the refusal stays
     // for any caller that asks for something the manager cannot express.
     if (command !== 'add' && command !== 'remove') {
-      return Promise.resolve(failure(OFFICIAL_PAGE_HINT, 127))
+      return Promise.resolve(refusedBeforeDispatch(OFFICIAL_PAGE_HINT))
     }
 
     const requestId = command === 'remove' ? undefined : randomUUID()
