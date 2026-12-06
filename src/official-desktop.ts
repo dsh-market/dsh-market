@@ -24,7 +24,7 @@ import {
   withDeadline,
   type RepairReport,
 } from './pending-updates.ts'
-import { githubShortcut, NPM_NAME_RE } from './sources.ts'
+import { githubRefOfTarget, githubShortcut, NPM_NAME_RE } from './sources.ts'
 import { profileDir, readInstalledManifest, readInstalledVersion, readProfileManifestSnapshot } from './profile.ts'
 import { withIdleProfileAsync } from './pending-checkout-links.ts'
 import { defaultHostRuntimeFacts, hostPeerGate } from './verify.ts'
@@ -446,6 +446,17 @@ function pinnedGitOrigin(spec: string): string | null {
   else if (/^(?:git\+)?https?:\/\/[^@]+$/i.test(location)) location = location.replace(/^git\+/i, '').replace(/^https?:\/\//i, '')
   else return null
   return location.replace(/\/+$/, '').replace(/\.git$/i, '').replace(/^[^/]+/, host => host.toLowerCase())
+}
+
+// Desktop passes the spec as a single argument to installBundle. Keep a named
+// ref for future updates, while exact rollback continues to require a commit.
+function acceptsDesktopAddTarget(target: string): boolean {
+  if (acceptsManagedAddTarget(target)) return true
+  const source = githubShortcut(target)
+  if (source?.subpath == null) return false
+  const ref = githubRefOfTarget(target)
+  return ref !== null && /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(ref)
+    && target === `github:${source.repo}#${ref}&path:/${source.subpath}`
 }
 
 /** Identify one declared subpackage after the manager reports already-installed. */
@@ -1188,7 +1199,7 @@ export function createOfficialDesktopRuntime(
     // Market sends pnpm argv. Only operations representable by the official
     // manager are accepted; silently dropping pnpm flags would change intent.
     const [command, target, ...extra] = argv
-    if (extra.length !== 0 || typeof target !== 'string' || !(command === 'add' ? acceptsManagedAddTarget(target) : TARGET_RE.test(target))) {
+    if (extra.length !== 0 || typeof target !== 'string' || !(command === 'add' ? acceptsDesktopAddTarget(target) : TARGET_RE.test(target))) {
       // The market's own options are what usually lands here, and they are
       // spelled with a leading `-` — and they sit in the TARGET slot, because
       // the market writes `add <option> <target>`. The OPERATION is supported

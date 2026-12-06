@@ -188,12 +188,15 @@ describe('official Electron profile runtime', () => {
     await runtime.dispose()
   })
 
-  it.each([false, true])('reinstalls only an unambiguous GitHub subdirectory (duplicate = %s)', async duplicate => {
+  it.each([
+    ['#path:/plugins/editor', false], ['#path:/plugins/editor', true],
+    ['#release/stable&path:/plugins/editor', false], ['#release/stable&path:/plugins/editor', true],
+  ] as const)('reinstalls %s only when unambiguous (duplicate = %s)', async (fragment, duplicate) => {
     const dir = profile()
-    const target = 'github:o/mono#path:/plugins/editor'
+    const target = `github:o/mono${fragment}`
     const pin = `github:o/mono#${'a'.repeat(40)}&path:/plugins/editor`
     const dependencies = {
-      '@example/editor': pin,
+      '@example/editor': fragment.startsWith('#path:') ? pin : target,
       '@example/other': 'github:o/mono#path:/plugins/other',
       ...(duplicate ? { alias: pin } : {}),
     }
@@ -210,6 +213,18 @@ describe('official Electron profile runtime', () => {
       expect(service.removeBundle.mock.calls.map(([name]) => name)).toEqual(['@example/editor'])
       expect(service.installBundle.mock.calls.map(([spec]) => spec)).toEqual([target, target])
     }
+    await runtime.dispose()
+  })
+
+  it('keeps named subdirectory refs out of exact rollback and rejects ambiguous paths', async () => {
+    const service = manager()
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    expect(runtime.supportsExactRollbackTarget('github:o/r#stable&path:/plugins/editor')).toBe(false)
+    for (const fragment of ['stable&path:/a&path:/b', 'stable&path:/a/../b', 'stable&path:/', 'stable&other&path:/a']) {
+      const result = await runtime.runPlugin('desktop', ['add', `github:o/r#${fragment}`])
+      expect(result.exitCode).not.toBe(0)
+    }
+    expect(service.installBundle).not.toHaveBeenCalled()
     await runtime.dispose()
   })
 
