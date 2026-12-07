@@ -1571,14 +1571,39 @@ export function bundleLayerTargets(
   bundles: Iterable<string>,
   hostDirectory?: string | null,
 ): Set<string> {
-  const targets = new Set<string>()
+  return new Set(bundleLayerTargetOwners(profileDir, bundles, hostDirectory).keys())
+}
+
+/**
+ * The same answer with the NAME OF THE BUNDLE that mounts each package.
+ *
+ * The installed list needs the owner, not just the verdict: pnpm's
+ * auto-install-peers writes a plugin's host peers into the profile as
+ * dependencies (every plugin with a `@deepseek-ai/dsh-client-*` peer does
+ * this), and the bundles the host ships mount those very packages under row
+ * ids of their own (#1367). Such a package is provided by the bundle layer,
+ * not installed by the user, so the market must not offer it a card with
+ * 停用/卸载 — the profile does not decide whether it loads.
+ *
+ * First bundle wins for a shared target: the market only needs one honest
+ * answer to "who provides this", and the boot mounts the first layer that
+ * names it.
+ */
+export function bundleLayerTargetOwners(
+  profileDir: string,
+  bundles: Iterable<string>,
+  hostDirectory?: string | null,
+): Map<string, string> {
+  const owners = new Map<string, string>()
   // Looked up lazily: a profile with no bundle the host provides never pays.
   let host: string | null | undefined = hostDirectory
   for (const bundle of bundles) {
     if (host === undefined) host = findDshInstallDir()
-    for (const name of bundlePatchTargets(bundleDirectory(profileDir, host, bundle))) targets.add(name)
+    for (const name of bundlePatchTargets(bundleDirectory(profileDir, host, bundle))) {
+      if (!owners.has(name)) owners.set(name, bundle)
+    }
   }
-  return targets
+  return owners
 }
 
 /**

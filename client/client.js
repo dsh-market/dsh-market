@@ -829,7 +829,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			heldReleaseNotice: "已安装，但不是最新版：这个 profile 的 minimumReleaseAge 挡住了 {0}，安装的是 {1}。",
 			versionUnverifiedNote: "已安装，但版本没能确认：registry 两次都查不到，这次装的是 {0}。插件页会显示实际版本，可以在那里核对。",
 			versionUnverifiedNoteUnknown: "已安装，但版本没能确认：registry 两次都查不到。插件页会显示实际版本，可以在那里核对。",
-			installedDependencyNote: "另有 {0} 个包是插件带进来的依赖，不是插件，未列在上方。",
+			installedDependencyNote: "另有 {0} 个包没有单独的开关：它们是插件带进来的依赖，或由宿主自带的 bundle 加载。",
 			heldReleaseAction: "仍安装 {0}",
 			ignoreUpdateNotice: "重启前不再提醒",
 			openInHostPage: "在插件页查看",
@@ -1845,7 +1845,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			heldReleaseNotice: "Installed, but not the newest: this profile's minimumReleaseAge held {0} back, so {1} was installed.",
 			versionUnverifiedNote: "Installed, but the version could not be confirmed: both registry lookups failed, so {0} is what pnpm chose. The plugin page shows the version actually on disk.",
 			versionUnverifiedNoteUnknown: "Installed, but the version could not be confirmed: both registry lookups failed. The plugin page shows the version actually on disk.",
-			installedDependencyNote: "{0} more packages came in as dependencies of plugins — they are not plugins, so they are not listed above.",
+			installedDependencyNote: "{0} more packages have no switch of their own: dependencies pulled in by plugins, or fetched in as peers of the host’s own client packages.",
 			heldReleaseAction: "Install {0} anyway",
 			ignoreUpdateNotice: "Don't remind until restart",
 			openInHostPage: "View in Plugins",
@@ -2860,7 +2860,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			heldReleaseNotice: "インストールしましたが、最新版ではありません。この profile の minimumReleaseAge が {0} を保留したため、{1} がインストールされました。",
 			versionUnverifiedNote: "インストールしましたが、バージョンを確認できませんでした。レジストリの照会が 2 回とも失敗したため、pnpm が選んだ {0} が入っています。実際のバージョンはプラグイン画面で確認できます。",
 			versionUnverifiedNoteUnknown: "インストールしましたが、バージョンを確認できませんでした。レジストリの照会が 2 回とも失敗しました。実際のバージョンはプラグイン画面で確認できます。",
-			installedDependencyNote: "ほかに {0} 個のパッケージが、プラグインの依存として取り込まれています。それらはプラグインではないため、上には表示されません。",
+			installedDependencyNote: "ほかに {0} 個のパッケージには個別のオン・オフがありません。プラグインの依存として取り込まれたもの、またはホスト標準の bundle が読み込むものです。",
 			heldReleaseAction: "それでも {0} をインストール",
 			ignoreUpdateNotice: "再起動するまで通知しない",
 			openInHostPage: "プラグインページで見る",
@@ -15742,16 +15742,20 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const reminderUpdatableNames = updatableNames.filter((name) => !quietUpdateSet.has(name) && !installedBlocked(name));
 			const reminderBatchUpdatableNames = batchUpdatableNames.filter((name) => !quietUpdateSet.has(name) && !installedBlocked(name));
 			/**
-			* Installed packages that are not plugins at all: a plain library some
-			* other plugin pulled in — zustand, bufferutil, a peer of ws (#634's
-			* `dependencyOf`, #857). They were rendered as plugin cards with a
-			* working uninstall, which is a real remove path for something a plugin
-			* needs. Out of the list; the count stays visible in one quiet line, so the
-			* list is not silently shorter than package.json.
+			* Installed packages that are not plugins the user installed: a plain
+			* library some other plugin pulled in — zustand, bufferutil, a peer of ws
+			* (#634's `dependencyOf`, #857) — or a package a bundle layer mounts under
+			* its own row id (`hostProvided`, #1367): pnpm's auto-install-peers puts the
+			* host's `@deepseek-ai/dsh-client-*` packages into the profile as
+			* dependencies, and the host's own bundles load them. Both were rendered as
+			* plugin cards with working 停用/卸载 controls, which is a real remove path
+			* for something the profile does not decide whether to load. Out of the
+			* list; the count stays visible in one quiet line, so the list is not
+			* silently shorter than package.json.
 			*/
 			const dependencyOnlyNames = (0, react.useMemo)(() => new Set(Object.keys(installed).filter((name) => {
 				const act = activations[name];
-				return act?.state === "inert" && act.dependencyOf !== void 0;
+				return act?.hostProvided !== void 0 || act?.state === "inert" && act.dependencyOf !== void 0;
 			})), [installed, activations]);
 			const installedOtherCount = Object.keys(installed).filter((name) => name !== selfName && !dependencyOnlyNames.has(name)).length;
 			const ignoreUpdateNotices = (0, react.useCallback)((names) => {
