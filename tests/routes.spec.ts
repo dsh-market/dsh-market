@@ -758,7 +758,11 @@ describe('GET /dsh-market/installed — local repository evidence', () => {
 describe('GET /dsh-market/installed — #1367 host-provided client packages', () => {
   const installedPath = '/dsh-market/installed'
   const hostPackage = '@deepseek-ai/dsh-client-ui-goal'
-  const unownedPackage = '@deepseek-ai/dsh-client-ui-dockkit'
+  const plainPackage = '@deepseek-ai/dsh-client-ui-dockkit'
+
+  function activationOf(res: { body?: unknown }): Record<string, { hostProvided?: string }> {
+    return (jsonBody(res) as { activation: Record<string, { hostProvided?: string }> }).activation
+  }
 
   /** Profile whose dependencies carry the host's own client packages, as pnpm writes them. */
   function writeHostPeerProfile(): void {
@@ -772,15 +776,18 @@ describe('GET /dsh-market/installed — #1367 host-provided client packages', ()
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>
     }
-    for (const name of [hostPackage, unownedPackage]) manifest.dependencies[name] = '^1.0.0'
+    for (const name of [hostPackage, plainPackage]) manifest.dependencies[name] = '^1.0.0'
     writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2))
-    for (const name of [hostPackage, unownedPackage]) {
-      const pkgDir = join(dir, 'node_modules', name)
-      mkdirSync(pkgDir, { recursive: true })
-      writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
-        name, version: '1.0.0', dsh: { client: { inject: [] } },
-      }, null, 2))
-    }
+    const goalDir = join(dir, 'node_modules', hostPackage)
+    mkdirSync(goalDir, { recursive: true })
+    writeFileSync(join(goalDir, 'package.json'), JSON.stringify({
+      name: hostPackage, version: '1.0.0', dsh: { client: { inject: [] } },
+    }, null, 2))
+    const plainDir = join(dir, 'node_modules', plainPackage)
+    mkdirSync(plainDir, { recursive: true })
+    writeFileSync(join(plainDir, 'package.json'), JSON.stringify({
+      name: plainPackage, version: '1.0.0',
+    }, null, 2))
   }
 
   it('names the bundle that mounts a host peer, so the card list can fold it out', async () => {
@@ -796,14 +803,11 @@ describe('GET /dsh-market/installed — #1367 host-provided client packages', ()
 
     const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
     expect(res.status).toBe(200)
-    expect(jsonBody(res).activation).toMatchObject({
-      [hostPackage]: { hostProvided: '@deepseek-ai/dsh-web-app' },
-    })
-    // A host-scope dependency no declared bundle mounts keeps its own card:
-    // ownership is the criterion, not the scope.
-    const activation = (jsonBody(res) as { activation: Record<string, { hostProvided?: string }> }).activation
+    const activation = activationOf(res)
     expect(activation[hostPackage]?.hostProvided).toBe('@deepseek-ai/dsh-web-app')
-    expect(activation[unownedPackage]?.hostProvided).toBeUndefined()
+    // Ownership is the criterion, not the scope: a host-scope package no
+    // bundle mounts or declares keeps its own card.
+    expect(activation[plainPackage]?.hostProvided).toBeUndefined()
   })
 
   it('never marks the market itself, which its own bundle patch names', async () => {
@@ -819,8 +823,26 @@ describe('GET /dsh-market/installed — #1367 host-provided client packages', ()
 
     const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
     expect(res.status).toBe(200)
-    const activation = (jsonBody(res) as { activation: Record<string, { hostProvided?: string }> }).activation
-    expect(activation.dshmarket?.hostProvided).toBeUndefined()
+    expect(activationOf(res).dshmarket?.hostProvided).toBeUndefined()
+  })
+
+  it('never folds out a community bundle the user composed', async () => {
+    // Every community bundle names ITSELF in its own patch, so an owner map
+    // built from the whole `dsh.profile.bundles` list answers "provided by
+    // dsh-loop" for dsh-loop itself — and the card list then drops every
+    // plugin the user installed. Ownership has to mean "the host ships it".
+    writeProfile(['@deepseek-ai/dsh-base', 'dsh-loop', 'dsh-context'])
+    writeBundle('@deepseek-ai/dsh-base', {
+      entries: [{ id: 'base-entry', name: '@deepseek-ai/dsh-base' }],
+    })
+    writeBundle('dsh-loop', { entries: [{ id: 'dsh-loop', name: 'dsh-loop' }] })
+    writeBundle('dsh-context', { entries: [{ id: 'dsh-context', name: 'dsh-context' }] })
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    const activation = activationOf(res)
+    expect(activation['dsh-loop']?.hostProvided).toBeUndefined()
+    expect(activation['dsh-context']?.hostProvided).toBeUndefined()
   })
 })
 

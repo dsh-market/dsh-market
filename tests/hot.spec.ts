@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { load } from 'js-yaml'
-import { hotMount, hotUnmount, listHotMounts, mountClientOnlyDeps, parseSimplePatch, resetHotState, resolveProfileEntry } from '../src/hot.ts'
+import { bundleDeclaredDependencyOwners, hotMount, hotUnmount, listHotMounts, mountClientOnlyDeps, parseSimplePatch, resetHotState, resolveProfileEntry } from '../src/hot.ts'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
 
 // The harness-vendored Include class is not importable in the unit lane;
@@ -432,6 +432,46 @@ describe('mountClientOnlyDeps vs packages the bundle layer already mounts (#1137
       expect(mounted).toContain('dsh-commented-plugin')
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('bundleDeclaredDependencyOwners (#1367)', () => {
+  it('names the bundle that declares a package its patch never mounts', () => {
+    // `dsh-client-ui-dockkit` is a plain dependency of `@deepseek-ai/dsh-web-app`:
+    // no row names it, and the bundle itself lives in the host installation,
+    // so a profile-local owner scan cannot answer "who asked for this". The
+    // installed list then keeps a card reading "installed, not active" for a
+    // library the host needs.
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-'))
+    const host = mkdtempSync(join(tmpdir(), 'dshm-host-'))
+    try {
+      writeFileSync(join(host, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0' }))
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        dependencies: { '@deepseek-ai/dsh-client-ui-dockkit': '^1.0.0' },
+        dsh: { profile: { bundles: ['@deepseek-ai/dsh-web-app'] } },
+      }))
+      // Only the host holds the bundle, as a plain `dsh web` profile does.
+      const root = join(host, 'node_modules', '@deepseek-ai', 'dsh-web-app')
+      mkdirSync(root, { recursive: true })
+      writeFileSync(join(root, 'package.json'), JSON.stringify({
+        name: '@deepseek-ai/dsh-web-app',
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        dependencies: { '@deepseek-ai/dsh-client-ui-dockkit': '^1.0.0' },
+      }))
+      writeFileSync(join(root, 'cordis.patch.yml'),
+        "- insert:\n    - id: web-app\n      name: '@deepseek-ai/dsh-web-app'\n")
+
+      const owners = bundleDeclaredDependencyOwners(dir, ['@deepseek-ai/dsh-web-app'], host)
+      expect(owners.get('@deepseek-ai/dsh-client-ui-dockkit')).toBe('@deepseek-ai/dsh-web-app')
+      // A bundle that depends on itself is not its own owner; the profile
+      // composed it, so it stays the user's to toggle.
+      expect(owners.get('@deepseek-ai/dsh-web-app')).toBeUndefined()
+      // Nothing to read means nothing hidden: the old behaviour stands.
+      expect(bundleDeclaredDependencyOwners(dir, ['@deepseek-ai/dsh-web-app'], null).size).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(host, { recursive: true, force: true })
     }
   })
 })

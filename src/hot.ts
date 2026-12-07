@@ -1607,6 +1607,55 @@ export function bundleLayerTargetOwners(
 }
 
 /**
+ * The packages a bundle DECLARES as its own dependency or peer, mapped to
+ * that bundle.
+ *
+ * The sibling of `bundleLayerTargetOwners`, for the packages a bundle patch
+ * never names: `@deepseek-ai/dsh-client-ui-dockkit` is a plain dependency of
+ * `@deepseek-ai/dsh-web-app`, so no row mounts it and the owner map misses
+ * it — the installed list then keeps a card that reads "installed, not
+ * active" for a library the host needs (#1367). Ownership, not scope, is the
+ * criterion either way: only the in-box bundles are ever passed here, so a
+ * community plugin's own dependencies stay the user's business.
+ *
+ * First bundle wins, same as by-name ownership.
+ */
+export function bundleDeclaredDependencyOwners(
+  profileDir: string,
+  bundles: Iterable<string>,
+  hostDirectory?: string | null,
+): Map<string, string> {
+  const owners = new Map<string, string>()
+  // Looked up lazily: a profile with no bundle the host provides never pays.
+  let host: string | null | undefined = hostDirectory
+  for (const bundle of bundles) {
+    if (host === undefined) host = findDshInstallDir()
+    let manifest: {
+      dependencies?: unknown
+      optionalDependencies?: unknown
+      peerDependencies?: unknown
+    }
+    try {
+      manifest = JSON.parse(
+        readFileSync(join(bundleDirectory(profileDir, host, bundle), 'package.json'), 'utf8'),
+      ) as typeof manifest
+    } catch {
+      // Unreadable bundle: contributes nothing, which keeps the card rather
+      // than hiding a package on a guess.
+      continue
+    }
+    for (const field of [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies]) {
+      if (typeof field !== 'object' || field === null) continue
+      for (const name of Object.keys(field as Record<string, unknown>)) {
+        if (name === bundle || owners.has(name)) continue
+        owners.set(name, bundle)
+      }
+    }
+  }
+  return owners
+}
+
+/**
  * Where the boot reads one bundle from (#1137).
  *
  * The official bundles — `@deepseek-ai/dsh-web-app` and its siblings — ship
