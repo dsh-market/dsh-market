@@ -27,7 +27,7 @@ import { setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
 import {
-  buildEnvFromUnknown, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
+  buildEnvFromUnknown, bundleDeclaredDependencyOwners, bundleLayerTargetOwners, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
   MAX_BLOCKED, MAX_BLOCKED_NAME, MAX_FAVORITES, MAX_NOTE, MAX_UPDATE_EXEMPT,
   mountClientOnlyDeps, purgeMarketState, readMarketState, recordInstalled, recordUpdated, writeMarketState,
   type BrokenReason, type MarketState,
@@ -4890,7 +4890,7 @@ export function mountMarketRoutes(
         // the dsh CLI) that state.json never sees.
         const patch = readUserPatchState(userPatchPath)
         const patchFlags = packagePatchFlags(host, activeProfileDir, Object.keys(installed), patch)
-        const activation: Record<string, ReturnType<typeof verifyActivation>> = {}
+        const activation: Record<string, ReturnType<typeof verifyActivation> & { hostProvided?: string }> = {}
         const live = liveNames()
         // Read once for the whole list: a per-package answer would re-read
         // every other package's manifest.
@@ -4918,6 +4918,32 @@ export function mountMarketRoutes(
         // says so (#696). Reported as off, unless it is live right now — a
         // hot mount from this session still runs until the next restart.
         const unbundled = unbundledPackages(Object.keys(installed), installedManifests, live)
+        // Where the bundles the HOST ships mount a package by name.
+        // pnpm's auto-install-peers writes a plugin's host peers into the
+        // profile as dependencies — every plugin with a
+        // `@deepseek-ai/dsh-client-*` peer pulls those in — and the bundles the
+        // host ships mount the very same packages under row ids of their own
+        // (#1367). Such a package is the bundle layer's, not the user's: a
+        // card here offers 停用/卸载 for something the profile does not decide
+        // whether to load, and the boot deliberately mounts no client-only
+        // shim over it (#1137). Fold it out with the libraries instead.
+        //
+        // Only the in-box bundles may claim a package: every community bundle
+        // mounts ITSELF by name in its own patch, so scanning the whole
+        // `dsh.profile.bundles` list would mark each user plugin as provided by
+        // itself and fold all of them out of the list. `profileBundleSet` is
+        // the second belt for that: a package the user composed as a bundle is
+        // never "host provided", whatever a layer's rows say.
+        const profileBundles = readProfileBundles(activeProfileDir)
+        const profileBundleSet = new Set(profileBundles)
+        const hostBundles = profileBundles.filter(bundle => INBOX_BUNDLES.has(bundle))
+        const hostBundleOwners = bundleLayerTargetOwners(activeProfileDir, hostBundles)
+        // A package those bundles DECLARE rather than mount — `dsh-client-ui-dockkit`
+        // is a plain dependency of `@deepseek-ai/dsh-web-app`, so no row names it
+        // and the owner map above misses it, leaving a card that reads
+        // "installed, not active" for a library the host itself needs (#1367).
+        // Same answer, second source: who declares it.
+        const hostBundleDependencies = bundleDeclaredDependencyOwners(activeProfileDir, hostBundles)
         for (const name of Object.keys(installed)) {
           const manifest = installedManifests.get(name) as { dsh?: { kind?: unknown; bundle?: unknown; client?: unknown } } | null | undefined
           const result = activationAfterReplace(
@@ -4937,11 +4963,20 @@ export function mountMarketRoutes(
           // The dsh surface is what keeps a real plugin out of this: `inert`
           // also covers a plugin that simply is not wired into the running
           // composition, and one plugin depending on another is ordinary.
-          const owner = dependencyOwners[name]
+          const owner = dependencyOwners[name] ?? hostBundleDependencies.get(name)
           activation[name] = result.state === 'inert'
             && owner !== undefined && !declaresDshSurface(name)
             ? { ...result, dependencyOf: owner }
             : result
+          // Named separately from `dependencyOf` (#634): that one answers "a
+          // plugin here pulled this in", this one "the bundle layer mounts it
+          // under a row id of its own". Both fold out of the card list, but a
+          // live bundle-mounted package is not a library and must not borrow
+          // the library's wording.
+          const hostBundle = profileBundleSet.has(name) ? undefined : hostBundleOwners.get(name)
+          if (hostBundle !== undefined && activation[name].dependencyOf === undefined && !SELF_NAMES.has(name)) {
+            activation[name] = { ...activation[name], hostProvided: hostBundle }
+          }
         }
         const diagnostics = diagnosePackageManifests([...installedManifests].map(([packageName, manifest]) => ({
           packageName,

@@ -59,6 +59,11 @@ const PROTECTED_MODULE_PATTERNS = [
   /^@deepseek-ai\/dsh-client-hmr$/u,
   /^@deepseek-ai\/dsh-client-runtime$/u,
   /^@deepseek-ai\/dsh-client-locale$/u,
+  // The host's own client UI packages: `@deepseek-ai/dsh-web-app` mounts them
+  // by name, so a disable row here turns the GUI itself off — and pnpm's
+  // auto-install-peers puts them in the profile, which is what made them look
+  // like plugins at all (#1367). Same tier as `dsh-client-locale` above.
+  /^@deepseek-ai\/dsh-client-ui-/u,
   /^@deepseek-ai\/dsh-client-web/u,
   /^@deepseek-ai\/dsh-web-frontend$/u,
   /^@deepseek-ai\/dsh-web-app$/u,

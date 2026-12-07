@@ -1024,7 +1024,14 @@ describe('isProtectedModule', () => {
     expect(isProtectedModule('@deepseek-ai/dsh-host-webserver')).toBe(true)
     expect(isProtectedModule('@deepseek-ai/dsh-client-runtime')).toBe(true)
     expect(isProtectedModule('@deepseek-ai/dsh-web-app')).toBe(true)
+    // The host's own client UI packages are mounted by name from
+    // `dsh-web-app`'s patch: a disable row turns the GUI itself off, and
+    // pnpm's auto-install-peers is what puts them in the profile at all
+    // (#1367). Same tier as `dsh-client-locale`.
+    expect(isProtectedModule('@deepseek-ai/dsh-client-ui-goal')).toBe(true)
+    expect(isProtectedModule('@deepseek-ai/dsh-client-ui-dockkit')).toBe(true)
     expect(isProtectedModule('dsh-loop')).toBe(false)
+    expect(isProtectedModule('@community/dsh-client-ui-thing')).toBe(false)
     expect(isProtectedModule(undefined)).toBe(false)
   })
 })

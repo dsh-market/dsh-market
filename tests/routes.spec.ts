@@ -755,6 +755,97 @@ describe('GET /dsh-market/installed — local repository evidence', () => {
   })
 })
 
+describe('GET /dsh-market/installed — #1367 host-provided client packages', () => {
+  const installedPath = '/dsh-market/installed'
+  const hostPackage = '@deepseek-ai/dsh-client-ui-goal'
+  const plainPackage = '@deepseek-ai/dsh-client-ui-dockkit'
+
+  function activationOf(res: { body?: unknown }): Record<string, { hostProvided?: string }> {
+    return (jsonBody(res) as { activation: Record<string, { hostProvided?: string }> }).activation
+  }
+
+  /** Profile whose dependencies carry the host's own client packages, as pnpm writes them. */
+  function writeHostPeerProfile(): void {
+    writeProfile(['@deepseek-ai/dsh-web-app'])
+    writeBundle('@deepseek-ai/dsh-web-app', {
+      entries: [
+        { id: 'web-app-entry', name: '@deepseek-ai/dsh-web-app' },
+        { id: 'goal', name: hostPackage },
+      ],
+    })
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>
+    }
+    for (const name of [hostPackage, plainPackage]) manifest.dependencies[name] = '^1.0.0'
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2))
+    const goalDir = join(dir, 'node_modules', hostPackage)
+    mkdirSync(goalDir, { recursive: true })
+    writeFileSync(join(goalDir, 'package.json'), JSON.stringify({
+      name: hostPackage, version: '1.0.0', dsh: { client: { inject: [] } },
+    }, null, 2))
+    const plainDir = join(dir, 'node_modules', plainPackage)
+    mkdirSync(plainDir, { recursive: true })
+    writeFileSync(join(plainDir, 'package.json'), JSON.stringify({
+      name: plainPackage, version: '1.0.0',
+    }, null, 2))
+  }
+
+  it('names the bundle that mounts a host peer, so the card list can fold it out', async () => {
+    // Every plugin with a `@deepseek-ai/dsh-client-*` peer makes pnpm write the
+    // host's own client packages into the profile. The host's web-app bundle
+    // mounts those same packages under its own row ids, so they are not the
+    // user's plugins: a card for one offers 停用/卸载 for something the profile
+    // does not decide whether to load (the boot mounts no shim over it either,
+    // #1137). The flag is set from bundle ownership, so it holds for the live
+    // state these read as on a running host as well as for the inert one a
+    // test host produces.
+    writeHostPeerProfile()
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    const activation = activationOf(res)
+    expect(activation[hostPackage]?.hostProvided).toBe('@deepseek-ai/dsh-web-app')
+    // Ownership is the criterion, not the scope: a host-scope package no
+    // bundle mounts or declares keeps its own card.
+    expect(activation[plainPackage]?.hostProvided).toBeUndefined()
+  })
+
+  it('never marks the market itself, which its own bundle patch names', async () => {
+    writeStandardProfile()
+    writeBundle('dshmarket', { entries: [{ id: 'market', name: 'dshmarket' }] })
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>
+      dsh: { profile: { bundles: string[] } }
+    }
+    manifest.dependencies.dshmarket = '^1.0.0'
+    manifest.dsh.profile.bundles = [...manifest.dsh.profile.bundles, 'dshmarket']
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2))
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    expect(activationOf(res).dshmarket?.hostProvided).toBeUndefined()
+  })
+
+  it('never folds out a community bundle the user composed', async () => {
+    // Every community bundle names ITSELF in its own patch, so an owner map
+    // built from the whole `dsh.profile.bundles` list answers "provided by
+    // dsh-loop" for dsh-loop itself — and the card list then drops every
+    // plugin the user installed. Ownership has to mean "the host ships it".
+    writeProfile(['@deepseek-ai/dsh-base', 'dsh-loop', 'dsh-context'])
+    writeBundle('@deepseek-ai/dsh-base', {
+      entries: [{ id: 'base-entry', name: '@deepseek-ai/dsh-base' }],
+    })
+    writeBundle('dsh-loop', { entries: [{ id: 'dsh-loop', name: 'dsh-loop' }] })
+    writeBundle('dsh-context', { entries: [{ id: 'dsh-context', name: 'dsh-context' }] })
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    const activation = activationOf(res)
+    expect(activation['dsh-loop']?.hostProvided).toBeUndefined()
+    expect(activation['dsh-context']?.hostProvided).toBeUndefined()
+  })
+})
+
 describe('GET /dsh-market/installed — #1147 local description', () => {
   const installedPath = '/dsh-market/installed'
 

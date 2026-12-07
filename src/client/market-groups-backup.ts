@@ -479,17 +479,21 @@ export function useMarketGroupsBackup(c: MarketGroupsBackupIn) {
   // → Plugin configuration), not as a row here — listing it in both places
   // read as two different controls for the same thing.
   /**
-   * Installed packages that are not plugins at all: a plain library some
-   * other plugin pulled in — zustand, bufferutil, a peer of ws (#634's
-   * `dependencyOf`, #857). They were rendered as plugin cards with a
-   * working uninstall, which is a real remove path for something a plugin
-   * needs. Out of the list; the count stays visible in one quiet line, so the
-   * list is not silently shorter than package.json.
+   * Installed packages that are not plugins the user installed: a plain
+   * library some other plugin pulled in — zustand, bufferutil, a peer of ws
+   * (#634's `dependencyOf`, #857) — or a package a bundle layer mounts under
+   * its own row id (`hostProvided`, #1367): pnpm's auto-install-peers puts the
+   * host's `@deepseek-ai/dsh-client-*` packages into the profile as
+   * dependencies, and the host's own bundles load them. Both were rendered as
+   * plugin cards with working 停用/卸载 controls, which is a real remove path
+   * for something the profile does not decide whether to load. Out of the
+   * list; the count stays visible in one quiet line, so the list is not
+   * silently shorter than package.json.
    */
   const dependencyOnlyNames = useMemo(
     () => new Set(Object.keys(installed).filter(name => {
       const act = activations[name]
-      return act?.state === 'inert' && act.dependencyOf !== undefined
+      return act?.hostProvided !== undefined || (act?.state === 'inert' && act.dependencyOf !== undefined)
     })),
     [installed, activations],
   )

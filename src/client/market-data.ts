@@ -489,6 +489,8 @@ export interface ActivationInfo {
   hot: boolean
   /** Set when this package is a library another installed plugin pulled in (#634). */
   dependencyOf?: string
+  /** The bundle that mounts this package by name — host-provided, not the profile's call (#1367). */
+  hostProvided?: string
   /** Loaded by the user's own setup, which the market cannot see (#813). */
   loadedByProfile?: true
   /** Explicit dsh.kind library, without a plugin surface. */
