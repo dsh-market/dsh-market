@@ -16,6 +16,7 @@ import {
   isInstalled,
   localizeBilingualList,
   profileBlockedText,
+  profileBlockedEndKnown,
   offeredUpdateVersion,
   hostUpdateBlockedText,
 } from './market-data.ts'
@@ -858,8 +859,8 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                             ? (
                                 <Tooltip label={profileBlockedText(status.profileBlocked, t)} side="top" delayMs={HOVER_TIP_DELAY_MS} portal maxWidth={280}>
                                   <span className={css.irowTrailingHint}>
-                                    <IconClock size={12} />
-                                    {t('profileBlockedBeside')}
+                                    {profileBlockedEndKnown(status.profileBlocked) && <IconClock size={12} />}
+                                    {t(profileBlockedEndKnown(status.profileBlocked) ? 'profileBlockedBeside' : 'profileBlockedBesideUnknown')}
                                   </span>
                                 </Tooltip>
                               )

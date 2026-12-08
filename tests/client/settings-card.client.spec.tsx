@@ -782,6 +782,20 @@ describe('SettingsCard — market release waiting status (#1254)', () => {
     expect(screen.queryByRole('button', { name: en.setSelfUpdate })).toBeNull()
   })
 
+  it('distinguishes a blocked verification from a pending new version (#1363)', async () => {
+    stubFetch({
+      updateStatus: {
+        updateAvailable: false, latest: '1.73.22',
+        profileBlocked: { name: 'dsh-mobile-plugin', version: '0.5.71', readyAt: null },
+      },
+    })
+    await open()
+    expect(await screen.findByText('Update blocked')).toBeTruthy()
+    expect(screen.getByText(/Publication time or the safety-wait duration could not be verified.*Export the log/)).toBeTruthy()
+    expect(screen.queryByText('New version pending')).toBeNull()
+    expect(screen.queryByRole('button', { name: en.setSelfUpdate })).toBeNull()
+  })
+
   it('names both versions and submits the eligible update target', async () => {
     stubFetch({
       updateStatus: {

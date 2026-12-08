@@ -873,7 +873,7 @@ function marketOverlayResult(run: InstallResult, spec: string, name: string, wan
     return {
       application: 'failed',
       error: {
-        message: '这个版本还在新版本等待期内，现在装不了。等过了等待期再点一次更新。 / this version is still inside the fresh-release wait, so it cannot be installed yet. Try the update again after the wait.',
+        message: classified.message,
       },
       packageResult: { exitCode: run.exitCode || 1, output },
     }

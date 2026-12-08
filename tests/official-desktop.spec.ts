@@ -539,7 +539,29 @@ describe('official Electron profile runtime', () => {
     try {
       const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
       expect(result.exitCode).not.toBe(0)
-      expect(result.stderr).toMatch(/等待期|fresh-release wait/)
+      expect(result.stderr).toContain('发布时间信息可能缺失')
+      expect(result.stderr).toContain('waiting alone may not help')
+      expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.36')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('reports a genuine fresh-release wait on the market overlay (#1363)', async () => {
+    const dir = profile()
+    installed(dir, 'dshmarket', '1.66.36')
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({ application: 'failed', error: { code: 'already-installed' } })
+    const output = '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n  dshmarket@1.66.48 was published at ' + new Date().toISOString() + ', within the minimumReleaseAge cutoff'
+    const runtime = createOfficialDesktopRuntime(
+      () => service, 'desktop', dir,
+      hostPnpmThatAdds(dir, `process.stderr.write(${JSON.stringify(output)}); process.exit(1)`),
+    )
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
+      expect(result.exitCode).not.toBe(0)
+      expect(result.stderr).toContain('还在新版本等待期内')
+      expect(result.stderr).not.toContain('发布时间信息可能缺失')
       expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.36')
     } finally {
       await runtime.dispose()

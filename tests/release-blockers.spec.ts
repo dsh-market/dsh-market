@@ -60,6 +60,21 @@ describe('parseReleaseAgeBlockers (#1252)', () => {
     ])
   })
 
+  it.each([
+    'undefined, within the minimumReleaseAge cutoff (2026-11-18T04:56:47.000Z)',
+    '2026-02-30T04:56:47.000Z, within the minimumReleaseAge cutoff',
+  ])('records invalid publication evidence as unknown (#1363): %s', suffix => {
+    const output = [
+      '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:',
+      `  dsh-mobile-plugin@0.5.71 was published at ${suffix}`,
+    ].join('\n')
+    const blockers = parseReleaseAgeBlockers(output, DAY, now)
+    expect(blockers).toEqual([
+      { name: 'dsh-mobile-plugin', version: '0.5.71', publishedAt: null, readyAt: null },
+    ])
+    expect(releaseBlockedMessage(blockers[0]!)).toContain('发布时间信息可能缺失')
+  })
+
   it('keeps the end unknown when the profile window cannot be read', () => {
     expect(parseReleaseAgeBlockers(REPORTED, null, now)[0]).toMatchObject({
       publishedAt: '2026-11-18T04:56:47.000Z', readyAt: null,
@@ -143,11 +158,19 @@ describe('the words (#1252)', () => {
     expect(en).toMatch(/dsh-mobile-plugin 0\.5\.71 has passed the safety wait \(about \d\d-\d\d \d\d:\d\d\)/)
   })
 
-  it('says the time is unknown when it is', () => {
+  it('does not blame missing publication time when the end alone is unknown (#1363)', () => {
+    const message = releaseBlockedMessage({ name: 'dsh-mobile-plugin', version: '0.5.71', publishedAt: '2026-11-19T04:56:47.000Z', readyAt: null })
+    expect(message).toContain('发布时间已知')
+    expect(message).not.toContain('发布时间信息可能缺失')
+    expect(message).toContain('请导出日志反馈')
+  })
+
+  it('explains an unverified safety wait without promising a date (#1363)', () => {
     const message = releaseBlockedMessage({ name: 'dsh-mobile-plugin', version: '0.5.71', publishedAt: null, readyAt: null })
-    expect(message).toContain('时间未知')
-    expect(message).toContain('time unknown')
-    expect(message).not.toMatch(/约 \d/)
+    expect(message).toContain('dsh-mobile-plugin 0.5.71')
+    expect(message).toContain('发布时间信息可能缺失')
+    expect(message).toContain('waiting alone may not help')
+    expect(message).not.toMatch(/约 \d|Updates wait until/)
   })
 })
 

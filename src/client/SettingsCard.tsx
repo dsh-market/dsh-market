@@ -38,7 +38,7 @@ import type { ReactElement } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { IconChevronDownOutline14, IconLoadingOutline16 } from './icons.ts'
 import css from './Market.module.css'
-import { api, applyGithubRouting, marketHeldVersionText, profileBlockedText } from './market-data.ts'
+import { api, applyGithubRouting, marketHeldVersionText, profileBlockedText, profileBlockedEndKnown } from './market-data.ts'
 import type { MarketLocaleStore, MarketStatus, Translate, UpdateStatus } from './market-data.ts'
 import { useUpdateNotifications, refreshUpdateNotifications } from './update-notifications.ts'
 import { CatalogsPanel, catalogsVisible, readCatalogs } from './CatalogsPanel.tsx'
@@ -742,8 +742,9 @@ export function SettingsCard({ t, locale, onRemoved, sidebar, entries }: Setting
               ? `${t('setChannelSwitch')} ${update.channelSwitch}`
               : checkFailed ? t('updateChecksFailed')
                 : pluginListChanged ? t('updateChecksChanged')
-                  : update?.profileBlocked != null || heldVersionText !== null ? t('setSelfUpdateWaiting')
-                    : update === null ? t('updateChecksPending') : t('setSelfUpToDate'),
+                  : update?.profileBlocked != null && !profileBlockedEndKnown(update.profileBlocked) ? t('profileBlockedBesideUnknown')
+                    : update?.profileBlocked != null || heldVersionText !== null ? t('setSelfUpdateWaiting')
+                      : update === null ? t('updateChecksPending') : t('setSelfUpToDate'),
           phase === 'updated'
             ? t('setSelfUpdatedHint')
             : update?.channelSwitch != null
