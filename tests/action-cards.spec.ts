@@ -203,14 +203,20 @@ describe('native Action Cards (dsh_market_install_plugin)', () => {
     dispose()
   })
 
-  it('registers optional skillProvider when host provides skills.registerProvider and disposes cleanly', () => {
+  it('registers optional skillProvider with full dsh-skill candidate & content definition (#1375) and disposes cleanly', async () => {
     const disposeCard = vi.fn()
     const disposeSkill = vi.fn()
     const skillProviderObj = { id: 'market-skill-provider' }
+    let capturedCandidate: unknown
+    let capturedGet: ((listed?: unknown) => Promise<unknown>) | undefined
     const service: ActionCardsServiceLike = {
       register: vi.fn(() => disposeCard),
       record: vi.fn(),
-      skillProvider: vi.fn(() => skillProviderObj),
+      skillProvider: vi.fn((candidate, get) => {
+        capturedCandidate = candidate
+        capturedGet = get as (listed?: unknown) => Promise<unknown>
+        return skillProviderObj
+      }),
     }
     const skills = { registerProvider: vi.fn(() => disposeSkill) }
 
@@ -220,6 +226,36 @@ describe('native Action Cards (dsh_market_install_plugin)', () => {
     })
     expect(service.skillProvider).toHaveBeenCalledTimes(1)
     expect(skills.registerProvider).toHaveBeenCalledWith(skillProviderObj)
+
+    // Must satisfy `@deepseek-ai/dsh-skill`'s `validateCandidate` contract:
+    // kebab-case name, non-empty description, invocation booleans, string
+    // source & provider, finite numeric rank, and locator.
+    expect(capturedCandidate).toEqual({
+      name: 'dsh-market-install-card',
+      description: expect.any(String),
+      invocation: { modelInvocable: true, userInvocable: false },
+      provider: 'dsh-market',
+      source: 'bundled',
+      rank: 600,
+      locator: null,
+    })
+    expect((capturedCandidate as { name: string }).name).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    expect((capturedCandidate as { description: string }).description.length).toBeGreaterThan(0)
+
+    // Must satisfy `@deepseek-ai/dsh-skill`'s `validateDefinition` contract:
+    // carries `content` (string, not `body`) and omits `rank` / `locator`.
+    const definition = await capturedGet!(capturedCandidate) as Record<string, unknown>
+    expect(definition).toMatchObject({
+      name: 'dsh-market-install-card',
+      description: (capturedCandidate as { description: string }).description,
+      invocation: { modelInvocable: true, userInvocable: false },
+      provider: 'dsh-market',
+      source: 'bundled',
+      content: expect.stringContaining(MARKET_INSTALL_ACTION),
+    })
+    expect(definition).not.toHaveProperty('body')
+    expect(definition).not.toHaveProperty('rank')
+    expect(definition).not.toHaveProperty('locator')
 
     dispose()
     expect(disposeCard).toHaveBeenCalledTimes(1)

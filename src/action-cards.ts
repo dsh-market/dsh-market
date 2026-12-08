@@ -67,12 +67,37 @@ export interface ActionCardKindLike<Details> {
   ): Promise<ActionCardResultLike>
 }
 
+export interface ActionCardSkillCandidateLike {
+  readonly name: string
+  readonly description: string
+  readonly invocation: {
+    readonly modelInvocable: boolean
+    readonly userInvocable: boolean
+  }
+  readonly provider: string
+  readonly source: string
+  readonly rank: number
+  readonly locator: unknown
+}
+
+export interface ActionCardSkillDefinitionLike {
+  readonly name: string
+  readonly description: string
+  readonly invocation: {
+    readonly modelInvocable: boolean
+    readonly userInvocable: boolean
+  }
+  readonly provider: string
+  readonly source: string
+  readonly content: string
+}
+
 export interface ActionCardsServiceLike {
   register<Details>(kind: ActionCardKindLike<Details>): () => void
   record(agent: unknown, decision: ActionCardDecisionLike): void
   skillProvider?(
-    candidate: { readonly name: string; readonly description: string },
-    get: () => Promise<{ readonly name: string; readonly description: string; readonly body: string }>,
+    candidate: ActionCardSkillCandidateLike,
+    get: (listed?: ActionCardSkillCandidateLike) => Promise<ActionCardSkillDefinitionLike>,
   ): unknown
 }
 
@@ -147,9 +172,17 @@ function truncateBilingualError(message: string, maxPerSide = 220): string {
   return `${zh}${sep}${en}`
 }
 
-const SKILL_CANDIDATE = {
+/** Matches `BUNDLED_SKILL_RANK` in `@deepseek-ai/dsh-skill` (packaged skill providers). */
+const BUNDLED_SKILL_RANK = 600
+
+export const MARKET_ACTION_CARD_SKILL_CANDIDATE: ActionCardSkillCandidateLike = {
   name: 'dsh-market-install-card',
   description: 'Offer a clickable community plugin install card below an answer when recommending a plugin from dsh-market.',
+  invocation: { modelInvocable: true, userInvocable: false },
+  provider: 'dsh-market',
+  source: 'bundled',
+  rank: BUNDLED_SKILL_RANK,
+  locator: null,
 }
 
 const SKILL_BODY = [
@@ -319,10 +352,14 @@ export function registerMarketActionCardSkill(
     return () => {}
   }
   try {
-    const providerFactory = actionCards.skillProvider(SKILL_CANDIDATE, async () => ({
-      ...SKILL_CANDIDATE,
-      body: SKILL_BODY,
-    }))
+    const providerFactory = actionCards.skillProvider(MARKET_ACTION_CARD_SKILL_CANDIDATE, async (listed) => {
+      const source = listed ?? MARKET_ACTION_CARD_SKILL_CANDIDATE
+      const { rank: _rank, locator: _locator, ...summary } = source
+      return {
+        ...summary,
+        content: SKILL_BODY,
+      }
+    })
     const dispose = skills.registerProvider(providerFactory)
     return typeof dispose === 'function' ? dispose : () => {}
   } catch (error) {
