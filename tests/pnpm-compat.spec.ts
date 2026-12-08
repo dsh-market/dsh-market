@@ -750,6 +750,11 @@ The lockfile contains entries that the active policies reject.`)
     // callers act on `pkg` (the #289 peer retry, the #65 ghost-entry advice).
     expect(failed?.pkg).toBeUndefined()
     expect(failed?.message).toContain('dshmarket@1.47.0')
+    // #1373: require an executable `--frozen-lockfile` verification instead of
+    // claiming `--fix-lockfile` always fails on pnpm 12.x.
+    expect(failed?.message).toContain('--frozen-lockfile')
+    expect(failed?.message).not.toContain('在 12.x 上它修不好')
+    expect(failed?.message).not.toContain('on 12.x it does not repair')
     expect(failed?.message).toContain('不要删掉整个 pnpm-lock.yaml')
   })
 
