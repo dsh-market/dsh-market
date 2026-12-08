@@ -6,8 +6,9 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  bucketOf, clearSettled, drop, enqueue, isSettled, needsUser, patch,
-  queuePosition, recordForUrl, restoreSettled, serializeSettled, SETTLED_LIMIT, sortForPanel, summarize,
+  bucketOf, clearSettled, drop, enqueue, isSettled, needsUser, patch, pruneSettled,
+  queuePosition, recordForUrl, restoreSettled, serializeSettled,
+  SETTLED_ATTENTION_TTL_MS, SETTLED_DONE_TTL_MS, SETTLED_LIMIT, sortForPanel, summarize,
 } from '../src/client/operations.ts'
 import type { OperationRecord, OperationState } from '../src/client/operations.ts'
 
@@ -285,5 +286,44 @@ describe('Host-owned drain rows (#411)', () => {
       state: 'done',
       hostOperationId: 'boot-1-drain-1',
     }])).toEqual([])
+  })
+})
+
+describe('settled history lifecycle (#1372)', () => {
+  const now = 1_750_000_000_000
+
+  it('clears done rows from a previous host boot while keeping same-boot done and actionable rows', () => {
+    const stored = serializeSettled([
+      rec('old-done', 'done', { boot: 'boot-1', settledAt: now - 1000 }),
+      rec('old-fail', 'failed', { boot: 'boot-1', settledAt: now - 1000, reason: 'blocked', blockedBuilds: ['esbuild'] }),
+      rec('old-warn', 'warned', { boot: 'boot-1', settledAt: now - 1000, reason: 'held' }),
+      rec('cur-done', 'done', { boot: 'boot-2', settledAt: now - 1000 }),
+    ])
+    expect(restoreSettled(stored, { boot: 'boot-2', now }).map(row => row.id))
+      .toEqual(['old-fail', 'old-warn', 'cur-done'])
+  })
+
+  it('expires done rows after SETTLED_DONE_TTL_MS and actionable rows after SETTLED_ATTENTION_TTL_MS', () => {
+    const list = [
+      rec('fresh-done', 'done', { boot: 'boot-1', settledAt: now - SETTLED_DONE_TTL_MS + 1000 }),
+      rec('stale-done', 'done', { boot: 'boot-1', settledAt: now - SETTLED_DONE_TTL_MS - 1 }),
+      rec('fresh-fail', 'failed', { boot: 'boot-1', settledAt: now - SETTLED_ATTENTION_TTL_MS + 1000, reason: 'oops' }),
+      rec('stale-fail', 'failed', { boot: 'boot-1', settledAt: now - SETTLED_ATTENTION_TTL_MS - 1, reason: 'ancient' }),
+      rec('stale-warn', 'warned', { boot: 'boot-1', settledAt: now - SETTLED_ATTENTION_TTL_MS - 1, reason: 'ancient' }),
+      rec('in-flight', 'running'),
+    ]
+    expect(pruneSettled(list, { boot: 'boot-1', now }).map(row => row.id))
+      .toEqual(['fresh-done', 'fresh-fail', 'in-flight'])
+  })
+
+  it('stamps boot and settledAt when serializeSettled receives options without overwriting existing stamps', () => {
+    const stamped = serializeSettled([
+      rec('a', 'done'),
+      rec('b', 'done', { boot: 'boot-old', settledAt: 1000 }),
+    ], { boot: 'boot-now', now })
+    expect(stamped).toEqual([
+      { id: 'a', kind: 'install', name: 'a', state: 'done', boot: 'boot-now', settledAt: now },
+      { id: 'b', kind: 'install', name: 'b', state: 'done', boot: 'boot-old', settledAt: 1000 },
+    ])
   })
 })

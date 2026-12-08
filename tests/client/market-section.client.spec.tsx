@@ -5119,6 +5119,46 @@ describe('MarketSection (jsdom)', () => {
       fireEvent.click(within(panel as HTMLElement).getByRole('button', { name: en.opClear }))
       await waitFor(() => expect(localStorage.getItem('dshm-settled-v1')).toBeNull())
     })
+
+    it('drops prior-boot done rows automatically once the host restarts while keeping actionable failures (#1372)', async () => {
+      const now = Date.now()
+      localStorage.setItem('dshm-settled-v1', JSON.stringify([
+        { id: 'op-old-done', kind: 'install', name: 'dsh-old-done', state: 'done', boot: 'boot-old', settledAt: now - 5_000 },
+        { ...failedInstall, boot: 'boot-old', settledAt: now - 5_000 },
+      ]))
+      stubFetch({
+        '/dsh-market/status': {
+          active: false,
+          pnpm: true,
+          boot: 'boot-new',
+          installed: {},
+          drainOperations: [],
+          drainHistory: [
+            {
+              at: now - 5_000,
+              id: 'boot-old-drain-1',
+              kind: 'install',
+              name: 'host-old-done',
+              state: 'succeeded',
+              agentsAtStart: 0,
+              agentsAtEnd: 0,
+            },
+          ],
+        },
+      })
+      render(<MarketSection {...props()} />)
+      await screen.findByText('dsh-loop')
+      // Once status reports `boot-new`, the old `done` row is pruned from storage and UI.
+      await waitFor(() => {
+        const stored = JSON.parse(localStorage.getItem('dshm-settled-v1') ?? '[]') as Array<{ id: string }>
+        expect(stored.map(row => row.id)).toEqual([failedInstall.id])
+      })
+      fireEvent.click(screen.getByRole('button', { name: en.opTitle }))
+      const panel = document.querySelector('[class*="opPanel"]') as HTMLElement
+      expect(panel.textContent).toContain('dsh-loop')
+      expect(panel.textContent).not.toContain('dsh-old-done')
+      expect(panel.textContent).not.toContain('host-old-done')
+    })
   })
 
   it('shows a compatibility-risk banner after an update and rolls back on demand (#195)', async () => {

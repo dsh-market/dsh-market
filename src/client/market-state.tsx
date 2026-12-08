@@ -30,7 +30,7 @@ import {
   type UpdateNotificationsState,
   useUpdateNotifications,
 } from './update-notifications.ts'
-import { type OperationRecord, restoreSettled, serializeSettled, SETTLED_STORAGE_KEY } from './operations.ts'
+import { isSettled, type OperationRecord, pruneSettled, restoreSettled, serializeSettled, SETTLED_STORAGE_KEY } from './operations.ts'
 import type { RecoveryView } from './RecoveryPanel.tsx'
 import { exportMarketLog } from './self-check.ts'
 import { claimOpenPlugin, pendingOpenPlugin, subscribeOpenPlugin } from './open-request.ts'
@@ -559,18 +559,25 @@ const t = props.t
   const settledRestoredRef = useRef(false)
   /** The restore's merge has not reached a render yet; see the write below. */
   const settledMergePendingRef = useRef(false)
+  /** First-observed `{ boot, settledAt }` per client record id so re-renders never reset its age (#1372). */
+  const settledMetaRef = useRef<Map<string, { boot?: string; settledAt: number }>>(new Map())
   useEffect(() => {
     if (settledRestoredRef.current) return
     settledRestoredRef.current = true
     let saved: string | null = null
     try { saved = localStorage.getItem(SETTLED_STORAGE_KEY) } catch { saved = null }
-    const restored = restoreSettled(saved)
+    const now = Date.now()
+    const restored = restoreSettled(saved, { now })
     if (restored.length === 0) return
     // Ids came from a previous mount's counter. Continue past them, or the next
     // operation reuses an id and drop/patch would address two rows at once.
     for (const record of restored) {
       const match = /^op-(\d+)$/.exec(record.id)
       if (match !== null) recordSeq.current = Math.max(recordSeq.current, Number(match[1]))
+      settledMetaRef.current.set(record.id, {
+        ...(record.boot === undefined ? {} : { boot: record.boot }),
+        settledAt: record.settledAt ?? now,
+      })
     }
     settledMergePendingRef.current = true
     setRecords(prev => {
@@ -579,22 +586,6 @@ const t = props.t
       return missing.length === 0 ? prev : [...prev, ...missing]
     })
   }, [])
-  useEffect(() => {
-    // Never write before the restore has read, and never write the pre-restore
-    // list: on the first render `records` is empty, so a write here would
-    // replace the stored rows with nothing just as the restore put them back.
-    // (The queue's restore has the same hazard, for the same reason.)
-    if (!settledRestoredRef.current) return
-    if (settledMergePendingRef.current) {
-      settledMergePendingRef.current = false
-      return
-    }
-    try {
-      const settled = serializeSettled(records)
-      if (settled.length === 0) localStorage.removeItem(SETTLED_STORAGE_KEY)
-      else localStorage.setItem(SETTLED_STORAGE_KEY, JSON.stringify(settled))
-    } catch { /* storage unavailable — the rows just won't survive a reload */ }
-  }, [records])
   /** Raised by the card marker, so "查看详情" lands on the record itself. */
   const [operationsOpen, setOperationsOpen] = useState(false)
   const openOperations = useCallback(() => setOperationsOpen(true), [])
@@ -984,6 +975,49 @@ const t = props.t
     // A new host process ends the hold: its packages resolve afresh (#1253).
     restartHoldRef.current = restartHold !== null && restartHold.boot === bootId
   }, [bootId, restartHold])
+  // Drop stale `done` rows from an earlier host boot once `bootId` arrives (#1372).
+  useEffect(() => {
+    if (bootId === null) return
+    const now = Date.now()
+    setRecords(prev => {
+      const next = pruneSettled(prev, { boot: bootId, now })
+      return next.length === prev.length ? prev : next
+    })
+  }, [bootId])
+  useEffect(() => {
+    // Never write before the restore has read, and never write the pre-restore
+    // list: on the first render `records` is empty, so a write here would
+    // replace the stored rows with nothing just as the restore put them back.
+    // (The queue's restore has the same hazard, for the same reason.)
+    if (!settledRestoredRef.current) return
+    if (settledMergePendingRef.current) {
+      settledMergePendingRef.current = false
+      return
+    }
+    const now = Date.now()
+    const activeIds = new Set<string>()
+    const stamped = records.map(record => {
+      if (!isSettled(record) || record.hostOperationId !== undefined) return record
+      activeIds.add(record.id)
+      const prevMeta = settledMetaRef.current.get(record.id)
+      const boot = record.boot ?? prevMeta?.boot ?? (bootId ?? undefined)
+      const settledAt = record.settledAt ?? prevMeta?.settledAt ?? now
+      settledMetaRef.current.set(record.id, { ...(boot === undefined ? {} : { boot }), settledAt })
+      return {
+        ...record,
+        ...(boot === undefined ? {} : { boot }),
+        settledAt,
+      }
+    })
+    for (const id of settledMetaRef.current.keys()) {
+      if (!activeIds.has(id)) settledMetaRef.current.delete(id)
+    }
+    try {
+      const settled = serializeSettled(pruneSettled(stamped, { boot: bootId, now }))
+      if (settled.length === 0) localStorage.removeItem(SETTLED_STORAGE_KEY)
+      else localStorage.setItem(SETTLED_STORAGE_KEY, JSON.stringify(settled))
+    } catch { /* storage unavailable — the rows just won't survive a reload */ }
+  }, [records, bootId])
   /** One-click restart (#14 by @ysyyhhh): server capability + in-flight state. */
   const [restartEnabled, setRestartEnabled] = useState(false)
   /** What the host can do about a server half older than this page (see client-version.ts). */

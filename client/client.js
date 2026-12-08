@@ -9732,6 +9732,28 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		const SETTLED_STORAGE_KEY = "dshm-settled-v1";
 		/**
+		* Drop settled rows that have outlived their usefulness (#1372):
+		* - `done` rows from an earlier host boot are cleared on restart;
+		* - `done` rows older than {@link SETTLED_DONE_TTL_MS} expire automatically;
+		* - `warned` / `failed` rows keep their recovery actions across reloads and
+		*   restarts, aging out only after {@link SETTLED_ATTENTION_TTL_MS}.
+		* Non-settled rows (`queued`, `running`, `input`) are never dropped here.
+		*/
+		function pruneSettled(list, options = {}) {
+			const boot = typeof options.boot === "string" && options.boot !== "" ? options.boot : void 0;
+			const now = typeof options.now === "number" && Number.isFinite(options.now) ? options.now : void 0;
+			return list.filter((record) => {
+				if (!isSettled(record)) return true;
+				if (record.state === "done") {
+					if (boot !== void 0 && record.boot !== void 0 && record.boot !== boot) return false;
+					if (now !== void 0 && record.settledAt !== void 0 && now - record.settledAt > 72e5) return false;
+					return true;
+				}
+				if (now !== void 0 && record.settledAt !== void 0 && now - record.settledAt > 6048e5) return false;
+				return true;
+			});
+		}
+		/**
 		* The finished rows worth putting back after a reload, oldest first and newest
 		* last, capped to the most recent SETTLED_LIMIT.
 		*
@@ -9747,20 +9769,28 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* stored shape stays the record's own, but the restore drops it: only the page
 		* that wrote it can still be waiting for that reload.
 		*/
-		function serializeSettled(list) {
-			return list.filter(isSettled).filter((record) => record.hostOperationId === void 0).slice(-20).map((record) => ({
-				id: record.id,
-				kind: record.kind,
-				name: record.name,
-				...record.url === void 0 ? {} : { url: record.url },
-				state: record.state,
-				...record.reason === void 0 ? {} : { reason: record.reason },
-				...record.detail === void 0 ? {} : { detail: record.detail },
-				...record.blockedBuilds === void 0 ? {} : { blockedBuilds: [...record.blockedBuilds] },
-				...record.kind === "update" && record.state === "failed" && (record.blockedBuilds?.length ?? 0) > 0 && record.updateOptions !== void 0 ? { updateOptions: { ...record.updateOptions } } : {},
-				...record.needsRefresh === true ? { needsRefresh: true } : {},
-				...record.heldRelease === void 0 ? {} : { heldRelease: { ...record.heldRelease } }
-			}));
+		function serializeSettled(list, options = {}) {
+			const defaultBoot = typeof options.boot === "string" && options.boot !== "" ? options.boot : void 0;
+			const defaultNow = typeof options.now === "number" && Number.isFinite(options.now) && options.now > 0 ? Math.floor(options.now) : void 0;
+			return list.filter(isSettled).filter((record) => record.hostOperationId === void 0).slice(-20).map((record) => {
+				const boot = record.boot ?? defaultBoot;
+				const settledAt = record.settledAt ?? defaultNow;
+				return {
+					id: record.id,
+					kind: record.kind,
+					name: record.name,
+					...record.url === void 0 ? {} : { url: record.url },
+					state: record.state,
+					...record.reason === void 0 ? {} : { reason: record.reason },
+					...record.detail === void 0 ? {} : { detail: record.detail },
+					...record.blockedBuilds === void 0 ? {} : { blockedBuilds: [...record.blockedBuilds] },
+					...record.kind === "update" && record.state === "failed" && (record.blockedBuilds?.length ?? 0) > 0 && record.updateOptions !== void 0 ? { updateOptions: { ...record.updateOptions } } : {},
+					...record.needsRefresh === true ? { needsRefresh: true } : {},
+					...boot === void 0 ? {} : { boot },
+					...settledAt === void 0 ? {} : { settledAt },
+					...record.heldRelease === void 0 ? {} : { heldRelease: { ...record.heldRelease } }
+				};
+			});
 		}
 		/** A non-empty string, or undefined — storage entries are not trusted. */
 		function asText(value) {
@@ -9809,6 +9839,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const detail = asText(row.detail);
 			const blockedBuilds = asStringList(row.blockedBuilds);
 			const heldRelease = asHeldRelease(row.heldRelease);
+			const boot = asText(row.boot);
+			const settledAt = typeof row.settledAt === "number" && Number.isFinite(row.settledAt) && row.settledAt > 0 ? Math.floor(row.settledAt) : void 0;
 			const options = row.updateOptions !== null && typeof row.updateOptions === "object" && !Array.isArray(row.updateOptions) ? row.updateOptions : void 0;
 			const updateOptions = kind === "update" && state === "failed" && blockedBuilds !== void 0 && options !== void 0 ? {
 				...typeof options.force === "boolean" ? { force: options.force } : {},
@@ -9827,6 +9859,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				...detail === void 0 ? {} : { detail },
 				...blockedBuilds === void 0 ? {} : { blockedBuilds },
 				...updateOptions === void 0 ? {} : { updateOptions },
+				...boot === void 0 ? {} : { boot },
+				...settledAt === void 0 ? {} : { settledAt },
 				...heldRelease === void 0 ? {} : { heldRelease }
 			};
 		}
@@ -9838,7 +9872,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* panel. A malformed value yields no rows rather than throwing — a bad key is a
 		* lost history, not a broken market.
 		*/
-		function restoreSettled(raw) {
+		function restoreSettled(raw, options = {}) {
 			let parsed = raw;
 			if (typeof raw === "string") try {
 				parsed = JSON.parse(raw);
@@ -9854,7 +9888,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				seen.add(record.id);
 				restored.push(record);
 			}
-			return restored.slice(-20);
+			return pruneSettled(restored, options).slice(-20);
 		}
 		//#endregion
 		//#region src/client/self-check.ts
@@ -11063,6 +11097,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const settledRestoredRef = (0, react.useRef)(false);
 			/** The restore's merge has not reached a render yet; see the write below. */
 			const settledMergePendingRef = (0, react.useRef)(false);
+			/** First-observed `{ boot, settledAt }` per client record id so re-renders never reset its age (#1372). */
+			const settledMetaRef = (0, react.useRef)(/* @__PURE__ */ new Map());
 			(0, react.useEffect)(() => {
 				if (settledRestoredRef.current) return;
 				settledRestoredRef.current = true;
@@ -11072,11 +11108,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				} catch {
 					saved = null;
 				}
-				const restored = restoreSettled(saved);
+				const now = Date.now();
+				const restored = restoreSettled(saved, { now });
 				if (restored.length === 0) return;
 				for (const record of restored) {
 					const match = /^op-(\d+)$/.exec(record.id);
 					if (match !== null) recordSeq.current = Math.max(recordSeq.current, Number(match[1]));
+					settledMetaRef.current.set(record.id, {
+						...record.boot === void 0 ? {} : { boot: record.boot },
+						settledAt: record.settledAt ?? now
+					});
 				}
 				settledMergePendingRef.current = true;
 				setRecords((prev) => {
@@ -11085,18 +11126,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return missing.length === 0 ? prev : [...prev, ...missing];
 				});
 			}, []);
-			(0, react.useEffect)(() => {
-				if (!settledRestoredRef.current) return;
-				if (settledMergePendingRef.current) {
-					settledMergePendingRef.current = false;
-					return;
-				}
-				try {
-					const settled = serializeSettled(records);
-					if (settled.length === 0) localStorage.removeItem(SETTLED_STORAGE_KEY);
-					else localStorage.setItem(SETTLED_STORAGE_KEY, JSON.stringify(settled));
-				} catch {}
-			}, [records]);
 			/** Raised by the card marker, so "查看详情" lands on the record itself. */
 			const [operationsOpen, setOperationsOpen] = (0, react.useState)(false);
 			const openOperations = (0, react.useCallback)(() => setOperationsOpen(true), []);
@@ -11446,6 +11475,51 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				bootIdRef.current = bootId;
 				restartHoldRef.current = restartHold !== null && restartHold.boot === bootId;
 			}, [bootId, restartHold]);
+			(0, react.useEffect)(() => {
+				if (bootId === null) return;
+				const now = Date.now();
+				setRecords((prev) => {
+					const next = pruneSettled(prev, {
+						boot: bootId,
+						now
+					});
+					return next.length === prev.length ? prev : next;
+				});
+			}, [bootId]);
+			(0, react.useEffect)(() => {
+				if (!settledRestoredRef.current) return;
+				if (settledMergePendingRef.current) {
+					settledMergePendingRef.current = false;
+					return;
+				}
+				const now = Date.now();
+				const activeIds = /* @__PURE__ */ new Set();
+				const stamped = records.map((record) => {
+					if (!isSettled(record) || record.hostOperationId !== void 0) return record;
+					activeIds.add(record.id);
+					const prevMeta = settledMetaRef.current.get(record.id);
+					const boot = record.boot ?? prevMeta?.boot ?? bootId ?? void 0;
+					const settledAt = record.settledAt ?? prevMeta?.settledAt ?? now;
+					settledMetaRef.current.set(record.id, {
+						...boot === void 0 ? {} : { boot },
+						settledAt
+					});
+					return {
+						...record,
+						...boot === void 0 ? {} : { boot },
+						settledAt
+					};
+				});
+				for (const id of settledMetaRef.current.keys()) if (!activeIds.has(id)) settledMetaRef.current.delete(id);
+				try {
+					const settled = serializeSettled(pruneSettled(stamped, {
+						boot: bootId,
+						now
+					}));
+					if (settled.length === 0) localStorage.removeItem(SETTLED_STORAGE_KEY);
+					else localStorage.setItem(SETTLED_STORAGE_KEY, JSON.stringify(settled));
+				} catch {}
+			}, [records, bootId]);
 			/** One-click restart (#14 by @ysyyhhh): server capability + in-flight state. */
 			const [restartEnabled, setRestartEnabled] = (0, react.useState)(false);
 			/** What the host can do about a server half older than this page (see client-version.ts). */
@@ -12596,10 +12670,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							next = patch(next, existing.id, changes);
 						}
 					}
+					const currentBoot = typeof status.boot === "string" && status.boot !== "" ? status.boot : null;
+					const now = Date.now();
 					for (const entry of history) {
 						if (dismissedHostRef.current.has(entry.id)) continue;
 						const id = `host-${entry.id}`;
 						const existing = next.find((record) => record.id === id || record.hostOperationId === entry.id);
+						if (existing === void 0 && entry.state === "succeeded") {
+							if (currentBoot !== null && !entry.id.startsWith(`${currentBoot}-`)) continue;
+							if (typeof entry.at === "number" && Number.isFinite(entry.at) && now - entry.at > 72e5) continue;
+						}
 						const changes = entry.state === "succeeded" ? existing?.needsRefresh === true ? {
 							state: "done",
 							blockedBy: void 0,

@@ -80,6 +80,14 @@ export interface OperationRecord {
   /** Set with `done` when the change needs a page refresh to be visible. */
   needsRefresh?: boolean
   /**
+   * Host boot id when this record settled (#1372). Used to clear purely
+   * historical `done` rows once the host restarts, while keeping same-boot
+   * page reloads intact.
+   */
+  boot?: string
+  /** Epoch ms when this record settled (#1372), used to age out stale history. */
+  settledAt?: number
+  /**
    * Set with `warned` when the profile's own minimumReleaseAge is what kept
    * this install off the newest release (#635).
    *
@@ -259,6 +267,55 @@ export const SETTLED_STORAGE_KEY = 'dshm-settled-v1'
 export const SETTLED_LIMIT = 20
 
 /**
+ * How long a plain `done` row survives in storage during the same host boot
+ * (#1372). Long enough to survive a refresh right after installing; short
+ * enough that a long-running host does not keep showing yesterday's noise.
+ */
+export const SETTLED_DONE_TTL_MS = 2 * 60 * 60 * 1000
+
+/**
+ * How long actionable `warned` / `failed` rows (build approvals, held
+ * releases, error reasons) survive in storage before aging out (#1372).
+ */
+export const SETTLED_ATTENTION_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+export interface SettledSerializeOptions {
+  boot?: string | null
+  now?: number
+}
+
+export interface SettledPruneOptions {
+  boot?: string | null
+  now?: number
+}
+
+/**
+ * Drop settled rows that have outlived their usefulness (#1372):
+ * - `done` rows from an earlier host boot are cleared on restart;
+ * - `done` rows older than {@link SETTLED_DONE_TTL_MS} expire automatically;
+ * - `warned` / `failed` rows keep their recovery actions across reloads and
+ *   restarts, aging out only after {@link SETTLED_ATTENTION_TTL_MS}.
+ * Non-settled rows (`queued`, `running`, `input`) are never dropped here.
+ */
+export function pruneSettled(
+  list: readonly OperationRecord[],
+  options: SettledPruneOptions = {},
+): OperationRecord[] {
+  const boot = typeof options.boot === 'string' && options.boot !== '' ? options.boot : undefined
+  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : undefined
+  return list.filter(record => {
+    if (!isSettled(record)) return true
+    if (record.state === 'done') {
+      if (boot !== undefined && record.boot !== undefined && record.boot !== boot) return false
+      if (now !== undefined && record.settledAt !== undefined && now - record.settledAt > SETTLED_DONE_TTL_MS) return false
+      return true
+    }
+    if (now !== undefined && record.settledAt !== undefined && now - record.settledAt > SETTLED_ATTENTION_TTL_MS) return false
+    return true
+  })
+}
+
+/**
  * The finished rows worth putting back after a reload, oldest first and newest
  * last, capped to the most recent SETTLED_LIMIT.
  *
@@ -274,27 +331,39 @@ export const SETTLED_LIMIT = 20
  * stored shape stays the record's own, but the restore drops it: only the page
  * that wrote it can still be waiting for that reload.
  */
-export function serializeSettled(list: readonly OperationRecord[]): OperationRecord[] {
+export function serializeSettled(
+  list: readonly OperationRecord[],
+  options: SettledSerializeOptions = {},
+): OperationRecord[] {
+  const defaultBoot = typeof options.boot === 'string' && options.boot !== '' ? options.boot : undefined
+  const defaultNow = typeof options.now === 'number' && Number.isFinite(options.now) && options.now > 0
+    ? Math.floor(options.now) : undefined
   return list
     .filter(isSettled)
     // Host-owned rows are reconstructed from /status, not from this key; a
     // second copy would duplicate the row after a reload.
     .filter(record => record.hostOperationId === undefined)
     .slice(-SETTLED_LIMIT)
-    .map(record => ({
-      id: record.id,
-      kind: record.kind,
-      name: record.name,
-      ...(record.url === undefined ? {} : { url: record.url }),
-      state: record.state,
-      ...(record.reason === undefined ? {} : { reason: record.reason }),
-      ...(record.detail === undefined ? {} : { detail: record.detail }),
-      ...(record.blockedBuilds === undefined ? {} : { blockedBuilds: [...record.blockedBuilds] }),
-      ...(record.kind === 'update' && record.state === 'failed' && (record.blockedBuilds?.length ?? 0) > 0 && record.updateOptions !== undefined
-        ? { updateOptions: { ...record.updateOptions } } : {}),
-      ...(record.needsRefresh === true ? { needsRefresh: true } : {}),
-      ...(record.heldRelease === undefined ? {} : { heldRelease: { ...record.heldRelease } }),
-    }))
+    .map(record => {
+      const boot = record.boot ?? defaultBoot
+      const settledAt = record.settledAt ?? defaultNow
+      return {
+        id: record.id,
+        kind: record.kind,
+        name: record.name,
+        ...(record.url === undefined ? {} : { url: record.url }),
+        state: record.state,
+        ...(record.reason === undefined ? {} : { reason: record.reason }),
+        ...(record.detail === undefined ? {} : { detail: record.detail }),
+        ...(record.blockedBuilds === undefined ? {} : { blockedBuilds: [...record.blockedBuilds] }),
+        ...(record.kind === 'update' && record.state === 'failed' && (record.blockedBuilds?.length ?? 0) > 0 && record.updateOptions !== undefined
+          ? { updateOptions: { ...record.updateOptions } } : {}),
+        ...(record.needsRefresh === true ? { needsRefresh: true } : {}),
+        ...(boot === undefined ? {} : { boot }),
+        ...(settledAt === undefined ? {} : { settledAt }),
+        ...(record.heldRelease === undefined ? {} : { heldRelease: { ...record.heldRelease } }),
+      }
+    })
 }
 
 /** A non-empty string, or undefined — storage entries are not trusted. */
@@ -345,6 +414,9 @@ function restoreSettledRecord(value: unknown): OperationRecord | null {
   const detail = asText(row.detail)
   const blockedBuilds = asStringList(row.blockedBuilds)
   const heldRelease = asHeldRelease(row.heldRelease)
+  const boot = asText(row.boot)
+  const settledAt = typeof row.settledAt === 'number' && Number.isFinite(row.settledAt) && row.settledAt > 0
+    ? Math.floor(row.settledAt) : undefined
   const options = row.updateOptions !== null && typeof row.updateOptions === 'object' && !Array.isArray(row.updateOptions)
     ? row.updateOptions as Record<string, unknown> : undefined
   const updateOptions = kind === 'update' && state === 'failed' && blockedBuilds !== undefined && options !== undefined ? {
@@ -367,6 +439,8 @@ function restoreSettledRecord(value: unknown): OperationRecord | null {
     // `needsRefresh` is deliberately not restored: it told the reader of the
     // previous page to reload, and this row is only being read because that
     // reload already happened. Restoring it would ask for a refresh taken.
+    ...(boot === undefined ? {} : { boot }),
+    ...(settledAt === undefined ? {} : { settledAt }),
     ...(heldRelease === undefined ? {} : { heldRelease }),
   }
 }
@@ -379,7 +453,7 @@ function restoreSettledRecord(value: unknown): OperationRecord | null {
  * panel. A malformed value yields no rows rather than throwing — a bad key is a
  * lost history, not a broken market.
  */
-export function restoreSettled(raw: unknown): OperationRecord[] {
+export function restoreSettled(raw: unknown, options: SettledPruneOptions = {}): OperationRecord[] {
   let parsed: unknown = raw
   if (typeof raw === 'string') {
     try { parsed = JSON.parse(raw) } catch { return [] }
@@ -394,5 +468,5 @@ export function restoreSettled(raw: unknown): OperationRecord[] {
     seen.add(record.id)
     restored.push(record)
   }
-  return restored.slice(-SETTLED_LIMIT)
+  return pruneSettled(restored, options).slice(-SETTLED_LIMIT)
 }

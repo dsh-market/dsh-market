@@ -15,7 +15,7 @@ import {
   type MarketStatus,
   readSession,
 } from './market-data.ts'
-import { drop, enqueue, type OperationRecord, patch as patchRecord } from './operations.ts'
+import { drop, enqueue, type OperationRecord, patch as patchRecord, SETTLED_DONE_TTL_MS } from './operations.ts'
 import {
   ignoredUpdatesForBoot,
   notifyUpdatePreferencesChanged,
@@ -265,12 +265,20 @@ const knownHostIdsRef = useRef(new Set<string>())
           next = patchRecord(next, existing.id, changes)
         }
       }
+      const currentBoot = typeof status.boot === 'string' && status.boot !== '' ? status.boot : null
+      const now = Date.now()
       for (const entry of history) {
         if (dismissedHostRef.current.has(entry.id)) continue
         const id = `host-${entry.id}`
         // A row projected while the operation was active must settle from the
         // journal, not stay queued forever because it already existed.
         const existing = next.find(record => record.id === id || record.hostOperationId === entry.id)
+        // Purely historical `succeeded` rows from an earlier host boot (or older
+        // than the retention window) are not recreated as fresh panel noise (#1372).
+        if (existing === undefined && entry.state === 'succeeded') {
+          if (currentBoot !== null && !entry.id.startsWith(`${currentBoot}-`)) continue
+          if (typeof entry.at === 'number' && Number.isFinite(entry.at) && now - entry.at > SETTLED_DONE_TTL_MS) continue
+        }
         const changes = entry.state === 'succeeded'
           // The journal does not carry the activation outcome, but a row that
           // already reported "refresh needed" must keep that report: this
