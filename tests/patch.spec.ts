@@ -1747,4 +1747,49 @@ describe('rows whose name is not the composed entry (#1113)', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('does not append a duplicate bare entry when cordis.patch.yml already has an active row for the same id (#1370)', async () => {
+    const dir = patchDir()
+    try {
+      const patch = join(dir, 'cordis.patch.yml')
+      const original = [
+        '- id: dsh-mem0',
+        '  name: dsh-mem0',
+        '  config:',
+        '    backend: oss',
+        '',
+      ].join('\n')
+      writeFileSync(patch, original)
+      expect((await enableRow(patch, 'dsh-mem0', { expectedName: 'dsh-mem0', packageName: 'dsh-mem0' })).ok).toBe(true)
+      // Original entry stays untouched, no duplicate `- id: dsh-mem0` without `name`,
+      // and `forced` stays empty so `followOutsideEnable` never misreads it.
+      expect(readPatch(dir)).toBe(original)
+      expect(readUserPatchState(patch).forced).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('still appends disabled: false when an earlier longer entry disables the same row (#1370)', async () => {
+    const dir = patchDir()
+    try {
+      const patch = join(dir, 'cordis.patch.yml')
+      const original = [
+        '- id: dsh-mem0',
+        '  name: dsh-mem0',
+        '  disabled: true',
+        '  config:',
+        '    backend: oss',
+        '- id: dsh-mem0',
+        '  config:',
+        '    region: cn',
+        '',
+      ].join('\n')
+      writeFileSync(patch, original)
+      expect((await enableRow(patch, 'dsh-mem0', { expectedName: 'dsh-mem0', packageName: 'dsh-mem0' })).ok).toBe(true)
+      expect(readPatch(dir)).toBe(`${original}- id: dsh-mem0\n  disabled: false\n`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
