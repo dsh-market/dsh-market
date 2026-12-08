@@ -525,16 +525,23 @@ function hostVersionInRejection(output: string): string | null {
 }
 
 /**
+ * Read only the publication timestamp immediately following "was published at".
+ * The cutoff later in a pnpm refusal is a different timestamp; an invalid
+ * calendar date is not evidence of a publication time either.
+ */
+export function parseReleaseAgePublicationTime(suffix: string): number | null {
+  const time = /^[ \t]*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?=\s|,|$)/.exec(suffix)?.[1]
+  return strictPublishTime(time)
+}
+
+/**
  * Diagnostic evidence only: every named refusal must carry a usable publication
  * time. A timestamp for the cutoff (or a different entry) does not establish
  * the publication time of the refused release.
  */
 export function releaseAgePublicationTimesKnown(output: string): boolean {
   const entries = [...output.matchAll(/^[ \t]*(?:@[^/\s@]+\/)?[^@\s/]+@\d[^\s]*[ \t]+was published at\b([^\r\n]*)/gim)]
-  return entries.length > 0 && entries.every(entry => {
-    const time = /^[ \t]*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?=\s|,|$)/.exec(entry[1] ?? '')?.[1]
-    return strictPublishTime(time) !== null
-  })
+  return entries.length > 0 && entries.every(entry => parseReleaseAgePublicationTime(entry[1] ?? '') !== null)
 }
 
 /**
