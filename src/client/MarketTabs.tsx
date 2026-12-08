@@ -32,6 +32,7 @@ import type { MarketOperationsCtx } from './market-operations.ts'
 import type { MarketSectionProps } from './market-types.ts'
 import { useAiSearch } from './AiSearch.tsx'
 import { AiRecommend } from './AiRecommend.tsx'
+import { useDirectoryPickerAvailable } from './host-directory-picker.ts'
 
 type MarketGoneNoticeCtx = { props: MarketSectionProps }
   & Pick<MarketStateCtx, 'reconnecting' | 'setReconnectRound' | 't'>
@@ -168,25 +169,33 @@ export function MarketGoneNotice({ c }: { c: MarketGoneNoticeCtx }) {
 type BackupTabCtx = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
     'autoBackup' | 'backupBusy' | 'fileInputRef' | 'gistBusy' | 'gistId' | 'gistMessage' |
-    'gistMode' | 'gistOk' | 'gistResult' | 'gistToken' | 'presetOpen' | 'rememberPassword' |
+    'gistMode' | 'gistOk' | 'gistResult' | 'gistToken' | 'hostDirectoryPicker' | 'presetOpen' | 'rememberPassword' |
     'setAutoBackup' | 'setBackupMessage' | 'setGistId' | 'setGistMode' | 'setGistToken' |
     'setPresetOpen' | 'setRememberPassword' | 'setWebdavNeedsPassword' | 'setWebdavPassword' |
     'setWebdavSaved' | 'setWebdavUrl' | 'setWebdavUser' | 't' | 'webdavNeedsPassword' |
     'webdavPassword' | 'webdavUrl' | 'webdavUser'>
   & Pick<MarketInstallCtx, 'downloadFile'>
   & Pick<MarketGroupsBackupCtx,
-    'openExportPicker' | 'previewBackup' | 'runGist' | 'runWebdav'>
+    'localBackupDir' | 'localBackupHasFile' | 'localBackupLastAt' | 'localPickerOpen' |
+    'openExportPicker' | 'previewBackup' | 'runGist' | 'runLocalBackup' | 'runWebdav' |
+    'saveLocalBackupDir' | 'setLocalBackupDir' | 'setLocalPickerOpen'>
   & Pick<MarketRenderCtx, 'labelledCheckbox'>
 
 export function BackupTab({ c }: { c: BackupTabCtx }) {
   const {
     autoBackup, backupBusy, downloadFile, fileInputRef, gistBusy, gistId, gistMessage, gistMode,
-    gistOk, gistResult, gistToken, labelledCheckbox, openExportPicker, presetOpen, previewBackup,
-    rememberPassword, runGist, runWebdav, setAutoBackup, setBackupMessage, setGistId, setGistMode,
-    setGistToken, setPresetOpen, setRememberPassword, setWebdavNeedsPassword, setWebdavPassword,
-    setWebdavSaved, setWebdavUrl, setWebdavUser, t, webdavNeedsPassword, webdavPassword, webdavUrl,
-    webdavUser,
+    gistOk, gistResult, gistToken, hostDirectoryPicker, labelledCheckbox, localBackupDir,
+    localBackupHasFile, localBackupLastAt, localPickerOpen, openExportPicker, presetOpen,
+    previewBackup, rememberPassword, runGist, runLocalBackup, runWebdav, saveLocalBackupDir,
+    setAutoBackup, setBackupMessage, setGistId, setGistMode, setGistToken, setLocalBackupDir,
+    setLocalPickerOpen, setPresetOpen, setRememberPassword, setWebdavNeedsPassword,
+    setWebdavPassword, setWebdavSaved, setWebdavUrl, setWebdavUser, t, webdavNeedsPassword,
+    webdavPassword, webdavUrl, webdavUser,
   } = c
+  const canPickFolder = useDirectoryPickerAvailable(hostDirectoryPicker)
+  const localLastLabel = localBackupLastAt !== null && Number.isFinite(Date.parse(localBackupLastAt))
+    ? new Date(localBackupLastAt).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    : null
   return (
     <div className={css.backupGrid}>
       <section className={css.backupCard}>
@@ -223,6 +232,60 @@ export function BackupTab({ c }: { c: BackupTabCtx }) {
             }}
           />
         </div>
+        <hr className={css.backupDivider} />
+        <div className={css.backupSubhead}>{t('localFolderTitle')}</div>
+        <p>{t('localFolderHint')}</p>
+        <div className={css.backupDirRow}>
+          <Input
+            className={css.backupInput}
+            icon={<IconFolderOpen16 size={14} />}
+            value={localBackupDir}
+            placeholder={t('localFolderPlaceholder')}
+            onChange={e => setLocalBackupDir(e.target.value)}
+          />
+          {canPickFolder && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={backupBusy}
+              onClick={() => setLocalPickerOpen(true)}
+            >{t('chooseFolder')}</Button>
+          )}
+        </div>
+        <div className={css.backupActions}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={backupBusy || localBackupDir.trim() === ''}
+            onClick={() => runLocalBackup('backup')}
+          >{backupBusy ? t('backupWorking') : t('localFolderSave')}</Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={backupBusy || localBackupDir.trim() === ''}
+            onClick={() => runLocalBackup('restore')}
+          >{t('localFolderRestore')}</Button>
+        </div>
+        {(localLastLabel !== null || localBackupHasFile) && (
+          <p className={css.backupMeta}>
+            {localLastLabel !== null
+              ? t('localFolderLastSaved').replace('{0}', localLastLabel)
+              : t('localFolderHasFile')}
+          </p>
+        )}
+        {canPickFolder && hostDirectoryPicker?.render({
+          open: localPickerOpen,
+          busy: backupBusy,
+          onPicked: (path) => {
+            setLocalPickerOpen(false)
+            saveLocalBackupDir(path)
+          },
+          onCancel: () => setLocalPickerOpen(false),
+          onError: (message) => {
+            setLocalPickerOpen(false)
+            setBackupMessage(message)
+          },
+        })}
       </section>
       <section className={css.backupCard}>
         <h3>{t('webdav')}</h3>

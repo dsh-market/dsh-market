@@ -53,7 +53,7 @@ type InstalledTabCtx = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
     'activations' | 'assignFor' | 'bootId' | 'busyUrl' | 'cancelling' | 'collapsedGroups' |
     'creatingGroup' | 'data' | 'deletingGroup' | 'groupMenuFor' | 'groupOrder' | 'groups' |
-    'hostCompatibility' | 'hostVersion' | 'installTimes' | 'installedFiles' | 'installedSearchReset' |
+    'hostBusyNames' | 'hostCompatibility' | 'hostVersion' | 'installTimes' | 'installedFiles' | 'installedSearchReset' |
     'installedSort' | 'installedView' | 'lang' | 'newGroupName' | 'noteDraft' | 'notes' |
     'notingName' | 'pendingBackup' | 'progressPct' | 'qInstalled' | 'removingName' | 'repoHints' |
     'repoIdentities' | 'setAddPanel' | 'setAssignFor' | 'setCat' | 'setCollapsedGroups' |
@@ -82,7 +82,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
     cancelCreateGroup, cancelling, catalogInstalled, collapsedGroups, creatingGroup, data,
     deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup,
     doGroupToggle, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor,
-    groupOrder, groupQuery, groups, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes,
+    groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes,
     installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames,
     installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName,
     onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, pendingBackup,
@@ -791,7 +791,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                       onOffSwitch({
                         label: (off ? t('enable') : t('disable')) + ' ' + name,
                         on: !off,
-                        disabled: togglingName !== null || busyUrl !== null || updatingName !== null || removingName !== null,
+                        disabled: togglingName !== null || busyUrl !== null || updatingName !== null || removingName !== null || hostBusyNames.has(name),
                         toggle: () => doToggle(name, off),
                       })
                     )}
@@ -820,16 +820,18 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={updatingName !== null || removingName !== null || busyUrl !== null}
+                        disabled={updatingName !== null || removingName !== null || busyUrl !== null || hostBusyNames.has(name)}
                         onClick={() => askSourceMigration(name)}
                       >{status.sourceMigration.kind === 'npm-rename' ? t('renameRowAction') : t('migrateNpm')}</Button>
                     )}
                     {missing
                       ? <span className={css.metaTag}>{t('notInstalled')}</span>
+                      : updatingName === name
+                        ? <Button variant="outline" size="sm" className={css.irowUpdateBtn} disabled>{t('updating')}</Button>
                       : updatedNames.includes(name)
                         ? <span className={`${css.metaTag} ${css.metaTagOk}`}>{act?.library === true ? t('updatedLibrary') : act?.state === 'live' ? t('updatedLive') : t('updated')}</span>
-                        : updatingName === name
-                          ? <Button variant="outline" size="sm" className={css.irowUpdateBtn} disabled>{t('updating')}</Button>
+                      : hostBusyNames.has(name)
+                        ? <Button variant="outline" size="sm" className={css.irowUpdateBtn} disabled>{t('hostPluginChanging')}</Button>
                           : status !== undefined && generation && status.latest != null
                             ? <span className={css.metaTag} title={t('hostUpdateHint')}>{t('hostUpdateReady').replace('{0}', status.latest)}</span>
                           : status?.hostUpdateBlocked !== undefined && status.updateAvailable !== true

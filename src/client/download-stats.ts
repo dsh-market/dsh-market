@@ -1,6 +1,9 @@
 import type { RegistryPlugin, Translate } from './market-data.ts'
 
-type DownloadStats = Pick<RegistryPlugin, 'downloads' | 'downloadsStart' | 'downloadsEnd' | 'githubReleaseDownloads' | 'githubReleaseDownloadsCheckedAt'>
+type DownloadStats = Pick<
+  RegistryPlugin,
+  'downloads' | 'downloadsNpm' | 'downloadsNpmmirror' | 'downloadsStart' | 'downloadsEnd' | 'githubReleaseDownloads' | 'githubReleaseDownloadsCheckedAt'
+>
 const validCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 /** Keep the established npm window first; the two sources are never added together. */
@@ -38,7 +41,15 @@ export function downloadStatsText(plugin: DownloadStats, t: Translate): string |
   const { count, source } = statistic
   if (source === 'github') return t('githubReleaseDownloadsMeaning').replace('{0}', String(count))
     + checkedAt(plugin.githubReleaseDownloadsCheckedAt, t)
-  const meaning = t('downloadsMeaning').replace('{0}', String(count))
+  const hasBreakdown = validCount(plugin.downloadsNpm)
+    && validCount(plugin.downloadsNpmmirror)
+    && plugin.downloadsNpm + plugin.downloadsNpmmirror === count
+  const meaning = hasBreakdown
+    ? t('downloadsMeaningCombined')
+        .replace('{0}', String(count))
+        .replace('{1}', String(plugin.downloadsNpm))
+        .replace('{2}', String(plugin.downloadsNpmmirror))
+    : t('downloadsMeaning').replace('{0}', String(count))
   if (!(dateOnly(plugin.downloadsStart) && dateOnly(plugin.downloadsEnd)
     && plugin.downloadsStart <= plugin.downloadsEnd)) {
     return meaning

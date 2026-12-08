@@ -16,6 +16,7 @@ import { installDesktopMarketSettings, installMarketSettings } from './settings.
 import { observeStartupRepair } from './startup-repair-report.ts'
 import type { AgentsServiceLike } from './agents.ts'
 import { modelAccess, registerFindPlugin, setModelAccess, type CommandsServiceLike, type LlmLike, type ModelSelectionLike } from './find-plugin.ts'
+import { registerMarketActionCards, registerMarketActionCardSkill, type ActionCardsServiceLike, type SkillsServiceLike } from './action-cards.ts'
 import { loadRegistry } from './registry.ts'
 import { setConfigPolicyPath } from './policy.ts'
 import { githubPackageVersionAt } from './github-install-target.ts'
@@ -577,6 +578,26 @@ export function apply(ctx: Context, config?: Config): void {
       const config = ctx.get('agentDefaultModel') as { currentSelection(): ModelSelectionLike } | undefined
       try { return config?.currentSelection() } catch { return undefined }
     },
+  })
+
+  // Native DSH Action Cards (0.2.2+ / 0.2.3-alpha): lets the assistant offer a
+  // clickable community-plugin install card below answers with persistent
+  // decision state. Optional nested inject so older hosts ignore it silently.
+  ctx.inject(['actionCards'], (cardsCtx: Context) => {
+    const actionCards = (cardsCtx as unknown as { actionCards?: ActionCardsServiceLike }).actionCards
+    if (typeof actionCards?.register !== 'function') return
+    ;(cardsCtx as unknown as MarketEffectHost).effect(
+      () => registerMarketActionCards(actionCards, { loadRegistry: () => loadRegistry() }),
+      'dsh-market: action cards',
+    )
+    cardsCtx.inject(['skills'], (skillsCtx: Context) => {
+      const skills = (skillsCtx as unknown as { skills?: SkillsServiceLike }).skills
+      if (skills === undefined) return
+      ;(skillsCtx as unknown as MarketEffectHost).effect(
+        () => registerMarketActionCardSkill(actionCards, skills),
+        'dsh-market: action card skill',
+      )
+    })
   })
 
   // `/find-plugin` in the chat. Only hosts that ship the command registry

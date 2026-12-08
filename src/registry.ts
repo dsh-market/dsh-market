@@ -52,11 +52,15 @@ export interface RegistryPlugin {
     peerDependencies: Record<string, string>
   }
   /**
-   * npm downloads in the last 30 days, when the entry has a published
-   * package. `null`/absent means "no npm package" — a coverage gap, not a
-   * zero — so sorting must not read it as "less popular than 0".
+   * Registry downloads in the last 30 days (npm + npmmirror when available),
+   * when the entry has a published package. `null`/absent means "no npm
+   * package" — a coverage gap, not a zero — so sorting must not read it as
+   * "less popular than 0".
    */
   downloads?: number | null
+  /** Optional 30-day breakdown between npmjs.org and registry.npmmirror.com. */
+  downloadsNpm?: number | null
+  downloadsNpmmirror?: number | null
   /** Source-reported download window (YYYY-MM-DD), not lifetime totals. */
   downloadsStart?: string | null
   downloadsEnd?: string | null

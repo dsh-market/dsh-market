@@ -46,6 +46,7 @@ import {
   savedWebdav,
 } from './market-helpers.ts'
 import type { CompatibilityNotice, MarketSectionProps, SourceMigrationConfirm } from './market-types.ts'
+import { useHostBusyBundles } from './host-plugin-changes.ts'
 import type { ResolvedNotes } from './MarketNotes.tsx'
 import { UPDATE_CHECK_REQUEST_MS } from './market-constants.ts'
 import { isHostDependencyFinding } from './MarketStatusParts.tsx'
@@ -1313,6 +1314,14 @@ const t = props.t
     refreshInstalled(undefined, notificationSnapshot)
   }, [notificationSnapshot, checkingUpdates, updateCheck, refreshInstalled])
 
+  const installedNames = useMemo(() => Object.keys(installed), [installed])
+  const hostBusyNames = useHostBusyBundles(
+    props.hostPluginChanges,
+    installedNames,
+    useCallback(() => { refreshInstalled(true) }, [refreshInstalled]),
+  )
+  const hostDirectoryPicker = props.hostDirectoryPicker
+
   /**
    * Host-owned deferred operations (#411).
    *
@@ -1337,8 +1346,8 @@ const t = props.t
     exportSelection, exportState, exportToastDone, favSortDir, favSortField, favTimeRange,
     favoriteError, favoriteErrorDone, favoriteOpGen, favoriteUrls, fileInputRef, findingCompat,
     gistBusy, gistId, gistMessage, gistMode, gistOk, gistResult, gistToken, groupMenuFor, groupOrder,
-    groups, headFloorRef, headRef, hostBusy, hostCompatHeld, hostCompatHeldHours,
-    hostCompatWindowHours, hostCompatibility, hostDependencyFindings, hostIncompatible, hostVersion,
+    groups, headFloorRef, headRef, hostBusy, hostBusyNames, hostCompatHeld, hostCompatHeldHours,
+    hostCompatWindowHours, hostCompatibility, hostDependencyFindings, hostDirectoryPicker, hostIncompatible, hostVersion,
     hotNames, hotUrls, idleStrikes, ignoredUpdateNames, installError, installTimes, installed,
     installedBundles, installedFiles, installedMenuName, installedReadGen, installedSearchReset,
     installedSort, installedView, lang, lightbox, loadError, loadedDisabled, localDescriptions,

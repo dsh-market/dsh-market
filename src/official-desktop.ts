@@ -35,6 +35,12 @@ interface ManagedResult {
   error?: unknown
   packageResult?: { exitCode: number | null; output?: string }
   /**
+   * Build scripts the host held back on dsh 0.2.3+ (`ChangeResult.pendingBuilds`).
+   * Only these exact package names may be echoed back in `approvedBuilds` on retry;
+   * sending an unrequested name triggers `stale-approval`.
+   */
+  pendingBuilds?: readonly string[]
+  /**
    * The install never settled and the profile may be half-updated: the route
    * must not try to "restore" it through the same stuck manager.
    */
@@ -147,18 +153,21 @@ export interface ManagedBundleRow {
 }
 
 export interface OfficialPluginManagerLike {
-  installBundle(spec: string, options?: { requestId?: string; registry?: string }): Promise<ManagedResult>
+  installBundle(
+    spec: string,
+    options?: { requestId?: string; registry?: string; approvedBuilds?: readonly string[] },
+  ): Promise<ManagedResult>
   removeBundle(name: string): Promise<ManagedResult>
   cancelInstall(requestId: string): Promise<unknown>
   /**
    * Replace an installed bundle with a newer version, in one call. Only dsh
    * 0.2.2 and later: absent on 0.2.1, whose manager has no in-place update, and
-   * every caller must feature-detect it.
+   * every caller must feature-detect it. `approvedBuilds` arrived in 0.2.3.
    */
   updateBundle?(
     name: string,
     version: string,
-    options?: { registry?: string | null; spec?: string; requestId?: string },
+    options?: { registry?: string | null; spec?: string; requestId?: string; approvedBuilds?: readonly string[] },
   ): Promise<ManagedUpdateResult>
   /** Used with `updateBundle` to learn which bundles it can replace (`update`). */
   listBundles?(): Promise<ManagedBundleRow[]>
@@ -212,11 +221,34 @@ function prePnpmHostFailure(result: ManagedResult): boolean {
     && /^dsh: (?:connection to \S+ timed out|installation rejected:)/.test(diagnostic)
 }
 
+const PLATFORM_LABELS: Readonly<Record<string, string>> = {
+  darwin: 'macOS',
+  win32: 'Windows',
+  linux: 'Linux',
+  freebsd: 'FreeBSD',
+}
+
+function unsupportedPlatformDetail(error: unknown): string | undefined {
+  const raw = (error as { platforms?: unknown } | null | undefined)?.platforms
+  if (!Array.isArray(raw)) return undefined
+  const names = [...new Set(raw
+    .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    .map(item => PLATFORM_LABELS[item.trim().toLowerCase()] ?? item.trim()))]
+  if (names.length === 0) return undefined
+  const zh = names.join('、')
+  const en = names.join(', ')
+  return `这个插件只支持 ${zh}，当前系统无法安装，没有改动任何东西 / This plugin only supports ${en} and cannot be installed on this system; nothing was changed (unsupported-platform)`
+}
+
 function detail(error: unknown): string {
   if (typeof error === 'string') return error
   if (error instanceof Error) return error.message
   if (error === undefined) return 'plugin manager did not explain the failure'
   const code = managementCode(error)
+  if (code === 'unsupported-platform') {
+    const specific = unsupportedPlatformDetail(error)
+    if (specific !== undefined) return specific
+  }
   const copy = code === undefined ? undefined : REFUSAL_COPY[code]
   // The code stays on the line: it is what the log and the issue report carry.
   if (copy !== undefined) return `${copy.zh} / ${copy.en} (${code})`
@@ -274,6 +306,14 @@ const REFUSAL_COPY: Record<string, { zh: string; en: string }> = {
   'incompatible-version': {
     zh: '这个版本与当前 DSH 不兼容，宿主拒绝安装',
     en: 'this version is not compatible with the running DSH, so the host refused it',
+  },
+  'unsupported-platform': {
+    zh: '这个插件不支持当前操作系统，无法安装，没有改动任何东西',
+    en: 'this plugin is not supported on this operating system and cannot be installed; nothing was changed',
+  },
+  'stale-approval': {
+    zh: '待放行的构建脚本名单已变化，桌面端没有改动任何东西。请直接重试一次',
+    en: 'the pending build-script approval is no longer current, so nothing was changed. Try again',
   },
   // An ordinary install or uninstall that the manager never answered (#1066).
   // Deliberately not `update-incomplete`: that sentence ("the plugin may
@@ -595,7 +635,7 @@ function diagnosticNote(error: unknown): string {
 async function updateInPlace(
   manager: OfficialPluginManagerLike,
   plan: InPlaceUpdate,
-  options: { requestId?: string; registry?: string },
+  options: { requestId?: string; registry?: string; approvedBuilds?: readonly string[] },
   context?: UpdateContext,
 ): Promise<ManagedResult | null> {
   const spec = plan.gitSpec ?? `${plan.name}@${plan.to}`
@@ -623,6 +663,7 @@ async function updateInPlace(
         ...(options.registry === undefined ? {} : { registry: options.registry }),
         ...(plan.gitSpec === undefined ? {} : { spec: plan.gitSpec }),
         ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
+        ...(options.approvedBuilds === undefined || options.approvedBuilds.length === 0 ? {} : { approvedBuilds: options.approvedBuilds }),
       })),
       IN_PLACE_UPDATE_DEADLINE_MS,
       `update ${plan.name}`,
@@ -647,6 +688,7 @@ async function updateInPlace(
     application: result.application,
     ...(result.error === undefined ? {} : { error: result.error }),
     ...(result.packageResult === undefined ? {} : { packageResult: result.packageResult }),
+    ...(Array.isArray(result.pendingBuilds) && result.pendingBuilds.length > 0 ? { pendingBuilds: result.pendingBuilds } : {}),
   })
   if (outcome.step === 'install' && kept(last)) {
     settle()
@@ -885,7 +927,7 @@ function marketOverlayResult(run: InstallResult, spec: string, name: string, wan
 async function installOrReinstall(
   manager: OfficialPluginManagerLike,
   spec: string,
-  options: { requestId?: string; registry?: string },
+  options: { requestId?: string; registry?: string; approvedBuilds?: readonly string[] },
   context?: UpdateContext,
 ): Promise<ManagedResult> {
   const install = (): Promise<ManagedResult> => trackManagerWrite(manager.installBundle(spec, options))
@@ -1161,6 +1203,13 @@ export function createOfficialDesktopRuntime(
 ): OfficialDesktopRuntime {
   let disposed = false
   let repairing = false
+  // Build-script names the host manager held back (`pendingBuilds` on dsh 0.2.3+)
+  // and the subset the user explicitly approved to forward once via `approvedBuilds`,
+  // both scoped per target package so concurrent or unrelated commands never leak
+  // or wipe another package's approval.
+  const pendingBuildsByTarget = new Map<string, Set<string>>()
+  const queuedApprovedBuildsByTarget = new Map<string, string[]>()
+  const targetKeyOf = (spec: string): string => registryNameOf(spec) ?? spec
   // True only while the self-update overlay runs its own pnpm child: the one
   // operation this instance, and nobody else, has to stop and wait for.
   let ownsChild = false
@@ -1241,7 +1290,15 @@ export function createOfficialDesktopRuntime(
       // Read at each operation so region switches apply without a restart.
       // The default route leaves the host's own npm configuration in charge.
       const registry = routesFor(activeRegion()).npmRegistry
-      const options = { requestId, ...(registry === DEFAULT_NPM_REGISTRY ? {} : { registry }) }
+      const targetKey = targetKeyOf(target)
+      const queued = command === 'add' ? queuedApprovedBuildsByTarget.get(targetKey) : undefined
+      const approvedBuilds = queued !== undefined && queued.length > 0 ? [...queued] : undefined
+      if (command === 'add') queuedApprovedBuildsByTarget.delete(targetKey)
+      const options = {
+        requestId,
+        ...(registry === DEFAULT_NPM_REGISTRY ? {} : { registry }),
+        ...(approvedBuilds === undefined ? {} : { approvedBuilds }),
+      }
       // An explicit uninstall supersedes an interrupted update for the same
       // package: the journal must not put back what the user just removed.
       if (command === 'remove') updateContext?.journal.forget(profileName, target)
@@ -1279,8 +1336,22 @@ export function createOfficialDesktopRuntime(
       const ok = result.application === 'applied'
         || result.application === 'restart-required'
         || result.application === 'overridden'
+      const pendingBuilds = Array.isArray(result.pendingBuilds)
+        ? result.pendingBuilds.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        : []
+      const settledKey = targetKeyOf(target)
+      if (pendingBuilds.length > 0) {
+        pendingBuildsByTarget.set(settledKey, new Set(pendingBuilds))
+      } else {
+        pendingBuildsByTarget.delete(settledKey)
+      }
+      const rawOutput = result.packageResult?.output ?? ''
+      const pendingLine = pendingBuilds.length > 0 && !/Ignored build scripts:/i.test(rawOutput)
+        ? `Ignored build scripts: ${pendingBuilds.join(', ')}.`
+        : ''
       const output = [
-        result.packageResult?.output ?? '',
+        rawOutput,
+        pendingLine,
         result.application === 'overridden' ? 'the plugin manager kept this change, but another layer overrides whether it is enabled' : '',
       ].filter(Boolean).join('\n')
       const account = result.needsRestart === true ? RESTART_FIRST_MESSAGE : detail(result.error)
@@ -1296,6 +1367,7 @@ export function createOfficialDesktopRuntime(
       // is neither "nothing happened" nor something the route can restore
       // through the same stuck manager (#928).
       const repairOnRestart = !ok && result.repairOnRestart === true
+      const refusal = ok ? undefined : managementCode(result.error)
       return {
         // `||`, not `??`: a failure at stage `enable` follows a SUCCESSFUL
         // pnpm step, so packageResult.exitCode is 0 there — and every route
@@ -1304,6 +1376,7 @@ export function createOfficialDesktopRuntime(
         timedOut: false,
         stdout: output,
         stderr: message,
+        ...(pendingBuilds.length > 0 ? { ignoredBuilds: pendingBuilds } : {}),
         // A cancel request that raced an already-applied manager result did not
         // cancel the change — the host already applied it on disk (#1360).
         // Returning `{ exitCode: 0, cancelled: true }` turned a landed update
@@ -1312,14 +1385,18 @@ export function createOfficialDesktopRuntime(
         cancelled: !ok && (current.cancelled || result.application === 'cancelled'),
         // No package result means the manager stopped before it ran pnpm: the
         // profile is untouched, and the route must not try to "restore" it.
-        // A pre-install host check (#912) is the same shape even when the
-        // manager attached a package result to its refusal.
+        // A pre-install host check (#912) or platform/stale-approval refusal is
+        // the same shape even when the manager attached a package result.
         wroteNothing: !ok && !repairOnRestart
-          && (result.untouched === true || result.packageResult === undefined || prePnpmHostFailure(result)),
+          && (result.untouched === true
+            || result.packageResult === undefined
+            || prePnpmHostFailure(result)
+            || refusal === 'unsupported-platform'
+            || refusal === 'stale-approval'),
         ...(repairOnRestart ? { repairOnRestart: true } : {}),
         // The manager's own code, kept machine-readable (#909): a client can
         // tell a self-update refusal from an ordinary failure.
-        ...(ok ? {} : { refusalCode: managementCode(result.error) }),
+        ...(ok ? {} : { refusalCode: refusal }),
         ...(result.needsRestart === true ? { needsRestart: true } : {}),
         ...(ok && result.liveSwap === true ? { liveSwap: true } : {}),
       }
@@ -1395,6 +1472,18 @@ export function createOfficialDesktopRuntime(
       return true
     },
     supportsExactRollbackTarget: acceptsManagedAddTarget,
+    approveBuilds: (names) => {
+      for (const [key, pendingSet] of pendingBuildsByTarget) {
+        const matched = [...new Set(names.filter(name => pendingSet.has(name)))]
+        if (matched.length > 0) queuedApprovedBuildsByTarget.set(key, matched)
+      }
+    },
+    hasPendingBuild: (name) => {
+      for (const pendingSet of pendingBuildsByTarget.values()) {
+        if (pendingSet.has(name)) return true
+      }
+      return false
+    },
     waitForReplacement: (previous = runPlugin, timeoutMs = DEFAULT_REPLACEMENT_WAIT_MS) =>
       waitForLiveRuntime(slotKey, previous, timeoutMs),
     // The reason the flag exists (#732): this manager takes exactly

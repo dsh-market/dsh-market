@@ -28,6 +28,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from './body-progress.ts'
+import { compareSemver, isSemver } from './check.ts'
 import { expandHomePath } from './home-paths.ts'
 import { logEvent } from './log.ts'
 import { marketFetch } from './net.ts'
@@ -36,6 +37,7 @@ import {
   asLabel, CATALOG_ID_RE, expandEnv, getPolicy, globMatch, pinnedVersion, PUBLIC_SOURCE_ID, type LocalizedLabel, type Policy,
 } from './policy.ts'
 import type { Registry, RegistryPlugin } from './registry.ts'
+import { NPM_NAME_RE } from './sources.ts'
 
 /** A saved user catalog: a URL or an absolute file path, nothing secret. */
 export interface UserCatalog {
@@ -269,10 +271,323 @@ export function normalizeGitSpec(value: unknown): string | null {
   return spec
 }
 
+const FORMAT1_COMMIT_RE = /^[0-9a-f]{40}$/iu
+// Must match `GIT_SUBPATH_SELECTOR_RE` in `src/dsh-cli.ts` (`[A-Za-z0-9._-/]`).
+const FORMAT1_SUBPATH_RE = /^[A-Za-z0-9._/-]+$/u
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function localizedTextToRecord(value: unknown, maxLen: number): Record<string, string> | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return null
+    const text = trimmed.slice(0, maxLen)
+    return { zh: text, en: text }
+  }
+  if (!isPlainObject(value)) return null
+  const out: Record<string, string> = {}
+  for (const [lang, raw] of Object.entries(value)) {
+    if (typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (trimmed === '') continue
+    out[lang] = trimmed.slice(0, maxLen)
+  }
+  if (Object.keys(out).length === 0) return null
+  // Map BCP-47 region subtags (`zh-CN`, `en-US`, `ja-JP`) to the short codes
+  // the market UI looks up when the short code is absent.
+  for (const [lang, text] of Object.entries(out)) {
+    const base = lang.toLowerCase().split(/[-_]/u)[0]
+    if (base !== undefined && base !== '' && out[base] === undefined) out[base] = text
+  }
+  return out
+}
+
+function asSafeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+    if (parsed.username !== '' || parsed.password !== '') return null
+    if (!/^[A-Za-z0-9[]/u.test(parsed.hostname)) return null
+    return parsed.href
+  } catch {
+    return null
+  }
+}
+
+function cleanFormat1Subpath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const cleaned = raw.trim().replace(/^\/+|\/+$/gu, '')
+  if (cleaned === '') return ''
+  if (!FORMAT1_SUBPATH_RE.test(cleaned)) return null
+  const segments = cleaned.split('/')
+  if (segments.some(seg => seg === '' || seg === '.' || seg === '..')) return null
+  return cleaned
+}
+
+function format1GitSpec(source: Record<string, unknown>): { gitSpec: string; repoUrl: string; commit: string; subpath: string } | null {
+  if (typeof source.url !== 'string' || typeof source.commit !== 'string') return null
+  const commit = source.commit.trim().toLowerCase()
+  if (!FORMAT1_COMMIT_RE.test(commit)) return null
+  let parsed: URL
+  try {
+    parsed = new URL(source.url.trim())
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '') return null
+  if (!/^[A-Za-z0-9[]/u.test(parsed.hostname)) return null
+  let subpath = ''
+  if (source.path !== undefined) {
+    const cleaned = cleanFormat1Subpath(source.path)
+    if (cleaned === null) return null
+    subpath = cleaned
+  }
+  const suffix = subpath !== '' ? `&path:/${subpath}` : ''
+  return {
+    gitSpec: `git+${parsed.href}#${commit}${suffix}`,
+    repoUrl: parsed.href,
+    commit,
+    subpath,
+  }
+}
+
+function monorepoSubpathUrl(baseUrl: string, subpath: string, ref = 'HEAD'): string | null {
+  if (subpath === '') return null
+  try {
+    const parsed = new URL(baseUrl)
+    if (parsed.hostname.toLowerCase() !== 'github.com') return null
+    const parts = parsed.pathname.split('/').filter(Boolean)
+    if (parts.length !== 2) return null
+    const repo = parts[1]!.replace(/\.git$/iu, '')
+    return `https://github.com/${parts[0]!}/${repo}/tree/${ref}/${subpath}`
+  } catch {
+    return null
+  }
+}
+
+function format1IconUrl(value: unknown, sourceUrl?: string): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  let parsed: URL
+  try {
+    if (/^[a-z][a-z0-9+.-]*:/iu.test(trimmed) || trimmed.startsWith('//')) {
+      parsed = new URL(trimmed)
+    } else if (sourceUrl !== undefined) {
+      const base = new URL(sourceUrl)
+      if (base.protocol !== 'https:') return null
+      parsed = new URL(trimmed, base)
+    } else {
+      return null
+    }
+  } catch {
+    return null
+  }
+  // Match the client's `safeIcon` boundary: HTTPS raster images only (no SVG,
+  // no embedded credentials, no `data:`/`http:`/`file:`/`javascript:`).
+  if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') return null
+  if (/\.svg$/iu.test(parsed.pathname)) return null
+  return parsed.href
+}
+
+function timestampToIsoDate(value: unknown): { date: string; ms: number } | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  const ms = value > 1e12 ? value : value * 1000
+  const date = new Date(ms)
+  const year = date.getUTCFullYear()
+  if (!Number.isFinite(year) || year < 2000 || year > 2100) return null
+  return { date: date.toISOString().slice(0, 10), ms }
+}
+
+function ownerFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    if (parsed.hostname.toLowerCase() === 'github.com') {
+      const owner = parsed.pathname.split('/').filter(Boolean)[0]
+      if (owner !== undefined) return owner
+    }
+  } catch { /* non-URL */ }
+  return ''
+}
+
+/**
+ * Normalize an official `@deepseek-ai/dsh-plugin-market-index` Format 1 document
+ * into the market's internal `Registry` shape.
+ *
+ * Security boundary:
+ * - Only validated npm package names (`NPM_NAME_RE`) and pinned HTTPS git
+ *   commits (40-hex SHA + optional clean relative subpath) are accepted.
+ * - Custom per-entry `source.registry` URLs are intentionally ignored so an
+ *   index cannot redirect package installs to an unconfigured registry without
+ *   the user's or organization's `.npmrc`.
+ * - Icons are restricted to HTTPS raster URLs (relative paths resolved only
+ *   against an HTTPS `sourceUrl`).
+ */
+function cleanFormat1Entries(
+  doc: Record<string, unknown>,
+  sourceUrl?: string,
+): { plugins: RegistryPlugin[]; skipped: number; categories: Record<string, Record<string, string>>; updated: string; label: LocalizedLabel | null } {
+  const plugins: RegistryPlugin[] = []
+  let skipped = 0
+  let newestMs = 0
+  const today = new Date().toISOString().slice(0, 10)
+
+  const categories: Record<string, Record<string, string>> = {}
+  const docMeta = isPlainObject(doc.metadata) ? doc.metadata : null
+  if (docMeta !== null && isPlainObject(docMeta.categories)) {
+    for (const [id, rawCat] of Object.entries(docMeta.categories)) {
+      if (id.trim() === '') continue
+      const parsed = isPlainObject(rawCat)
+        ? localizedTextToRecord(rawCat.title, 60)
+        : localizedTextToRecord(rawCat, 60)
+      if (parsed !== null) categories[id] = parsed
+    }
+  }
+
+  const seenUrls = new Set<string>()
+  for (const raw of doc.plugins as unknown[]) {
+    if (!isPlainObject(raw)) { skipped += 1; continue }
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    if (!NPM_NAME_RE.test(name) || !Array.isArray(raw.versions) || raw.versions.length === 0) {
+      skipped += 1
+      continue
+    }
+
+    interface ParsedVersion {
+      version: string
+      publishMs: number
+      publishDate: string | null
+      kind: 'npm' | 'git'
+      gitSpec?: string
+      repoUrl?: string
+      commit?: string
+      subpath?: string
+    }
+
+    const validVersions: ParsedVersion[] = []
+    for (const rawVer of raw.versions) {
+      if (!isPlainObject(rawVer)) continue
+      const version = typeof rawVer.version === 'string' ? rawVer.version.trim() : ''
+      if (!isSemver(version)) continue
+      if (!isPlainObject(rawVer.source)) continue
+      const ts = timestampToIsoDate(rawVer.publishTimestamp)
+      if (rawVer.source.type === 'npm') {
+        validVersions.push({
+          version,
+          publishMs: ts?.ms ?? 0,
+          publishDate: ts?.date ?? null,
+          kind: 'npm',
+        })
+      } else if (rawVer.source.type === 'git') {
+        const git = format1GitSpec(rawVer.source)
+        if (git !== null) {
+          validVersions.push({
+            version,
+            publishMs: ts?.ms ?? 0,
+            publishDate: ts?.date ?? null,
+            kind: 'git',
+            gitSpec: git.gitSpec,
+            repoUrl: git.repoUrl,
+            commit: git.commit,
+            subpath: git.subpath,
+          })
+        }
+      }
+    }
+
+    if (validVersions.length === 0) { skipped += 1; continue }
+    validVersions.sort((a, b) => compareSemver(b.version, a.version) || (b.publishMs - a.publishMs))
+    const latest = validVersions[0]!
+    if (latest.publishMs > newestMs) newestMs = latest.publishMs
+
+    const repoObj = isPlainObject(raw.repository) ? raw.repository : null
+    const repoDir = repoObj !== null ? cleanFormat1Subpath(repoObj.directory) : null
+    const subpath = (latest.subpath !== undefined && latest.subpath !== '')
+      ? latest.subpath
+      : (repoDir !== null && repoDir !== '' ? repoDir : '')
+    const baseUrl = asSafeHttpUrl(repoObj?.url)
+      ?? asSafeHttpUrl(raw.homepage)
+      ?? (latest.kind === 'git' ? latest.repoUrl! : `https://www.npmjs.com/package/${name}`)
+    let url = (subpath !== '' ? monorepoSubpathUrl(baseUrl, subpath, latest.commit ?? 'HEAD') : null) ?? baseUrl
+    // Ensure monorepo sibling packages sharing one repository URL never collide
+    // in `mergeSources` or `/dsh-market/install` URL lookup.
+    if (seenUrls.has(url.toLowerCase())) {
+      url = latest.kind === 'npm'
+        ? `https://www.npmjs.com/package/${name}`
+        : `${url.replace(/#.*$/u, '')}#${encodeURIComponent(name)}`
+    }
+    seenUrls.add(url.toLowerCase())
+
+    const author = typeof raw.author === 'string'
+      ? raw.author.trim()
+      : isPlainObject(raw.author) && typeof raw.author.name === 'string'
+        ? raw.author.name.trim()
+        : ''
+    const owner = author !== '' ? author : ownerFromUrl(url)
+
+    const description = localizedTextToRecord(raw.description, 400)
+      ?? localizedTextToRecord(raw.title, 200)
+      ?? {}
+
+    const meta = isPlainObject(raw.metadata) ? raw.metadata : null
+    const rawCategory = meta?.category
+    const categoryList = (Array.isArray(rawCategory) ? rawCategory : [rawCategory])
+      .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      .map(item => item.trim())
+    const category = categoryList.length === 0
+      ? 'other'
+      : categoryList.length === 1 ? categoryList[0]! : categoryList
+
+    const icon = format1IconUrl(raw.icon, sourceUrl)
+    const sortKeys = meta !== null && isPlainObject(meta.sortKeys) ? meta.sortKeys : null
+    const downloads = sortKeys !== null && typeof sortKeys.downloads === 'number' && Number.isFinite(sortKeys.downloads) && sortKeys.downloads >= 0
+      ? Math.trunc(sortKeys.downloads)
+      : undefined
+    const stars = sortKeys !== null && typeof sortKeys.stars === 'number' && Number.isFinite(sortKeys.stars) && sortKeys.stars >= 0
+      ? Math.trunc(sortKeys.stars)
+      : undefined
+
+    plugins.push({
+      name,
+      owner,
+      url,
+      category,
+      description,
+      npm: latest.kind === 'npm' ? name : null,
+      install: latest.kind === 'npm' ? name : latest.gitSpec!,
+      added: latest.publishDate ?? today,
+      version: latest.version,
+      ...(latest.kind === 'git' ? { git: latest.gitSpec! } : {}),
+      ...(icon !== null ? { icon } : {}),
+      ...(downloads !== undefined ? { downloads } : {}),
+      ...(stars !== undefined ? { stars } : {}),
+    })
+  }
+
+  return {
+    plugins,
+    skipped,
+    categories,
+    updated: newestMs > 0 ? new Date(newestMs).toISOString().slice(0, 10) : (typeof doc.updated === 'string' ? doc.updated : ''),
+    label: localizedTextToRecord(doc.title, 60) ?? asLabel(doc.label ?? doc.name),
+  }
+}
+
 /** Entries a private catalog may carry, made safe to hand to the rest of the market. */
-function cleanEntries(value: unknown, baseDir?: string): { plugins: RegistryPlugin[]; skipped: number; categories: Record<string, Record<string, string>>; updated: string; label: LocalizedLabel | null } {
+function cleanEntries(value: unknown, baseDir?: string, sourceUrl?: string): { plugins: RegistryPlugin[]; skipped: number; categories: Record<string, Record<string, string>>; updated: string; label: LocalizedLabel | null } {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new SourceFailure('invalid', 'not a catalog document')
   const doc = value as Record<string, unknown>
+  if (typeof doc.format === 'number') {
+    if (doc.format !== 1) throw new SourceFailure('invalid', `unsupported market index format ${String(doc.format)}`)
+    if (!Array.isArray(doc.plugins)) throw new SourceFailure('invalid', 'no "plugins" list')
+    return cleanFormat1Entries(doc, sourceUrl)
+  }
   if (!Array.isArray(doc.plugins)) throw new SourceFailure('invalid', 'no "plugins" list')
   const plugins: RegistryPlugin[] = []
   let skipped = 0
@@ -480,7 +795,7 @@ function remember(
   try { parsed = JSON.parse(text) } catch {
     throw new SourceFailure('invalid', 'not JSON')
   }
-  const clean = cleanEntries(parsed, baseDir)
+  const clean = cleanEntries(parsed, baseDir, source.url)
   if (clean.plugins.length === 0) throw new SourceFailure('empty', clean.skipped > 0 ? `${String(clean.skipped)} unusable entries` : '')
   const registry: Registry = {
     updated: clean.updated,

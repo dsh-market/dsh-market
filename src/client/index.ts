@@ -22,6 +22,9 @@ import { SettingsCard } from './SettingsCard.tsx'
 import { SourceRepoLink } from './SourceRepoLink.tsx'
 import { installSettingsNavIcon } from './settings-nav-icon.ts'
 import { createHostNavigation } from './host-navigation.ts'
+import { createHostPluginChanges, type HostPluginChanges } from './host-plugin-changes.ts'
+import { createHostDirectoryPicker, type RenderFactorySlot, type SlotsFactorySurface } from './host-directory-picker.ts'
+import { MARKET_INSTALL_ACTION, MarketActionCardBody, type ActionCardBodyProps, type ClientActionCardsRegistry } from './ActionCardBody.tsx'
 import { FindPluginOverlay, FindPluginRow, FindPluginRowBoundary } from './FindPluginCard.tsx'
 import { onFindPluginExecuted } from './find-plugin-overlay.ts'
 import { createSidebarEntry, SIDEBAR_PANEL_ID, SIDEBAR_PANEL_ORDER } from './sidebar-entry.ts'
@@ -212,6 +215,7 @@ function mountMarket(ctx: MarketClientContext): void {
    * or after this package mounts. See host-navigation.ts.
    */
   const hostNavigation = createHostNavigation()
+  const hostPluginChanges = createHostPluginChanges()
 
   // The `/find-plugin` command's row in the chat, drawn as plugin cards. The
   // chat lets a plugin replace a command's row by name; where the slot is
@@ -231,7 +235,11 @@ function mountMarket(ctx: MarketClientContext): void {
    * per call: the props are live (locale, theme, the host's preferred
    * subsection), and a cached element would freeze the first caller's.
    */
-  const buildMarketElement = (ownerProps: { preferredSubsectionId?: string; surface?: 'settings' | 'sidebar' | 'plugins' } = {}): unknown => marketElement({
+  const buildMarketElement = (ownerProps: {
+    preferredSubsectionId?: string
+    surface?: 'settings' | 'sidebar' | 'plugins'
+    renderFactorySlot?: RenderFactorySlot
+  } = {}): unknown => marketElement({
     t,
     locale: ctx.locale,
     theme: ctx.theme,
@@ -249,6 +257,8 @@ function mountMarket(ctx: MarketClientContext): void {
     preferredSubsectionId: ownerProps.preferredSubsectionId,
     sidebar,
     hostNavigation,
+    hostPluginChanges,
+    hostDirectoryPicker: createHostDirectoryPicker(ctx.slots as unknown as SlotsFactorySurface, ownerProps.renderFactorySlot),
     surface: ownerProps.surface ?? 'settings',
   })
 
@@ -260,7 +270,7 @@ function mountMarket(ctx: MarketClientContext): void {
       label: () => t('nav'),
       locale: NS,
       inject: () => ({ t }),
-    }, (ownerProps: { preferredSubsectionId?: string } = {}) => h(
+    }, (ownerProps: { preferredSubsectionId?: string; renderFactorySlot?: RenderFactorySlot } = {}) => h(
       SettingsNoticeFrame,
       { t, entries, hostNavigation },
       buildMarketElement({ ...ownerProps, surface: 'settings' }) as ReactNode,
@@ -300,7 +310,10 @@ function mountMarket(ctx: MarketClientContext): void {
       label: () => t('nav'),
       locale: NS,
       inject: () => ({ t }),
-    }, () => buildMarketElement({ surface: 'plugins' }))
+    }, (ownerProps: { renderFactorySlot?: RenderFactorySlot } = {}) => buildMarketElement({
+      surface: 'plugins',
+      renderFactorySlot: ownerProps.renderFactorySlot,
+    }))
     return typeof off === 'function' ? off as () => void : () => {}
   })
 
@@ -336,7 +349,10 @@ function mountMarket(ctx: MarketClientContext): void {
       key: SIDEBAR_PANEL_ID,
       locale: NS,
       inject: () => ({ t }),
-    }, () => h('div', { className: css.panelHost }, buildMarketElement({ surface: 'sidebar' }) as ReactNode))
+    }, (ownerProps: { renderFactorySlot?: RenderFactorySlot } = {}) => h('div', { className: css.panelHost }, buildMarketElement({
+      surface: 'sidebar',
+      renderFactorySlot: ownerProps.renderFactorySlot,
+    }) as ReactNode))
     const offRow = ctx.slots.register({
       name: 'sidebar.panellist',
       id: SIDEBAR_PANEL_ID,
@@ -383,6 +399,32 @@ function mountMarket(ctx: MarketClientContext): void {
         ? { openList: () => { scoped.pluginNavigation.openList?.() } }
         : {}),
     })
+  })
+  // Read-only in-flight bundle activity from the host's Plugins page (dsh 0.2.3+).
+  ;(ctx as unknown as {
+    inject(services: string[], callback: (scoped: { pluginChanges: HostPluginChanges }) => void): void
+  }).inject(['pluginChanges'], (scoped) => {
+    if (typeof scoped.pluginChanges?.bundle === 'function') {
+      hostPluginChanges.attach(scoped.pluginChanges)
+    }
+  })
+  // Native Action Card renderer for `dsh_market_install_plugin` (dsh 0.2.2+ / 0.2.3-alpha).
+  ;(ctx as unknown as {
+    inject(services: string[], callback: (scoped: {
+      actionCards: ClientActionCardsRegistry
+      effect(cb: () => () => void, label?: string): void
+    }) => void): void
+  }).inject(['actionCards'], (scoped) => {
+    if (typeof scoped.actionCards?.register !== 'function') return
+    scoped.effect(() => scoped.actionCards.register({
+      action: MARKET_INSTALL_ACTION,
+      locale: NS,
+      Body: (props: ActionCardBodyProps) => h(MarketActionCardBody, {
+        ...props,
+        navigation: hostNavigation,
+        lang: ctx.locale.getSnapshot().active,
+      }),
+    }), 'dsh-market: action card body')
   })
   const retire = (): void => {
     entries.retire()

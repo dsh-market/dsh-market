@@ -412,6 +412,7 @@ describe('host adaptation', () => {
       ['desktopPnpm'],
       ['settings'],
       ['connection', 'connection.authentication'],
+      ['actionCards'],
       ['commands'],
     ])
     expect(state.factoryArgs).toEqual([[desktopPnpm, '/private/dsh/desktop']])
@@ -448,7 +449,7 @@ describe('host adaptation', () => {
 
     // Everything else is wired exactly as before; only the optional command
     // registry is never asked for, so the command cannot appear.
-    expect(ctx.injectCalls).toEqual([['webServer', 'loader'], ['desktopPnpm']])
+    expect(ctx.injectCalls).toEqual([['webServer', 'loader'], ['desktopPnpm'], ['actionCards']])
     expect(ctx.injectCalls.flat()).not.toContain('commands')
   })
 
@@ -481,7 +482,7 @@ describe('host adaptation', () => {
     })
     apply(ctx as never)
 
-    expect(ctx.injectCalls).toEqual([['webServer', 'loader'], ['desktopPnpm'], ['commands']])
+    expect(ctx.injectCalls).toEqual([['webServer', 'loader'], ['desktopPnpm'], ['actionCards'], ['commands']])
     expect(state.mounts).toEqual([])
     expect(state.factoryArgs).toEqual([])
   })

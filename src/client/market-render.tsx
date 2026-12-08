@@ -55,7 +55,7 @@ type MarketRenderIn = { props: MarketSectionProps }
     'activations' | 'backupRestored' | 'bodyRef' | 'bootId' | 'busyUrl' | 'cancelling' | 'capsOpen' |
     'catalogPreview' | 'catalogVersionTip' | 'catsOpen' | 'catsSentinel' | 'catsStuck' | 'catsWrapRef' |
     'clearingStale' | 'data' | 'doneUrls' | 'envReady' |
-    'groupOrder' | 'groups' | 'hostCompatibility' | 'hotNames' | 'hotUrls' | 'installTimes' |
+    'groupOrder' | 'groups' | 'hostBusyNames' | 'hostCompatibility' | 'hotNames' | 'hotUrls' | 'installTimes' |
     'installed' | 'installedFiles' | 'installedMenuName' | 'installedSort' | 'installedView' |
     'lang' | 'localDescriptions' | 'notes' | 'openInHost' | 'openLightbox' | 'openOperations' |
     'pendingBackup' | 'pendingDependencies' | 'pluginMenuUrl' | 'progressCurrent' | 'progressDone' |
@@ -87,7 +87,7 @@ export function useMarketRender(c: MarketRenderIn) {
     catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel,
     doGroupAction, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls,
     effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups,
-    hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes,
+    hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes,
     installed, installedFiles, installedMenuName, installedSort, installedView, lang,
     localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup,
     pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct,
@@ -297,7 +297,7 @@ export function useMarketRender(c: MarketRenderIn) {
     const favoriteUrl = entry?.url
     const favorited = favoriteUrl !== undefined && favoriteUrlSet.has(favoriteUrl)
     const removing = removingName === name
-    const uninstallBusy = removingName !== null || busyUrl !== null || updatingName !== null
+    const uninstallBusy = removingName !== null || busyUrl !== null || updatingName !== null || hostBusyNames.has(name)
     const spec = String(installed[name] ?? '')
     const status = updates[name]
     const localDev = isLocalDev(spec, status)

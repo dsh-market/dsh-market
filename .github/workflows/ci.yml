@@ -180,13 +180,13 @@ jobs:
         # the profile's package.json). The market never runs it from inside a
         # running Desktop, so nothing here depends on the difference; the CLI
         # path this lane drives is the web profile's, unchanged.
-        dsh: ['0.1.0-rc.8', '0.1.2-alpha.2', '0.1.7-rc.2', '0.2.0-rc.2', '0.2.1-alpha.4', '0.2.1-rc.1', '0.2.1-rc.2']
+        dsh: ['0.1.0-rc.8', '0.1.2-alpha.2', '0.1.7-rc.2', '0.2.0-rc.2', '0.2.1-alpha.4', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.2-rc.5']
         exclude:
           # Host-API breakage is platform-independent, and Windows web-e2e is
           # the slowest job in the matrix (~8 min). Running the older and the
           # prerelease lines on Linux alone catches that class without doubling
           # the critical path. The line users actually get — npm's `latest`,
-          # now 0.2.0-rc.2, and the one nearly every Desktop report comes from —
+          # now 0.2.2-rc.5, and the one nearly every Desktop report comes from —
           # runs on both, because the install chain itself is where Windows
           # differs. 0.1.0-rc.8 keeps its Windows job as the oldest supported
           # floor.
@@ -194,6 +194,8 @@ jobs:
             dsh: '0.1.2-alpha.2'
           - os: windows-latest
             dsh: '0.1.7-rc.2'
+          - os: windows-latest
+            dsh: '0.2.0-rc.2'
           - os: windows-latest
             dsh: '0.2.1-alpha.4'
           - os: windows-latest

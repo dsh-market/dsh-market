@@ -1127,6 +1127,19 @@
    dialog and the sidebar page. */
 .backupGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .backupCard{background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-xl,20px);padding:16px;display:flex;flex-direction:column;gap:10px}
+.backupDivider{border:0;border-top:.5px solid var(--dsw-alias-border-l2,#00000014);margin:6px 0 2px}
+.backupSubhead{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
+.backupDirRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.backupDirRow > :first-child{flex:1 1 200px;min-width:0}
+.backupMeta{font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280);margin:0}
+.actionCardBody{display:flex;flex-direction:column;gap:8px}
+.actionCardMeta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.actionCardPkg{font-size:12px;padding:2px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform,#f3f4f6);color:var(--dsw-alias-label-primary,inherit);overflow-wrap:anywhere}
+.actionCardReason{font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280);line-height:1.5}
+.actionCardFooter{border-top:.5px solid var(--dsw-alias-border-l1,#00000014);padding-top:12px;margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.actionCardScope{font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280)}
+.actionCardActions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.actionCardStatus{border-top:.5px solid var(--dsw-alias-border-l1,#00000014);padding-top:10px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#6b7280);overflow-wrap:anywhere}
 .backupCard h3{font-size:14px;margin:0}
 .backupCard p{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280);margin:0}
 .backupActions{display:flex;gap:8px;flex-wrap:wrap;position:relative}

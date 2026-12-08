@@ -97,7 +97,12 @@ import { resolveDshHome } from './home-paths.ts'
 import { asHmr, claimInstance, reloadSelf, selfReloadReply, type SelfReloadOutcome } from './self-reload.ts'
 import { readTelemetryState, sendOpened, setTelemetryEnabled, startHeartbeat, type HeartbeatOptions } from './telemetry.ts'
 import { clearWebdavSecret, readWebdavSecret, webdavSecretFor, writeWebdavSecret } from './webdav-secret.ts'
-import { detectedDebugger, detectedSupervisor, restartAllowed, scheduleRestart, servingPort, trustedRestartRequest, trustedDownloadRequest, trustedSelfUninstallRequest, selfUninstallReachableFrom, type RecoveryHandoffConfig, restartReachableFrom } from './restart.ts'
+import {
+  clearLocalBackupConfig, LocalBackupError, readLocalBackupConfig, readLocalBackupState,
+  readLocalFolderBackup, saveLocalBackupDir, writeLocalFolderBackup,
+} from './local-backup.ts'
+import { currentActionCardBridge, setActionCardBridge, type ActionCardBridge } from './action-cards.ts'
+import { detectedDebugger, detectedSupervisor, restartAllowed, scheduleRestart, servingPort, trustedRestartRequest, trustedDownloadRequest, trustedLocalFolderRequest, trustedSelfUninstallRequest, selfUninstallReachableFrom, type RecoveryHandoffConfig, restartReachableFrom } from './restart.ts'
 import type { RecoveryPlugin } from './recovery.ts'
 import { activationAfterReplace, brokenClientBundles, bundlePatchIsEmpty, checkClientBundle, defaultHostRuntimeFacts, findUnservedConfigNamespaces, hasHostHalf, hostPeerGate, isDeclaredLibraryDsh, newlyBrokenBundles, peerGateRemedy, verifyActivation } from './verify.ts'
 import {
@@ -584,7 +589,8 @@ function blockedBuilds(result: { ignoredBuilds?: unknown; stdout: string; stderr
  * refusal for a git dependency, which is the other code the approval path can
  * clear.
  */
-function failedOnBlockedBuilds(result: { exitCode: number | null; stdout: string; stderr: string }): boolean {
+function failedOnBlockedBuilds(result: { exitCode: number | null; stdout: string; stderr: string; ignoredBuilds?: readonly string[] }): boolean {
+  if (Array.isArray(result.ignoredBuilds) && result.ignoredBuilds.length > 0) return true
   const code = classifyPnpmFailure(`${result.stderr}\n${result.stdout}`, result.exitCode)?.code
   return code === 'ignored-builds' || code === 'git-prepare-not-allowed'
 }
@@ -4307,6 +4313,61 @@ export function mountMarketRoutes(
           })
         } catch (error) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }),
+
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/local-backup',
+      handler: async (request, response) => {
+        if (request.method === 'GET') {
+          if (!sameOrigin(request) || !trustedLocalFolderRequest(request)) {
+            return sendJson(response, 403, { error: 'local folder backup is limited to same-origin local requests' })
+          }
+          return sendJson(response, 200, readLocalBackupState())
+        }
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'GET, POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request) || !trustedLocalFolderRequest(request)) {
+          return sendJson(response, 403, { error: 'local folder backup is limited to same-origin local requests' })
+        }
+        try {
+          const read = await readAdmittedJsonBody<{ action?: unknown; dir?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
+          if (body.action === 'clear-dir') {
+            clearLocalBackupConfig()
+            return sendJson(response, 200, { ok: true, dir: null, hasFile: false, lastBackupAt: null })
+          }
+          if (body.action === 'save-dir') {
+            const state = saveLocalBackupDir(body.dir)
+            return sendJson(response, 200, { ok: true, ...state })
+          }
+          const dir = typeof body.dir === 'string' && body.dir.trim() !== ''
+            ? body.dir.trim()
+            : readLocalBackupConfig()?.dir ?? ''
+          if (body.action === 'backup') {
+            const written = writeLocalFolderBackup(dir, createProfileBackup(config.profile, activeProfileDir))
+            logEvent('info', 'local-backup', `wrote backup to ${written.file}`)
+            return sendJson(response, 200, { ok: true, ...written, hasFile: true })
+          }
+          if (body.action === 'restore') {
+            const loaded = readLocalFolderBackup(dir)
+            return sendJson(response, 200, { ok: true, dir: loaded.dir, file: loaded.file, backup: loaded.backup })
+          }
+          sendJson(response, 400, { error: 'invalid local backup action' })
+        } catch (error) {
+          const status = error instanceof LocalBackupError ? 400 : 500
+          const message = error instanceof Error ? error.message : String(error)
+          logEvent('error', 'local-backup', `local folder backup failed — ${message}`)
+          sendJson(response, status, {
+            error: message,
+            ...(error instanceof LocalBackupError ? { code: error.code } : {}),
+          })
         }
       },
     }),
@@ -8409,7 +8470,11 @@ export function mountMarketRoutes(
             // Same rule as the install route (#754): a failure that merely
             // MENTIONS a skipped build is not a failure ABOUT one, and offering
             // to approve it sends the user to press a button that cannot help.
-            const ignoredBuilds = ok || cancelled || !failedOnBlockedBuilds(result) ? undefined : blockedBuilds(result)
+            const ignoredBuilds = cancelled
+              ? undefined
+              : ok
+                ? (Array.isArray(result.ignoredBuilds) && result.ignoredBuilds.length > 0 ? [...result.ignoredBuilds] : undefined)
+                : failedOnBlockedBuilds(result) ? blockedBuilds(result) : undefined
             if (ok) clearBrokenPlugin(name)
             // #1093: the same leftover rows, on the update side. The old
             // version's `minimumReleaseAgeExclude` row outlives the update and
@@ -9330,7 +9395,7 @@ export function mountMarketRoutes(
             // must add to them, never replace them. The bare name authorizes
             // it on pnpm 10.26+ and 11.0–11.5; the key pnpm printed, when it
             // printed one, is what the others match.
-            const refused = printedBuildKeys.has(name)
+            const refused = printedBuildKeys.has(name) || commandRuntime?.hasPendingBuild?.(name) === true
             const printedKeys = printedKeysFor(name)
             if (keys.length > 0 || refused) {
               packages.push(name, ...keys, ...printedKeys)
@@ -9342,6 +9407,7 @@ export function mountMarketRoutes(
           }
           pendingRollbacks.clear()
           const approved = setAllowBuilds(config.profile, packages, activeProfileDir)
+          commandRuntime?.approveBuilds?.(requested)
           logEvent('info', 'approve-builds', `allowed build scripts: ${approved.join(', ')}`)
           sendJson(response, 200, { ok: true, approved })
         } catch (error) {
@@ -10547,11 +10613,37 @@ export function mountMarketRoutes(
     throw error
   }
 
+  const actionCardBridge: ActionCardBridge = {
+    readInstalled: () => readInstalled(config.profile, activeProfileDir),
+    installByUrl: async (url: string) => {
+      const syntheticSource = {
+        headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage
+      const { status, payload } = await invokeLegacy('/dsh-market/install', syntheticSource, 'POST', { url })
+      const body = (payload !== null && typeof payload === 'object' ? payload : {}) as {
+        ok?: unknown; hot?: unknown; restartRequired?: unknown; error?: unknown
+      }
+      if (status >= 200 && status < 300 && body.ok === true) {
+        return {
+          ok: true,
+          hot: body.hot === true,
+          restartRequired: body.restartRequired === true || body.hot === false,
+        }
+      }
+      return {
+        ok: false,
+        error: typeof body.error === 'string' && body.error !== '' ? body.error : `HTTP ${status}`,
+      }
+    },
+  }
+  setActionCardBridge(actionCardBridge)
   startCheckoutRepair()
   const stopHeartbeat = startHeartbeat(telemetryOptions)
   instanceClaim = claimInstance(marketVersion())
   return async () => {
     disposed = true
+    if (currentActionCardBridge() === actionCardBridge) setActionCardBridge(null)
     instanceClaim?.release()
     if (swappingSelf) forgetMarketVersion()
     resetHotState()

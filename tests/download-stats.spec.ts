@@ -80,4 +80,27 @@ describe('download statistic disclosure', () => {
         .toBe(en.downloadsMeaning.replace('{0}', '7'))
     }
   })
+
+  it('shows npm + npmmirror breakdown when both valid counts sum to total, and falls back otherwise', () => {
+    const stats = {
+      downloads: 1872425,
+      downloadsNpm: 1084291,
+      downloadsNpmmirror: 788134,
+      downloadsStart: '2026-11-08',
+      downloadsEnd: '2026-12-07',
+    }
+    expect(downloadStatsText(stats, english)).toBe(
+      en.downloadsMeaningCombined.replace('{0}', '1872425').replace('{1}', '1084291').replace('{2}', '788134')
+      + en.downloadsWindow.replace('{0}', '2026-11-08').replace('{1}', '2026-12-07'),
+    )
+    expect(downloadStatsText(stats, chinese)).toBe(
+      zh.downloadsMeaningCombined.replace('{0}', '1872425').replace('{1}', '1084291').replace('{2}', '788134')
+      + zh.downloadsWindow.replace('{0}', '2026-11-08').replace('{1}', '2026-12-07'),
+    )
+    // Mismatched or partial breakdown falls back to plain total instead of lying.
+    expect(downloadStatsText({ downloads: 100, downloadsNpm: 60, downloadsNpmmirror: 30 }, english))
+      .toBe(en.downloadsMeaning.replace('{0}', '100'))
+    expect(downloadStatsText({ downloads: 100, downloadsNpm: 100, downloadsNpmmirror: null }, english))
+      .toBe(en.downloadsMeaning.replace('{0}', '100'))
+  })
 })

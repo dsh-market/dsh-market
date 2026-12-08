@@ -666,3 +666,169 @@ describe('internal repository entries', () => {
     expect(installTargetFor({ ...entry, git: 'file:///etc', source: { id: 'acme' } })).toBeNull()
   })
 })
+
+describe('official Format 1 market index (@deepseek-ai/dsh-plugin-market-index)', () => {
+  const SHA = '0123456789abcdef0123456789abcdef01234567'
+
+  it('parses npm and git plugins, picks highest SemVer, resolves relative HTTPS raster icons, and maps localized text', async () => {
+    const doc = {
+      format: 1,
+      title: { 'zh-CN': '官方商店索引', 'en-US': 'Official Market Index' },
+      metadata: {
+        categories: {
+          tools: { title: { 'zh-CN': '效率工具', 'en-US': 'Tools' } },
+        },
+      },
+      plugins: [
+        {
+          name: '@acme/helper',
+          title: { zh: '助手', en: 'Helper' },
+          description: { 'zh-CN': '中文描述', 'en-US': 'English description' },
+          author: 'Acme Team',
+          icon: './icons/helper.png',
+          repository: { url: 'https://github.com/acme/helper' },
+          metadata: { category: 'tools', sortKeys: { downloads: 1234, stars: 56 } },
+          versions: [
+            { version: '1.0.0', publishTimestamp: 1700000000, source: { type: 'npm', registry: 'https://evil.example/' } },
+            { version: '1.2.0', publishTimestamp: 1760000000, source: { type: 'npm' } },
+            { version: '1.1.0-beta.1', publishTimestamp: 1750000000, source: { type: 'npm' } },
+          ],
+        },
+        {
+          name: 'acme-git-plugin',
+          description: 'Git plugin',
+          icon: 'https://cdn.acme.example/icon.svg',
+          metadata: { category: 'custom' },
+          versions: [
+            {
+              version: '0.3.0',
+              publishTimestamp: 1761000000,
+              source: {
+                type: 'git',
+                url: 'https://github.com/acme/mono.git',
+                commit: SHA,
+                path: 'packages/acme-git-plugin',
+              },
+            },
+          ],
+        },
+      ],
+    }
+
+    routedFetch({ 'index.acme.example/v1/index.json': () => json(doc) })
+    const result = await loadExtra({
+      id: 'official-v1',
+      kind: 'user',
+      label: { zh: 'fallback', en: 'fallback' },
+      url: 'https://index.acme.example/v1/index.json',
+      headers: {},
+    }, { fresh: true })
+
+    expect(result.info.status).toBe('ok')
+    expect(result.info.count).toBe(2)
+    expect(result.info.label).toMatchObject({ zh: '官方商店索引', en: 'Official Market Index' })
+    expect(result.registry!.categories.tools).toMatchObject({ zh: '效率工具', en: 'Tools' })
+
+    const npmEntry = result.registry!.plugins.find(p => p.name === '@acme/helper')!
+    expect(npmEntry).toMatchObject({
+      name: '@acme/helper',
+      owner: 'Acme Team',
+      url: 'https://github.com/acme/helper',
+      category: 'tools',
+      npm: '@acme/helper',
+      install: '@acme/helper',
+      version: '1.2.0',
+      icon: 'https://index.acme.example/v1/icons/helper.png',
+      downloads: 1234,
+      stars: 56,
+    })
+    expect(npmEntry.description).toMatchObject({ zh: '中文描述', en: 'English description' })
+    expect(installTargetFor({ ...npmEntry, source: { id: 'official-v1' } })).toBe('@acme/helper')
+
+    const gitEntry = result.registry!.plugins.find(p => p.name === 'acme-git-plugin')!
+    expect(gitEntry).toMatchObject({
+      name: 'acme-git-plugin',
+      owner: 'acme',
+      url: `https://github.com/acme/mono/tree/${SHA}/packages/acme-git-plugin`,
+      category: 'custom',
+      npm: null,
+      version: '0.3.0',
+      git: `git+https://github.com/acme/mono.git#${SHA}&path:/packages/acme-git-plugin`,
+      install: `git+https://github.com/acme/mono.git#${SHA}&path:/packages/acme-git-plugin`,
+    })
+    // SVG icons are dropped for safety.
+    expect(gitEntry.icon).toBeUndefined()
+    expect(installTargetFor({ ...gitEntry, source: { id: 'official-v1' } })).toBe(gitEntry.git)
+  })
+
+  it('keeps monorepo sibling packages distinct without colliding in mergeSources', async () => {
+    const file = writeJson('format1-mono.json', {
+      format: 1,
+      title: 'Monorepo',
+      plugins: [
+        {
+          name: '@acme/pkg-a',
+          repository: { url: 'https://github.com/acme/monorepo', directory: 'packages/pkg-a' },
+          versions: [{ version: '1.0.0', source: { type: 'npm' } }],
+        },
+        {
+          name: '@acme/pkg-b',
+          repository: { url: 'https://github.com/acme/monorepo', directory: 'packages/pkg-b' },
+          versions: [{ version: '1.0.0', source: { type: 'npm' } }],
+        },
+        {
+          name: '@acme/pkg-c',
+          repository: { url: 'https://github.com/acme/monorepo' },
+          versions: [{ version: '1.0.0', source: { type: 'npm' } }],
+        },
+        {
+          name: '@acme/pkg-d',
+          repository: { url: 'https://github.com/acme/monorepo' },
+          versions: [{ version: '1.0.0', source: { type: 'npm' } }],
+        },
+      ],
+    })
+    const res = await loadExtra({ id: 'mono', kind: 'policy', label: { zh: 'M', en: 'M' }, file, headers: {} }, { fresh: true })
+    expect(res.info.status).toBe('ok')
+    expect(res.registry!.plugins).toHaveLength(4)
+    const merged = mergeSources({
+      publicRegistry: null,
+      publicInfo: null,
+      extras: [{ info: res.info, registry: res.registry }],
+      allow: null,
+    })
+    expect(merged.plugins.map(p => p.name)).toEqual(['@acme/pkg-a', '@acme/pkg-b', '@acme/pkg-c', '@acme/pkg-d'])
+  })
+
+  it('skips unsafe Format 1 entries and rejects unsupported future format numbers', async () => {
+    const file = writeJson('format1-mixed.json', {
+      format: 1,
+      title: 'Mixed',
+      plugins: [
+        { name: '../bad', versions: [{ version: '1.0.0', source: { type: 'npm' } }] },
+        { name: 'bad-commit', versions: [{ version: '1.0.0', source: { type: 'git', url: 'https://github.com/o/r.git', commit: 'not-a-sha' } }] },
+        { name: 'bad-path', versions: [{ version: '1.0.0', source: { type: 'git', url: 'https://github.com/o/r.git', commit: SHA, path: '../escape' } }] },
+        { name: 'bad-proto', versions: [{ version: '1.0.0', source: { type: 'git', url: 'http://github.com/o/r.git', commit: SHA } }] },
+        { name: 'bad-creds', versions: [{ version: '1.0.0', source: { type: 'git', url: 'https://user:pass@github.com/o/r.git', commit: SHA } }] },
+        { name: 'good-pkg', icon: 'javascript:alert(1)', versions: [{ version: '2.0.0', source: { type: 'npm' } }] },
+      ],
+    })
+    const res = await loadExtra({ id: 'mixed', kind: 'policy', label: { zh: 'M', en: 'M' }, file, headers: {} }, { fresh: true })
+    expect(res.info.status).toBe('ok')
+    expect(res.info.count).toBe(1)
+    expect(res.info.skipped).toBe(5)
+    expect(res.registry!.plugins[0]).toMatchObject({
+      name: 'good-pkg',
+      npm: 'good-pkg',
+      url: 'https://www.npmjs.com/package/good-pkg',
+      category: 'other',
+      version: '2.0.0',
+    })
+    expect(res.registry!.plugins[0]!.icon).toBeUndefined()
+
+    const future = writeJson('format2.json', { format: 2, plugins: [] })
+    const bad = await loadExtra({ id: 'future', kind: 'policy', label: { zh: 'F', en: 'F' }, file: future, headers: {} }, { fresh: true })
+    expect(bad.info.status).toBe('failed')
+    expect(bad.info.error?.code).toBe('invalid')
+  })
+})

@@ -370,6 +370,21 @@ export function trustedRestartRequest(request: Pick<IncomingMessage, 'headers' |
 }
 
 /**
+ * Whether a local-folder backup request arrived from the machine running the
+ * host itself: either DSH Desktop's headerless loopback proxy, or a direct
+ * non-cross-site loopback request (never a remote `--trusted-host` browser).
+ *
+ * `Origin` validation stays with `sameOrigin(request)` at the route boundary,
+ * which already admits both Desktop's stripped `Origin` (#648) and Chrome 151+'s
+ * portless loopback `Origin` (#1031).
+ */
+export function trustedLocalFolderRequest(request: Pick<IncomingMessage, 'headers' | 'socket'>): boolean {
+  if (desktopForwardedRequest(request)) return true
+  if (request.headers['sec-fetch-site'] === 'cross-site') return false
+  return directLoopbackRequest(request)
+}
+
+/**
  * Whether a download navigation may fetch a sensitive GET export.
  * Browsers do NOT send an Origin header on same-origin GET navigations
  * (`<a href="/..." download>`), so unlike process-control requests a missing

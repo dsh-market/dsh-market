@@ -20,6 +20,8 @@ import { MarketSection } from './MarketSection.tsx'
 import type { MarketSectionProps } from './MarketSection.tsx'
 import type { Translate } from './market-data.ts'
 import type { HostNavigationStore } from './host-navigation.ts'
+import type { HostPluginChangesStore } from './host-plugin-changes.ts'
+import type { HostDirectoryPicker } from './host-directory-picker.ts'
 import type { SidebarEntry } from './sidebar-entry.ts'
 
 /** Everything the panel needs from the client context, plus its own actions. */
@@ -41,6 +43,10 @@ export interface MarketElementProps {
    * plugin's menu offers no way to the host's own page for it.
    */
   hostNavigation?: HostNavigationStore
+  /** The host's `pluginChanges` (dsh 0.2.3+), when provided. */
+  hostPluginChanges?: HostPluginChangesStore
+  /** The host's `directory.browser` picker (dsh 0.2.3+), when provided. */
+  hostDirectoryPicker?: HostDirectoryPicker
   /**
    * Where this panel is mounted. Only the settings page offers the sidebar
    * shortcut; the sidebar page must not offer itself, and the Plugins page's
@@ -75,6 +81,8 @@ export function marketElement(props: MarketElementProps): unknown {
     preferredSubsectionId: props.preferredSubsectionId,
     sidebar: props.sidebar,
     hostNavigation: props.hostNavigation,
+    hostPluginChanges: props.hostPluginChanges,
+    hostDirectoryPicker: props.hostDirectoryPicker,
     surface: props.surface,
   }))
 }

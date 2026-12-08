@@ -5,6 +5,8 @@
 import type { MarketLocaleStore, RegistryPlugin, ThemeSnapshot, Translate } from './market-data.ts'
 import type { SidebarEntry } from './sidebar-entry.ts'
 import type { HostNavigationStore } from './host-navigation.ts'
+import type { HostPluginChangesStore } from './host-plugin-changes.ts'
+import type { HostDirectoryPicker } from './host-directory-picker.ts'
 
 /**
  * `/dsh-market/dismiss-broken` answers with the whole remaining map, but only
@@ -32,6 +34,16 @@ export interface MarketSectionProps {
    * offer no link to the host's own page for them.
    */
   hostNavigation?: HostNavigationStore
+  /**
+   * The host's `pluginChanges` (dsh 0.2.3+). Absent, the market does not
+   * mirror operations started from the host's Plugins page.
+   */
+  hostPluginChanges?: HostPluginChangesStore
+  /**
+   * The host's `directory.browser` Slot Component Factory (dsh 0.2.3+).
+   * Absent, local folder inputs fall back to manual path entry.
+   */
+  hostDirectoryPicker?: HostDirectoryPicker
   /**
    * Which mount this is. Only the settings page may offer the sidebar
    * shortcut; the sidebar page must not ask to open itself, and the Plugins
