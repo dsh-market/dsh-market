@@ -227,10 +227,12 @@ describe('native Action Cards (dsh_market_install_plugin)', () => {
     expect(service.skillProvider).toHaveBeenCalledTimes(1)
     expect(skills.registerProvider).toHaveBeenCalledWith(skillProviderObj)
 
-    // Must satisfy `@deepseek-ai/dsh-skill`'s `validateCandidate` contract:
-    // kebab-case name, non-empty description, invocation booleans, string
-    // source & provider, finite numeric rank, and locator.
-    expect(capturedCandidate).toEqual({
+    // Mirror `@deepseek-ai/dsh-skill`'s exact `validateCandidate` contract (#1375, #1377):
+    // kebab-case name, non-empty description, boolean invocation policy, string
+    // source & provider (non-reserved, matching provider.name), finite rank, and
+    // optional string `whenToUse` / `path`.
+    const candidate = capturedCandidate as Record<string, unknown>
+    expect(candidate).toEqual({
       name: 'dsh-market-install-card',
       description: expect.any(String),
       invocation: { modelInvocable: true, userInvocable: false },
@@ -239,23 +241,38 @@ describe('native Action Cards (dsh_market_install_plugin)', () => {
       rank: 600,
       locator: null,
     })
-    expect((capturedCandidate as { name: string }).name).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    expect((capturedCandidate as { description: string }).description.length).toBeGreaterThan(0)
+    expect(candidate.name).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    expect((candidate.description as string).length).toBeGreaterThan(0)
+    expect(typeof candidate.source).toBe('string')
+    expect(typeof candidate.provider).toBe('string')
+    expect(candidate.provider).not.toBe('runtime')
+    expect(typeof candidate.rank === 'number' && Number.isFinite(candidate.rank)).toBe(true)
+    expect(candidate.whenToUse === undefined || typeof candidate.whenToUse === 'string').toBe(true)
+    expect(candidate.path === undefined || typeof candidate.path === 'string').toBe(true)
 
-    // Must satisfy `@deepseek-ai/dsh-skill`'s `validateDefinition` contract:
-    // carries `content` (string, not `body`) and omits `rank` / `locator`.
+    // Mirror `@deepseek-ai/dsh-skill`'s exact `validateDefinition` contract:
+    // carries `content` (string, not `body`), matches candidate name, and omits
+    // discovery-only `rank` / `locator`.
     const definition = await capturedGet!(capturedCandidate) as Record<string, unknown>
     expect(definition).toMatchObject({
-      name: 'dsh-market-install-card',
-      description: (capturedCandidate as { description: string }).description,
+      name: candidate.name,
+      description: candidate.description,
       invocation: { modelInvocable: true, userInvocable: false },
-      provider: 'dsh-market',
-      source: 'bundled',
+      provider: candidate.provider,
+      source: candidate.source,
       content: expect.stringContaining(MARKET_INSTALL_ACTION),
     })
+    expect(typeof definition.content).toBe('string')
+    expect((definition.content as string).length).toBeGreaterThan(0)
+    expect(definition.whenToUse === undefined || typeof definition.whenToUse === 'string').toBe(true)
+    expect(definition.path === undefined || typeof definition.path === 'string').toBe(true)
     expect(definition).not.toHaveProperty('body')
     expect(definition).not.toHaveProperty('rank')
     expect(definition).not.toHaveProperty('locator')
+
+    // Calling `get()` without `listed` (defensive fallback) must still produce a valid definition.
+    const fallbackDefinition = await capturedGet!() as Record<string, unknown>
+    expect(fallbackDefinition).toEqual(definition)
 
     dispose()
     expect(disposeCard).toHaveBeenCalledTimes(1)

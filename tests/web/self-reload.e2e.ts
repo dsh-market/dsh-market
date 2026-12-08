@@ -248,15 +248,23 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
       throw new Error('operation never settled')
     }
     const pageLoadsIt = async (): Promise<boolean> => (await (await scaffold.api('/')).text()).includes(CLIENT)
-    const history = (): string[] => readFileSync(join(scaffold.home, 'client-fixture.log'), 'utf8').split('\n').filter(Boolean)
+    const allHistory = (): string[] => readFileSync(join(scaffold.home, 'client-fixture.log'), 'utf8').split('\n').filter(Boolean)
+
+    expect((await post('/dsh-market/toggle', { name: CLIENT, enabled: false })).status).toBe(200)
+    await settle()
+    await scaffold.restart()
+    // Count only events from THIS OS process: on Windows, `scaffold.restart()`
+    // stops the previous host with `taskkill /T /F`, which does not run Cordis
+    // `dispose` hooks — so an earlier test's restart leaves an unpaired `apply`
+    // in `client-fixture.log`. After this restart `CLIENT` is off (0 copies).
+    expect(await pageLoadsIt()).toBe(false)
+    const sinceRestart = allHistory().length
+    const history = (): string[] => allHistory().slice(sinceRestart)
     const runningCopies = (): number => {
       const events = history()
       return events.filter(line => line === 'apply').length - events.filter(line => line === 'dispose').length
     }
 
-    expect((await post('/dsh-market/toggle', { name: CLIENT, enabled: false })).status).toBe(200)
-    await settle()
-    await scaffold.restart()
     expect((await post('/dsh-market/toggle', { name: CLIENT, enabled: true })).status).toBe(200)
     await settle()
     expect(await pageLoadsIt()).toBe(true)
