@@ -12,4 +12,4 @@ database_name = "dsh-market-telemetry"
 database_id = "fabf7043-d625-4e61-b016-1e569b947d02"
 
 [triggers]
-crons = ["17 3 * * *"]
+crons = ["43 3 * * *"]
