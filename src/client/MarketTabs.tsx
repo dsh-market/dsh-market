@@ -44,6 +44,57 @@ type MarketGoneNoticeCtx = { props: MarketSectionProps }
  */
 const RECENT_AUTOPLAY_MS = 10_000
 
+/**
+ * Compute card-aligned horizontal scroll stops for the "Recently added" strip
+ * so every autoplay tick and arrow click lands flush on a whole card boundary
+ * and wraps back to 0 after `ceil(N / perPage)` turns.
+ */
+export function recentPageStops(row: HTMLElement): number[] {
+  const max = Math.max(0, row.scrollWidth - row.clientWidth)
+  if (max <= 2) return [0]
+
+  const tiles = Array.from(row.children).filter((node): node is HTMLElement => node instanceof HTMLElement)
+  const first = tiles[0]
+  if (first !== undefined && first.offsetWidth > 0) {
+    const origin = first.offsetLeft
+    const lefts = tiles.map(tile => Math.max(0, tile.offsetLeft - origin))
+    const cardW = first.offsetWidth
+    const stride = lefts.length > 1 && lefts[1]! > 0 ? lefts[1]! : cardW
+    const gap = Math.max(0, stride - cardW)
+    const perPage = Math.max(1, Math.round((row.clientWidth + gap) / stride))
+    const stops: number[] = []
+    for (let i = 0; i < lefts.length; i += perPage) {
+      const target = Math.min(lefts[i]!, max)
+      if (stops.length === 0 || target > stops[stops.length - 1]! + 2) stops.push(target)
+      if (target >= max - 2) break
+    }
+    if (stops.length === 0) return [0]
+    if (stops[stops.length - 1]! < max - 2) stops.push(max)
+    return stops
+  }
+
+  // Fallback when child geometry is unavailable (e.g. jsdom without layout).
+  const step = Math.max(1, row.clientWidth)
+  const stops: number[] = [0]
+  for (let pos = step; pos < max - 2; pos += step) stops.push(pos)
+  if (stops[stops.length - 1]! < max - 2) stops.push(max)
+  return stops
+}
+
+export function nextRecentPageStop(row: HTMLElement, direction: 1 | -1, wrap = false): number {
+  const stops = recentPageStops(row)
+  const current = row.scrollLeft
+  if (direction === 1) {
+    const next = stops.find(stop => stop > current + 2)
+    if (next !== undefined) return next
+    return wrap ? 0 : stops[stops.length - 1]!
+  }
+  for (let i = stops.length - 1; i >= 0; i -= 1) {
+    if (stops[i]! < current - 2) return stops[i]!
+  }
+  return 0
+}
+
 function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement | null>; t: (key: 'recentPrev' | 'recentNext') => string }) {
   const [edges, setEdges] = useState({ left: false, right: false })
   useEffect(() => {
@@ -87,8 +138,8 @@ function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement | null>;
       if (held || document.hidden) return
       const max = row.scrollWidth - row.clientWidth
       if (max <= 2) return
-      if (row.scrollLeft >= max - 2) row.scrollTo({ left: 0, behavior })
-      else row.scrollBy({ left: row.clientWidth * 0.85, behavior })
+      const target = nextRecentPageStop(row, 1, true)
+      row.scrollTo({ left: target, behavior })
     }, RECENT_AUTOPLAY_MS)
     return () => {
       clearInterval(timer)
@@ -103,7 +154,8 @@ function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement | null>;
     const row = rowRef.current
     if (row === null) return
     setRound(value => value + 1)
-    row.scrollBy({ left: direction * row.clientWidth * 0.85, behavior: 'smooth' })
+    const behavior: ScrollBehavior = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    row.scrollTo({ left: nextRecentPageStop(row, direction, false), behavior })
   }
   return (
     <span className={css.recentArrows}>

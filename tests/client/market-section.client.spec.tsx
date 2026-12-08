@@ -12098,9 +12098,8 @@ describe('recently added Discover row (#780)', () => {
       render(<MarketSection {...props()} />)
       const row = (await screen.findByRole('region', { name: en.recentlyAdded })).querySelector<HTMLElement>('#dshm-recent-grid')!
       const tick = () => act(() => { vi.advanceTimersByTime(10_000) })
-      tick(); expect(calls).toEqual(['by510'])
-      tick(); expect(calls).toEqual(['by510', 'by510']) // reaches the end (left = 600)
-      tick(); expect(calls.at(-1)).toBe('to0') // wraps to the start
+      tick(); expect(calls).toEqual(['to600']) // full viewport page to the end (left = 600)
+      tick(); expect(calls).toEqual(['to600', 'to0']) // wraps back to the start
       calls.length = 0
       fireEvent.mouseEnter(row); tick(); tick(); expect(calls).toEqual([])
       fireEvent.mouseLeave(row); tick(); expect(calls).toHaveLength(1)
@@ -12315,10 +12314,11 @@ describe('recently added Discover row (#780)', () => {
     expect(row).not.toContain('overflow:hidden')
     expect(row).toContain('scrollbar-width:thin')
     expect(row).not.toContain('scrollbar-width:none')
+    expect(row).toContain('scroll-snap-type:x mandatory')
     const tiles = rule('recentRow > *')
     expect(tiles).toContain('flex:0 0 auto')
-    expect(tiles).toContain('/ 2.6)')
-    expect(tiles).toContain('min-width:260px')
+    expect(tiles).toContain('calc((100% - 16px) / 3)')
+    expect(tiles).toContain('scroll-snap-align:start')
     const collapsed = rule('recentRow.recentCollapsed')
     expect(collapsed).toContain('overflow:hidden')
   })

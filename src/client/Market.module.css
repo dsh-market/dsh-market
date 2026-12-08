@@ -230,13 +230,16 @@
    in a quiet horizontal scroll — the next card peeks, so it's obvious
    there's more, without a second row of height. */
 .recentBlock{margin:2px 0 4px;padding:0 0 8px}
-.recentRow{display:flex;align-items:stretch;gap:8px;margin-bottom:0;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l3,#d9dde3) transparent}
+.recentRow{display:flex;align-items:stretch;gap:8px;margin-bottom:0;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l3,#d9dde3) transparent}
 .recentRow::-webkit-scrollbar{height:6px}
 .recentRow::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l3,#d9dde3);border-radius:99px}
 .recentRow::-webkit-scrollbar-track{background:transparent}
-/* ~3.25 tiles at the panel width, so ~800px still peeks the next card.
-   24px is three 8px gaps (between 1–2, 2–3, and 3–the-peek). */
-.recentRow > *{box-sizing:border-box;flex:0 0 auto;width:min(380px,calc((100% - 16px) / 2.6));min-width:260px}
+/* Whole-card columns so paging and scroll-snap always land flush on a card edge
+   instead of slicing a card across the viewport. */
+.recentRow > *{box-sizing:border-box;flex:0 0 auto;width:calc((100% - 16px) / 3);scroll-snap-align:start;scroll-snap-stop:always}
+@container (min-width:1240px){.recentRow > *{width:calc((100% - 24px) / 4)}}
+@container (max-width:840px){.recentRow > *{width:calc((100% - 8px) / 2)}}
+@container (max-width:540px){.recentRow > *{width:100%}}
 /* #940: collapse clips in place (max-height + visibility, NOT display:none
    and NOT unmounting). visibility keeps the clipped tiles out of the tab
    order and the accessibility tree. Compound selector so overflow:hidden
