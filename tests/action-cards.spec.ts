@@ -203,23 +203,59 @@ describe('native Action Cards (dsh_market_install_plugin)', () => {
     dispose()
   })
 
-  it('registers optional skillProvider when host provides skills.registerProvider and disposes cleanly', () => {
+  /**
+   * The host passes the candidate straight through: `actionCards.skillProvider`
+   * names the provider after `candidate.provider` and lists the candidate verbatim,
+   * then `@deepseek-ai/dsh-skill` validates it as a candidate (name, description,
+   * invocation, source, provider, rank, locator) and, on load, as a definition
+   * (same identity plus `content`). A missing field throws inside the skill
+   * collection that every turn runs, so the whole turn fails (#1375).
+   */
+  it('registers a skill candidate the host can both list and load (#1375)', async () => {
     const disposeCard = vi.fn()
     const disposeSkill = vi.fn()
-    const skillProviderObj = { id: 'market-skill-provider' }
+    let provider: { name: string; list(): Promise<unknown[]>; get(c: unknown, o: unknown): Promise<Record<string, unknown>> } | undefined
     const service: ActionCardsServiceLike = {
       register: vi.fn(() => disposeCard),
       record: vi.fn(),
-      skillProvider: vi.fn(() => skillProviderObj),
+      skillProvider: vi.fn((candidate, get) => (control: { signal: AbortSignal }) => {
+        expect(control.signal).toBeInstanceOf(AbortSignal)
+        provider = { name: candidate.provider, list: () => Promise.resolve([candidate]), get }
+        return provider
+      }),
     }
-    const skills = { registerProvider: vi.fn(() => disposeSkill) }
+    const skills = {
+      registerProvider: vi.fn((create: (control: { signal: AbortSignal; invalidate(): void }) => unknown) => {
+        create({ signal: new AbortController().signal, invalidate: () => {} })
+        return disposeSkill
+      }),
+    }
 
     const dispose = registerMarketActionCards(service, {
       loadRegistry: async () => catalogWith([]),
       skills,
     })
-    expect(service.skillProvider).toHaveBeenCalledTimes(1)
-    expect(skills.registerProvider).toHaveBeenCalledWith(skillProviderObj)
+
+    expect(provider).toBeDefined()
+    expect(provider!.name).toBe('dsh-market')
+
+    const [candidate] = await provider!.list() as [Record<string, unknown>]
+    expect(typeof candidate.name).toBe('string')
+    expect(typeof candidate.description).toBe('string')
+    expect(candidate.invocation).toEqual({ modelInvocable: true, userInvocable: false })
+    expect(typeof candidate.source).toBe('string')
+    expect(candidate.provider).toBe(provider!.name)
+    expect(typeof candidate.rank).toBe('number')
+
+    const definition = await provider!.get(candidate, {})
+    expect(definition.name).toBe(candidate.name)
+    expect(definition.description).toBe(candidate.description)
+    expect(definition.provider).toBe(provider!.name)
+    expect(typeof definition.source).toBe('string')
+    expect(typeof definition.invocation).toBe('object')
+    expect(typeof definition.content).toBe('string')
+    expect(definition.content).toContain(MARKET_INSTALL_ACTION)
+    expect(definition.content).not.toBe('')
 
     dispose()
     expect(disposeCard).toHaveBeenCalledTimes(1)

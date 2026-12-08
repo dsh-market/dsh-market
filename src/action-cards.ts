@@ -67,13 +67,33 @@ export interface ActionCardKindLike<Details> {
   ): Promise<ActionCardResultLike>
 }
 
+/**
+ * Catalog entry the host validates through `@deepseek-ai/dsh-skill` (`SkillCandidate`).
+ * `provider` doubles as the provider name the host registers, so it must be present
+ * and must equal the entry it lists.
+ */
+export interface SkillCandidateLike {
+  readonly name: string
+  readonly description: string
+  readonly invocation: { readonly modelInvocable: boolean; readonly userInvocable: boolean }
+  readonly source: string
+  readonly provider: string
+  readonly rank: number
+  readonly locator: unknown
+}
+
+/**
+ * Loaded definition the host validates separately (`SkillDefinition`): the same
+ * identity fields plus the body, which the loader reads from `content`.
+ */
+export interface SkillDefinitionLike extends SkillCandidateLike {
+  readonly content: string
+}
+
 export interface ActionCardsServiceLike {
   register<Details>(kind: ActionCardKindLike<Details>): () => void
   record(agent: unknown, decision: ActionCardDecisionLike): void
-  skillProvider?(
-    candidate: { readonly name: string; readonly description: string },
-    get: () => Promise<{ readonly name: string; readonly description: string; readonly body: string }>,
-  ): unknown
+  skillProvider?(candidate: SkillCandidateLike, get: () => Promise<SkillDefinitionLike>): unknown
 }
 
 export interface SkillsServiceLike {
@@ -147,9 +167,26 @@ function truncateBilingualError(message: string, maxPerSide = 220): string {
   return `${zh}${sep}${en}`
 }
 
+/**
+ * Catalog entry handed to the host's `actionCards.skillProvider(candidate, get)`.
+ *
+ * The host passes the candidate through to `ctx.skills` verbatim: `skillProvider`
+ * derives the provider name from `candidate.provider`, lists the candidate as-is,
+ * and `@deepseek-ai/dsh-skill` then validates it as a full candidate (name,
+ * description, invocation, source, provider, rank). A partial object throws inside
+ * the skill collection that runs on every turn, which fails the whole turn instead
+ * of just this skill — so every field the contract requires is spelled out here.
+ */
 const SKILL_CANDIDATE = {
   name: 'dsh-market-install-card',
   description: 'Offer a clickable community plugin install card below an answer when recommending a plugin from dsh-market.',
+  invocation: { modelInvocable: true, userInvocable: false },
+  provider: 'dsh-market',
+  source: 'bundled',
+  // Same precedence as the host's packaged skill providers (`BUNDLED_SKILL_RANK`);
+  // the name is market-only, so the rank only decides ties with a same-named user skill.
+  rank: 600,
+  locator: null,
 }
 
 const SKILL_BODY = [
@@ -321,7 +358,9 @@ export function registerMarketActionCardSkill(
   try {
     const providerFactory = actionCards.skillProvider(SKILL_CANDIDATE, async () => ({
       ...SKILL_CANDIDATE,
-      body: SKILL_BODY,
+      // The loader validates the definition separately from the catalog entry and
+      // reads the body from `content`; `body` is not part of that contract.
+      content: SKILL_BODY,
     }))
     const dispose = skills.registerProvider(providerFactory)
     return typeof dispose === 'function' ? dispose : () => {}
