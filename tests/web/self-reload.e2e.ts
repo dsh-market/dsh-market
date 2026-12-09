@@ -226,7 +226,14 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
     const version = await landBuild({ newRoute: '/dsh-market/e2e-client-only', keepIdentity: true })
     const res = await post('/dsh-market/reload-self')
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
+    const body = await res.json() as { ok: boolean; outcome: string; to?: string }
+    expect(body.ok).toBe(true)
+    // On hosts whose profile watcher reconciles during `landBuild({ keepIdentity: true })`,
+    // the new build can already be serving when `/reload-self` arrives (`current`).
+    expect(['reloaded', 'current']).toContain(body.outcome)
+    if (body.outcome === 'reloaded') expect(body.to).toBe(version)
+    expect((await status()).version).toBe(version)
+    expect(await routeAnswers('/dsh-market/e2e-client-only')).toBe(`new-build ${version}`)
     expect(pidOf((await status()).boot)).toBe(pidOf(bootAtStart))
 
     await vi.waitFor(async () => { expect(await pageLoads(), 'the page stopped serving the plugin').toBe(true) }, { timeout: 20_000, interval: 500 })
@@ -276,7 +283,12 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
     const version = await landBuild({ newRoute: '/dsh-market/e2e-live-mount', keepIdentity: true })
     const res = await post('/dsh-market/reload-self')
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
+    const body = await res.json() as { ok: boolean; outcome: string; to?: string }
+    expect(body.ok).toBe(true)
+    expect(['reloaded', 'current']).toContain(body.outcome)
+    if (body.outcome === 'reloaded') expect(body.to).toBe(version)
+    expect((await status()).version).toBe(version)
+    expect(await routeAnswers('/dsh-market/e2e-live-mount')).toBe(`new-build ${version}`)
     expect(pidOf((await status()).boot)).toBe(pidOf(bootAtStart))
 
     await settle()
