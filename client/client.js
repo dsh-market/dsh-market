@@ -21714,6 +21714,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				left: false,
 				right: false
 			});
+			const arrowsRef = (0, react.useRef)(null);
 			(0, react.useEffect)(() => {
 				const row = rowRef.current;
 				if (row === null) return;
@@ -21734,54 +21735,110 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				};
 			}, [rowRef]);
 			const [round, setRound] = (0, react.useState)(0);
+			const hasOverflow = edges.left || edges.right;
 			(0, react.useEffect)(() => {
 				const row = rowRef.current;
 				if (row === null) return;
+				const arrows = arrowsRef.current;
 				const behavior = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-				let held = false;
-				let pointer = false;
-				let focus = false;
-				const sync = () => {
-					held = pointer || focus;
+				const isHovered = (el) => {
+					if (el === null) return false;
+					try {
+						return el.matches(":hover");
+					} catch {
+						return false;
+					}
 				};
-				const onEnter = () => {
-					pointer = true;
-					sync();
+				const isFocused = (el) => el !== null && document.activeElement !== null && el.contains(document.activeElement);
+				let pointerRow = isHovered(row);
+				let pointerArrows = isHovered(arrows);
+				let focusRow = isFocused(row);
+				let focusArrows = isFocused(arrows);
+				let timer = null;
+				const isHeld = () => pointerRow || pointerArrows || focusRow || focusArrows || isHovered(row) || isHovered(arrows) || document.hidden;
+				const cancel = () => {
+					if (timer !== null) {
+						clearInterval(timer);
+						timer = null;
+					}
 				};
-				const onLeave = () => {
-					pointer = false;
-					sync();
+				const schedule = () => {
+					cancel();
+					if (isHeld()) return;
+					timer = setInterval(() => {
+						if (isHeld()) return;
+						if (row.scrollWidth - row.clientWidth <= 2) return;
+						const target = nextRecentPageStop(row, 1, true);
+						row.scrollTo({
+							left: target,
+							behavior
+						});
+					}, RECENT_AUTOPLAY_MS);
 				};
-				const onFocusIn = () => {
-					focus = true;
-					sync();
+				const onRowEnter = () => {
+					pointerRow = true;
+					cancel();
 				};
-				const onFocusOut = () => {
-					focus = false;
-					sync();
+				const onRowLeave = () => {
+					pointerRow = false;
+					schedule();
 				};
-				row.addEventListener("mouseenter", onEnter);
-				row.addEventListener("mouseleave", onLeave);
-				row.addEventListener("focusin", onFocusIn);
-				row.addEventListener("focusout", onFocusOut);
-				const timer = setInterval(() => {
-					if (held || document.hidden) return;
-					if (row.scrollWidth - row.clientWidth <= 2) return;
-					const target = nextRecentPageStop(row, 1, true);
-					row.scrollTo({
-						left: target,
-						behavior
-					});
-				}, RECENT_AUTOPLAY_MS);
+				const onRowFocusIn = () => {
+					focusRow = true;
+					cancel();
+				};
+				const onRowFocusOut = (event) => {
+					focusRow = event.relatedTarget instanceof Node && row.contains(event.relatedTarget);
+					if (!focusRow) schedule();
+				};
+				const onArrowsEnter = () => {
+					pointerArrows = true;
+					cancel();
+				};
+				const onArrowsLeave = () => {
+					pointerArrows = false;
+					schedule();
+				};
+				const onArrowsFocusIn = () => {
+					focusArrows = true;
+					cancel();
+				};
+				const onArrowsFocusOut = (event) => {
+					focusArrows = arrows !== null && event.relatedTarget instanceof Node && arrows.contains(event.relatedTarget);
+					if (!focusArrows) schedule();
+				};
+				const onVisibility = () => {
+					if (document.hidden) cancel();
+					else schedule();
+				};
+				row.addEventListener("mouseenter", onRowEnter);
+				row.addEventListener("mouseleave", onRowLeave);
+				row.addEventListener("focusin", onRowFocusIn);
+				row.addEventListener("focusout", onRowFocusOut);
+				arrows?.addEventListener("mouseenter", onArrowsEnter);
+				arrows?.addEventListener("mouseleave", onArrowsLeave);
+				arrows?.addEventListener("focusin", onArrowsFocusIn);
+				arrows?.addEventListener("focusout", onArrowsFocusOut);
+				document.addEventListener("visibilitychange", onVisibility);
+				schedule();
 				return () => {
-					clearInterval(timer);
-					row.removeEventListener("mouseenter", onEnter);
-					row.removeEventListener("mouseleave", onLeave);
-					row.removeEventListener("focusin", onFocusIn);
-					row.removeEventListener("focusout", onFocusOut);
+					cancel();
+					row.removeEventListener("mouseenter", onRowEnter);
+					row.removeEventListener("mouseleave", onRowLeave);
+					row.removeEventListener("focusin", onRowFocusIn);
+					row.removeEventListener("focusout", onRowFocusOut);
+					arrows?.removeEventListener("mouseenter", onArrowsEnter);
+					arrows?.removeEventListener("mouseleave", onArrowsLeave);
+					arrows?.removeEventListener("focusin", onArrowsFocusIn);
+					arrows?.removeEventListener("focusout", onArrowsFocusOut);
+					document.removeEventListener("visibilitychange", onVisibility);
 				};
-			}, [rowRef, round]);
-			if (!edges.left && !edges.right) return null;
+			}, [
+				rowRef,
+				round,
+				hasOverflow
+			]);
+			if (!hasOverflow) return null;
 			const page = (direction) => {
 				const row = rowRef.current;
 				if (row === null) return;
@@ -21793,6 +21850,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				});
 			};
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				ref: arrowsRef,
 				className: Market_module_css_default.recentArrows,
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 					type: "button",
