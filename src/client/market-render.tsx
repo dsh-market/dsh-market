@@ -2,7 +2,7 @@
  * Market render helpers: derived display values and the card/row render closures the tabs share.
  */
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { Button, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   blockAliases,
@@ -23,6 +23,7 @@ import { HostCheckbox, HostSwitch, HostTag } from './optional-primitives.ts'
 import { IconLoadingOutline16, IconWarningOutline16 } from './icons.ts'
 import { recordForUrl } from './operations.ts'
 import { isLocalDev, isPluginUpdatable } from './market-helpers.ts'
+import { planCategoryGroups } from './market-category-groups.ts'
 import { hostRequirementChip, phaseLabel } from './MarketStatusParts.tsx'
 import {
   aheadFacts,
@@ -1028,11 +1029,17 @@ export function useMarketRender(c: MarketRenderIn) {
   )
 
   /** Installed plugins the market itself cannot group (#60). */
-  const groupableNames = Object.keys(installed)
-    .filter(name => name !== 'dsh-market' && name !== 'dshmarket' && !dependencyOnlyNames.has(name))
+  const groupableNames = useMemo(
+    () => Object.keys(installed)
+      .filter(name => name !== 'dsh-market' && name !== 'dshmarket' && !dependencyOnlyNames.has(name)),
+    [installed, dependencyOnlyNames],
+  )
   /** Names already inside some group; everything else shows under "ungrouped". */
   const groupedNames = useMemo(() => new Set(Object.values(groups).flat()), [groups])
-  const ungroupedNames = groupableNames.filter(name => !groupedNames.has(name))
+  const ungroupedNames = useMemo(
+    () => groupableNames.filter(name => !groupedNames.has(name)),
+    [groupableNames, groupedNames],
+  )
   const groupQuery = qInstalled.trim().toLowerCase()
   const matchesInstalledQuery = useCallback((name: string) => {
     if (groupQuery === '') return true
@@ -1065,6 +1072,51 @@ export function useMarketRender(c: MarketRenderIn) {
     }
     return names
   }, [data, installed, repoIdentities, repoHints])
+
+  /**
+   * #898 first stage: what one "Group by category" click would do. Pure, so
+   * the button's disabled state and the action it fires always describe the
+   * same set — and only the plugins still under "Ungrouped" are in it.
+   */
+  const categoryGroupPlan = useMemo(
+    () => planCategoryGroups({
+      ungrouped: ungroupedNames,
+      installed,
+      plugins: data?.plugins ?? [],
+      categories: data?.categories,
+      lang,
+      groups,
+      groupOrder,
+      themes: installedThemeNames,
+      repoIdentities,
+      repoHints,
+    }),
+    [data, groups, groupOrder, installed, installedThemeNames, lang, repoHints, repoIdentities, ungroupedNames],
+  )
+  /** True while the click's group requests are still landing. */
+  const [organizingByCategory, setOrganizingByCategory] = useState(false)
+  const canOrganizeByCategory = categoryGroupPlan.length > 0
+  /**
+   * Apply the plan through the existing group route, one create + one
+   * set-members per group that needs it. The route already validates names,
+   * installed members and the one-theme-per-group rule; this only chooses
+   * what to ask for. Stops at the first refusal so the error banner names the
+   * group that failed instead of several identical failures.
+   */
+  const doOrganizeByCategory = useCallback(() => {
+    if (organizingByCategory || categoryGroupPlan.length === 0) return
+    setOrganizingByCategory(true)
+    void (async () => {
+      try {
+        for (const item of categoryGroupPlan) {
+          if (item.create && !await doGroupAction({ action: 'create', name: item.name })) return
+          if (!await doGroupAction({ action: 'set-members', name: item.name, members: item.members })) return
+        }
+      } finally {
+        setOrganizingByCategory(false)
+      }
+    })()
+  }, [categoryGroupPlan, doGroupAction, organizingByCategory])
 
   const openThemePanel = useCallback((group: string) => {
     const current = (groups[group] ?? []).find(name => installedThemeNames.has(name)) ?? null
@@ -1148,10 +1200,11 @@ export function useMarketRender(c: MarketRenderIn) {
   const updateCheckFailed = updateCheck.failed === null
     || (updateCheck.failed.size > 0 && updateCheck.failed.size >= Object.keys(updateCheck.updates).length)
   return {
-    anyThemePlugins, applyGroupTheme, authoredDescription, batchActions, capabilityDetail,
-    categories, catsExpanded, eligibleMarketVersion, groupQuery, hasUpdates,
+    anyThemePlugins, applyGroupTheme, authoredDescription, batchActions, canOrganizeByCategory, capabilityDetail,
+    categories, catsExpanded, doOrganizeByCategory, eligibleMarketVersion, groupQuery, hasUpdates,
     heldMarketVersion, installedBlurb, installedThemeNames, labelledCheckbox, matchesInstalledQuery,
-    missingRestoreCount, onOffSwitch, openThemePanel, orderedInstalledEntries, pendingRefreshNames,
+    missingRestoreCount, onOffSwitch, openThemePanel, orderedInstalledEntries, organizingByCategory,
+    pendingRefreshNames,
     pendingRestart, pluginCard, progressText, recentTile, renderInstalledBlockMenu,
     renderStaleFavorites, replacementOf, showHostPending, showMarketWait, themeCard, themePluginCard,
     ungroupedNames, updateCheckFailed, visibleGroupIds, visibleUngrouped, marketOffer, takeMarketOffer,

@@ -72,21 +72,22 @@ type InstalledTabCtx = { props: MarketSectionProps }
     'doGroupToggle' | 'doRemoveMember' | 'doToggle' | 'ignoredUpdateSet' | 'openAddPanel' |
     'toggleCollapsedGroup' | 'unignoreUpdateNotice'>
   & Pick<MarketRenderCtx,
-    'authoredDescription' | 'batchActions' | 'groupQuery' | 'installedBlurb' | 'installedThemeNames' |
-    'matchesInstalledQuery' | 'onOffSwitch' | 'openThemePanel' | 'orderedInstalledEntries' |
-    'progressText' | 'renderInstalledBlockMenu' | 'ungroupedNames' | 'visibleGroupIds' |
-    'visibleUngrouped'>
+    'authoredDescription' | 'batchActions' | 'canOrganizeByCategory' | 'doOrganizeByCategory' |
+    'groupQuery' | 'installedBlurb' | 'installedThemeNames' | 'matchesInstalledQuery' | 'onOffSwitch' |
+    'openThemePanel' | 'orderedInstalledEntries' | 'organizingByCategory' | 'progressText' |
+    'renderInstalledBlockMenu' | 'ungroupedNames' | 'visibleGroupIds' | 'visibleUngrouped'>
 
 export function InstalledTab({ c }: { c: InstalledTabCtx }) {
   const {
     activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl,
-    cancelCreateGroup, cancelling, catalogInstalled, collapsedGroups, creatingGroup, data,
+    cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data,
     deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup,
-    doGroupToggle, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor,
+    doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor,
     groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes,
     installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames,
     installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName,
-    onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, pendingBackup,
+    onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory,
+    pendingBackup,
     progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints,
     repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming,
     setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView,
@@ -116,22 +117,38 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
           <InstalledSortMenu value={installedSort} onChange={setInstalledSort} t={t} />
         )}
         {installedView === 'groups' && (
-          creatingGroup
-            ? (
-                <div
-                  className={css.groupCreateInline}
-                  onBlur={event => {
-                    const next = event.relatedTarget
-                    if (next instanceof Node && event.currentTarget.contains(next)) return
-                    cancelCreateGroup()
-                  }}
-                >
-                  <Input className={css.inlineInput} placeholder={t('groupNamePh')} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') doCreateGroup(); if (e.key === 'Escape') cancelCreateGroup() }} autoFocus />
-                  <Button variant="primary" size="sm" onClick={doCreateGroup}>{t('groupCreate')}</Button>
-                  <Button variant="ghost" size="sm" onClick={cancelCreateGroup}>{t('cancel')}</Button>
-                </div>
-              )
-            : <Button variant="outline" size="sm" onClick={() => setCreatingGroup(true)}>{t('groupNew')}</Button>
+          <>
+            {/* #898 first stage: one click files whatever is still under
+                "Ungrouped" by its catalog category. It deliberately runs only
+                on demand — a group must not appear under the user's hands
+                after an install. Hidden while the inline name editor owns
+                the row. */}
+            {!creatingGroup && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canOrganizeByCategory || organizingByCategory}
+                title={canOrganizeByCategory ? t('groupOrganizeHint') : t('groupOrganizeEmpty')}
+                onClick={doOrganizeByCategory}
+              >{organizingByCategory ? t('groupOrganizing') : t('groupOrganize')}</Button>
+            )}
+            {creatingGroup
+              ? (
+                  <div
+                    className={css.groupCreateInline}
+                    onBlur={event => {
+                      const next = event.relatedTarget
+                      if (next instanceof Node && event.currentTarget.contains(next)) return
+                      cancelCreateGroup()
+                    }}
+                  >
+                    <Input className={css.inlineInput} placeholder={t('groupNamePh')} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') doCreateGroup(); if (e.key === 'Escape') cancelCreateGroup() }} autoFocus />
+                    <Button variant="primary" size="sm" onClick={doCreateGroup}>{t('groupCreate')}</Button>
+                    <Button variant="ghost" size="sm" onClick={cancelCreateGroup}>{t('cancel')}</Button>
+                  </div>
+                )
+              : <Button variant="outline" size="sm" onClick={() => setCreatingGroup(true)}>{t('groupNew')}</Button>}
+          </>
         )}
       </div>
       {installedView === 'groups'
