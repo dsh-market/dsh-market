@@ -441,6 +441,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			uninstall: "卸载",
 			confirmRemove: "确认卸载？",
 			uninstalling: "卸载中…",
+			removeDeclaration: "移除声明",
+			removeDeclarationFailed: "未能确认移除结果。市场没收到有效回复。请刷新列表后重试。",
 			uninstallConfirmDesc: "将从当前 profile 中移除该插件。",
 			uninstallLibraryConfirmDesc: "删除这个依赖库后，使用它的插件可能无法启动。",
 			restartHint: "重启方式：关闭当前 dsh 进程后重新运行（例如 dsh web）",
@@ -1013,6 +1015,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			brokenPluginBody: "DSH 正在运行时无法更新，而更新前的版本也已经损坏。为避免下次启动卡住，市场把它从 profile 里移除。插件目录还在原处，退出 DSH 后重新安装即可。",
 			brokenPluginTitleCancelled: "{0} 取消更新后被移除了",
 			brokenPluginBodyCancelled: "取消时，旧版本已被清掉一部分。为避免下次启动卡住，市场把它从 profile 里移除。插件目录还在原处，重新安装即可；若再次失败，先退出 DSH 再装。",
+			brokenPluginRemovedTitle: "{0} 的声明已被移除",
+			brokenPluginRemovedBody: "找不到可加载的插件文件。市场已移除两处安装声明。启动时会跳过这两处记录。残留的插件目录和补丁行已保留。可从市场重装。若重启后无法启动，请检查 cordis.patch.yml，清理该插件的残留行。",
 			brokenPluginAction: "查找这个插件",
 			brokenPluginDismiss: "不再显示这条",
 			viewReplacement: "查看替代品",
@@ -1484,6 +1488,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			uninstall: "Uninstall",
 			confirmRemove: "Uninstall?",
 			uninstalling: "Uninstalling…",
+			removeDeclaration: "Remove declaration",
+			removeDeclarationFailed: "The market could not confirm removal. It did not get a valid reply. Refresh the list and try again.",
 			uninstallConfirmDesc: "This removes the plugin from the current profile.",
 			uninstallLibraryConfirmDesc: "Removing this library may stop plugins that use it from starting.",
 			restartHint: "To restart: stop the current dsh process and run it again (e.g. dsh web)",
@@ -2056,6 +2062,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			brokenPluginBody: "The running DSH blocked the update, and the version it was replacing was already damaged. The market removed it from the profile so the next start does not fail. Its directory is untouched — quit DSH and install it again.",
 			brokenPluginTitleCancelled: "{0} was removed after an update was cancelled",
 			brokenPluginBodyCancelled: "The update was cancelled after the old version had been partly cleared. The market removed it from the profile so the next start does not fail. Its directory is untouched — install it again; if that fails, quit DSH first.",
+			brokenPluginRemovedTitle: "{0}'s declaration was removed",
+			brokenPluginRemovedBody: "The market could not find loadable plugin files. It removed both declarations so DSH skips those entries at startup. Any leftover plugin folder and patch rows were kept. You can reinstall from the market. If DSH fails to start after a restart, check cordis.patch.yml and remove any leftover rows for this plugin.",
 			brokenPluginAction: "Find this plugin",
 			brokenPluginDismiss: "Stop showing this",
 			viewReplacement: "View replacement",
@@ -2527,6 +2535,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			uninstall: "アンインストール",
 			confirmRemove: "アンインストールしますか？",
 			uninstalling: "アンインストール中…",
+			removeDeclaration: "宣言削除",
+			removeDeclarationFailed: "削除を確認できませんでした。マーケットが有効な応答を受け取れませんでした。一覧を更新して再試行してください。",
 			uninstallConfirmDesc: "現在の profile からこのプラグインを削除します。",
 			uninstallLibraryConfirmDesc: "この依存ライブラリを削除すると、それを使うプラグインが起動できなくなることがあります。",
 			restartHint: "再起動の方法：現在の dsh プロセスを終了してから再実行してください（例：dsh web）",
@@ -3098,6 +3108,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			brokenPluginBody: "DSH の動作中は更新できず、更新前の版もすでに破損していました。次回の起動が止まらないよう、マーケットはこれを profile から削除しました。プラグインのディレクトリはそのまま残っています。DSH を終了してからインストールし直してください。",
 			brokenPluginTitleCancelled: "{0} は更新がキャンセルされたため削除されました",
 			brokenPluginBodyCancelled: "キャンセルされた時点で、古い版はすでに一部が消去されていました。次回の起動が止まらないよう、マーケットはこれを profile から削除しました。プラグインのディレクトリはそのまま残っています。インストールし直してください。再び失敗する場合は、先に DSH を終了してからインストールしてください。",
+			brokenPluginRemovedTitle: "{0} の宣言を削除しました",
+			brokenPluginRemovedBody: "読み込めるプラグインファイルが見つかりません。マーケットは起動時に使う宣言を 2 か所から削除しました。残っていたフォルダーとパッチ行は保持されます。マーケットから再インストールできます。再起動後に DSH が起動できない場合は、cordis.patch.yml に残ったこのプラグインの行を確認して削除してください。",
 			brokenPluginAction: "このプラグインを探す",
 			brokenPluginDismiss: "この通知を今後表示しない",
 			viewReplacement: "代替を見る",
@@ -15522,6 +15534,24 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setHotNames((names) => names.filter((entry) => entry !== name));
 				setRefreshNames((names) => names.filter((entry) => entry !== name));
 			}, []);
+			const doRemoveDeclaration = (0, react.useCallback)((name) => {
+				setRemovingName(name);
+				setInstallError(null);
+				return fetch(api("/dsh-market/remove-declaration"), {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ name })
+				}).then(async (res) => {
+					const body = await res.json();
+					if (res.ok && body?.ok === true) refreshInstalled();
+					else setInstallError(typeof body?.error === "string" ? body.error : t("removeDeclarationFailed"));
+				}).catch(() => setInstallError(t("removeDeclarationFailed"))).finally(() => setRemovingName(null));
+			}, [
+				refreshInstalled,
+				setInstallError,
+				setRemovingName,
+				t
+			]);
 			const doUninstall = (0, react.useCallback)((name, confirmAgentsRunning = false, preferReject = false) => {
 				setRemoveConfirm(null);
 				setInstallError(null);
@@ -15635,6 +15665,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				closeNotes,
 				dismissBrokenPlugin,
 				doCancel,
+				doRemoveDeclaration,
 				doRestart,
 				doSourceMigration,
 				doUninstall,
@@ -17781,7 +17812,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		/** derived display values and the card/row render helpers. */
 		function useMarketRender(c) {
-			const { activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId, busyUrl, cancelling, capsOpen, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel, catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel, doGroupAction, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls, effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups, hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes, installed, installedFiles, installedMenuName, installedSort, installedView, lang, localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup, pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct, progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames, reminderBatchUpdatableNames, reminderUpdatableNames, removedCount, removingName, repoHints, repoIdentities, restartNames, restartNoticeDismissed, selfName, setAddPanel, setCapsOpen, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup, setGroupMenuFor, setInstallError, setInstalledMenuName, setPluginMenuUrl, setRemoveConfirm, setRenamingGroup, setStuckExpanded, setTab, setThemePanel, setThemePick, setVisibleCats, skins, stuckExpanded, surface, t, tab, themeSnap, toggleBlock, toggleFavorite, toggleRestart, toggleUpdateExempt, togglingName, updateCheck, updateExemptSet, updatedNames, updates, updatingAll, updatingName, visibleCats } = c;
+			const { activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId, busyUrl, cancelling, capsOpen, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel, catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel, doGroupAction, doRemoveDeclaration, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls, effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups, hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes, installed, installedFiles, installedMenuName, installedSort, installedView, lang, localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup, pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct, progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames, reminderBatchUpdatableNames, reminderUpdatableNames, removedCount, removingName, repoHints, repoIdentities, restartNames, restartNoticeDismissed, selfName, setAddPanel, setCapsOpen, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup, setGroupMenuFor, setInstallError, setInstalledMenuName, setPluginMenuUrl, setRemoveConfirm, setRenamingGroup, setStuckExpanded, setTab, setThemePanel, setThemePick, setVisibleCats, skins, stuckExpanded, surface, t, tab, themeSnap, toggleBlock, toggleFavorite, toggleRestart, toggleUpdateExempt, togglingName, updateCheck, updateExemptSet, updatedNames, updates, updatingAll, updatingName, visibleCats } = c;
 			const discoverCatalog = data ?? catalogPreview;
 			const categoryNames = discoverCatalog?.categories;
 			const sessionPendingRestart = doneUrls.length + restartNames.length + removedCount + toggleRestart + (backupRestored ? 1 : 0);
@@ -17962,6 +17993,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				const favorited = favoriteUrl !== void 0 && favoriteUrlSet.has(favoriteUrl);
 				const removing = removingName === name;
 				const uninstallBusy = removingName !== null || busyUrl !== null || updatingName !== null || hostBusyNames.has(name);
+				const missing = activations[name]?.state === "missing";
 				const spec = String(installed[name] ?? "");
 				const status = updates[name];
 				const localDev = isLocalDev(spec, status);
@@ -17981,6 +18013,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						if (id === "update-exempt") toggleUpdateExempt(name);
 						if (id === "ignore-boot") ignoreUpdateNotices([name]);
 						if (id === "host-page") hostPage?.();
+						if (id === "remove-declaration" && missing && !uninstallBusy) doRemoveDeclaration(name);
 						if (id === "uninstall" && !uninstallBusy) setRemoveConfirm(name);
 					},
 					align: "end",
@@ -18022,6 +18055,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							type: "separator",
 							id: "uninstall-sep"
 						},
+						...missing ? [{
+							id: "remove-declaration",
+							label: t("removeDeclaration"),
+							danger: true,
+							disabled: uninstallBusy
+						}] : [],
 						{
 							id: "uninstall",
 							label: removing ? t("uninstalling") : t("uninstall"),
@@ -20494,32 +20533,36 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}),
 						tab === "installed" && brokenPluginNames.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: Market_module_css_default.brokenPluginNotice,
-							children: [brokenPluginNames.map((name) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: Market_module_css_default.brokenPluginItem,
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: Market_module_css_default.brokenPluginText,
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("b", { children: t(brokenPlugins[name]?.reason === "incomplete-build-cancelled" ? "brokenPluginTitleCancelled" : "brokenPluginTitle").replace("{0}", name) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(brokenPlugins[name]?.reason === "incomplete-build-cancelled" ? "brokenPluginBodyCancelled" : "brokenPluginBody") })]
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										variant: "outline",
-										size: "sm",
-										onClick: () => {
-											setCat("all");
-											setQ(name);
-											setTab("discover");
-										},
-										children: t("brokenPluginAction")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										variant: "ghost",
-										size: "sm",
-										disabled: dismissingBroken.has(name),
-										onClick: () => dismissBrokenPlugin(name),
-										children: t("brokenPluginDismiss")
-									})
-								]
-							}, name)), dismissBrokenError !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							children: [brokenPluginNames.map((name) => {
+								const reason = brokenPlugins[name]?.reason;
+								const [title, body] = reason === "declaration-removed" ? ["brokenPluginRemovedTitle", "brokenPluginRemovedBody"] : reason === "incomplete-build-cancelled" ? ["brokenPluginTitleCancelled", "brokenPluginBodyCancelled"] : ["brokenPluginTitle", "brokenPluginBody"];
+								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: Market_module_css_default.brokenPluginItem,
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: Market_module_css_default.brokenPluginText,
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("b", { children: t(title).replace("{0}", name) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(body) })]
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											onClick: () => {
+												setCat("all");
+												setQ(name);
+												setTab("discover");
+											},
+											children: t("brokenPluginAction")
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "ghost",
+											size: "sm",
+											disabled: dismissingBroken.has(name),
+											onClick: () => dismissBrokenPlugin(name),
+											children: t("brokenPluginDismiss")
+										})
+									]
+								}, name);
+							}), dismissBrokenError !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: Market_module_css_default.brokenPluginItem,
 								role: "alert",
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -23151,7 +23194,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 												className: Market_module_css_default.depBadge,
 												children: t("deprecatedBadge")
 											})]
-										}), !missing && name !== "dsh-market" && name !== "dshmarket" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										}), (!missing || act?.state === "missing") && name !== "dsh-market" && name !== "dshmarket" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											className: Market_module_css_default.irowMenu,
 											children: renderInstalledBlockMenu(name)
 										})]

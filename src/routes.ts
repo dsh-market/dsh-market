@@ -40,6 +40,7 @@ import { marketFetch } from './net.ts'
 import { candidateInsertedIds, findRowIdConflicts, protectedRowIds } from './row-conflicts.ts'
 import { catalogReleaseSourceOf, publishedReleaseUpdate, type CatalogReleaseSource } from './release-updates.ts'
 import { diagnosePackageManifests } from './diagnostics.ts'
+import { classifyDeclarationRemoval, DECLARATION_REMOVAL_COPY } from './declaration-removal.ts'
 import {
   BOOT_ID, acceptsManagedAddTarget, cancelActive, probePnpm, progress, provisionPnpm, runDshPlugin, setBuildEnvSource,
   type InstallResult, type PluginCommandRuntime,
@@ -9826,6 +9827,73 @@ export function mountMarketRoutes(
         }
       },
     })),
+
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/remove-declaration',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) {
+          sendJson(response, 403, { error: 'Request blocked because it came from another page. Open the Market and try again. / 请求来自其他页面，已拦截。请打开插件市场重试。' })
+          return
+        }
+        try {
+          await withMutationLock(response, 'install', async () => {
+            const read = await readAdmittedJsonBody<{ name?: unknown } | null>(request, response, { invalidAsNull: true })
+            if (!read.ok) return
+            const name = typeof read.value?.name === 'string' ? read.value.name : ''
+            if (!NPM_NAME_RE.test(name)) {
+              sendJson(response, 400, { error: 'Nothing removed. The plugin name is invalid. Refresh the installed list and try again. / 移除失败。插件名无效。请刷新已安装列表后重试。' })
+              return
+            }
+            if (name === 'dsh-market' || name === 'dshmarket' || INBOX_BUNDLES.has(name)) {
+              sendJson(response, 400, { error: 'This declaration is protected because DSH or the Market uses it. Manage it under Plugins. / 此声明供 DSH 或市场使用，已保留。请到「插件」页管理。' })
+              return
+            }
+            const installed = readInstalled(config.profile, activeProfileDir)
+            const spec = Object.hasOwn(installed, name) ? installed[name] : undefined
+            const verdict = classifyDeclarationRemoval({
+              declared: spec !== undefined || readProfileBundles(activeProfileDir).includes(name),
+              loadable: hasLoadableEntry(activeProfileDir, name),
+            })
+            const copy = DECLARATION_REMOVAL_COPY[verdict]
+            if (verdict !== 'remove') {
+              sendJson(response, verdict === 'not-declared' ? 400 : 409, { error: `${copy.en} / ${copy.zh}` })
+              return
+            }
+
+            const before = readProfileManifestSnapshot(config.profile, activeProfileDir)
+            const dropped = dropFromManifest(config.profile, name, activeProfileDir)
+            if (dropped) {
+              const fresh = readMarketState(activeProfileDir)
+              const brokenPlugins = {
+                ...fresh.brokenPlugins,
+                [name]: { spec: spec ?? '', reason: 'declaration-removed' as const, at: new Date().toISOString() },
+              }
+              fresh.disabled.delete(name)
+              try {
+                writeMarketState(activeProfileDir, { ...fresh, brokenPlugins })
+              } catch (error) {
+                restoreProfileManifest(config.profile, before, activeProfileDir)
+                throw error
+              }
+              marketState.brokenPlugins = brokenPlugins
+              disabled.delete(name)
+              logEvent('info', 'remove-declaration', `${name}: ${copy.en} / ${copy.zh}`)
+            }
+            sendJson(response, 200, { ok: true, dropped, patchRowsLeft: true })
+          })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          logEvent('error', 'remove-declaration', `route error: ${message}`)
+          sendJson(response, 500, { error: 'Could not save the removal. Check access to the profile folder, then refresh the list before trying again. / 移除未能保存。请检查配置目录权限，刷新列表后再试。' })
+        }
+      },
+    }),
 
     registerRoute(captureLegacy('/dsh-market/rollback', {
       kind: 'exact',

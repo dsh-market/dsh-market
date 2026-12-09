@@ -541,34 +541,42 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
         {tab === 'installed' && <HostDependencyDiagnostics findings={hostDependencyFindings} t={t} />}
         {tab === 'installed' && brokenPluginNames.length > 0 && (
           <div className={css.brokenPluginNotice}>
-            {brokenPluginNames.map(name => (
-              <div key={name} className={css.brokenPluginItem}>
-                <div className={css.brokenPluginText}>
-                  {/* A cancel saw no cause, so its notice names none (#663). */}
-                  <b>{t(brokenPlugins[name]?.reason === 'incomplete-build-cancelled' ? 'brokenPluginTitleCancelled' : 'brokenPluginTitle').replace('{0}', name)}</b>
-                  <span>{t(brokenPlugins[name]?.reason === 'incomplete-build-cancelled' ? 'brokenPluginBodyCancelled' : 'brokenPluginBody')}</span>
+            {brokenPluginNames.map(name => {
+              const reason = brokenPlugins[name]?.reason
+              // A cancel saw no cause, so its notice names none (#663).
+              const [title, body] = reason === 'declaration-removed'
+                ? ['brokenPluginRemovedTitle', 'brokenPluginRemovedBody'] as const
+                : reason === 'incomplete-build-cancelled'
+                  ? ['brokenPluginTitleCancelled', 'brokenPluginBodyCancelled'] as const
+                  : ['brokenPluginTitle', 'brokenPluginBody'] as const
+              return (
+                <div key={name} className={css.brokenPluginItem}>
+                  <div className={css.brokenPluginText}>
+                    <b>{t(title).replace('{0}', name)}</b>
+                    <span>{t(body)}</span>
+                  </div>
+                  {/* Same road the replacement hint takes: search for it and
+                      land on the catalog, where Install does the right thing. */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => { setCat('all'); setQ(name); setTab('discover') }}
+                  >{t('brokenPluginAction')}</Button>
+                  {/* A second, quieter way out (#763): the plugin may be gone from
+                      the catalog too, and then the search above finds nothing and
+                      the user has no way to make the banner stop. Ghost, because
+                      hiding a message is not one of the two things they may have
+                      come here to do. Disabled while in flight so one row cannot
+                      queue two requests against the same record. */}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={dismissingBroken.has(name)}
+                    onClick={() => dismissBrokenPlugin(name)}
+                  >{t('brokenPluginDismiss')}</Button>
                 </div>
-                {/* Same road the replacement hint takes: search for it and
-                    land on the catalog, where Install does the right thing. */}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => { setCat('all'); setQ(name); setTab('discover') }}
-                >{t('brokenPluginAction')}</Button>
-                {/* A second, quieter way out (#763): the plugin may be gone from
-                    the catalog too, and then the search above finds nothing and
-                    the user has no way to make the banner stop. Ghost, because
-                    hiding a message is not one of the two things they may have
-                    come here to do. Disabled while in flight so one row cannot
-                    queue two requests against the same record. */}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={dismissingBroken.has(name)}
-                  onClick={() => dismissBrokenPlugin(name)}
-                >{t('brokenPluginDismiss')}</Button>
-              </div>
-            ))}
+              )
+            })}
             {/* A dismiss that did not take says so here, next to the notice it
                 belongs to — and that notice is still on screen, because the
                 failure path put it back rather than leaving the user with an
