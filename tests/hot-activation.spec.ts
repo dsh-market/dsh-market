@@ -2,14 +2,14 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { hotMount, hotUnmount, listHotMounts, readDisabled } from '../src/hot.ts'
+import { hotMount, hotUnmount, listHotMounts, listLiveHotMounts, readDisabled } from '../src/hot.ts'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
 import { createThemeManager } from '../src/themes.ts'
 import { verifyActivation } from '../src/verify.ts'
 
 interface Entry {
   id: string
-  fiber: { state: number }
+  fiber: { state: number; uid?: number | null }
   update: () => Promise<void>
 }
 
@@ -30,6 +30,7 @@ vi.mock('../src/registry.ts', async (importOriginal) => ({
 
 const ACTIVE = 2
 const FAILED = 3
+const DISPOSED = 4
 const PENDING = 0
 
 function installFixture(dir: string, name: string): void {
@@ -197,6 +198,60 @@ it('disposes a failed replacement theme before restoring the previously active t
   } finally {
     await hotUnmount(previous)
     await hotUnmount(replacement)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('stops reporting a hot mount live once the composition no longer holds its entries (#1317)', async () => {
+  // The tables are the market's MEMORY of a mount; the tree's entries are what
+  // the composition actually has. A host recomposition can drop the market's
+  // include subtree, and the record then kept claiming live on every later
+  // read — `hot=true` forever, and an adopt check that believed the package
+  // was already active (#1317).
+  const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-gone-'))
+  const name = 'dsh-dropped-tree'
+  const entries: Entry[] = [entry('mkt-dsh-dropped-tree', ACTIVE)]
+  const { host } = hostWithEntries(entries)
+  try {
+    installFixture(dir, name)
+    expect(await hotMount(host, dir, name)).toEqual({ ok: true, reason: null })
+    expect(listLiveHotMounts()).toContain(name)
+    expect(verifyActivation('desktop', name, new Set(listLiveHotMounts()), dir).state).toBe('live')
+
+    // The host replayed the profile: the market's include entries are gone.
+    entries.length = 0
+    expect(listLiveHotMounts()).not.toContain(name)
+    expect(verifyActivation('desktop', name, new Set(listLiveHotMounts()), dir).state).not.toBe('live')
+
+    // A stopped fiber is the same fact, however it is spelled: cordis keeps a
+    // disposed Fiber object on `entry.fiber` (uid=null, state=DISPOSED).
+    entries.push({ ...entry('mkt-dsh-dropped-tree', DISPOSED), fiber: { uid: null, state: DISPOSED } })
+    expect(listLiveHotMounts()).not.toContain(name)
+  } finally {
+    await hotUnmount(name)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('mounts a fresh copy when the recorded tree no longer has loader entries (#1317)', async () => {
+  // A record is a reason to avoid a SECOND copy, not a reason to skip the
+  // mount: once the composition no longer holds the tree, the recheck has to
+  // tear the dead record down and mount again instead of reporting it live.
+  const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-remount-'))
+  const name = 'dsh-dropped-remount'
+  const entries: Entry[] = [entry('mkt-dsh-dropped-remount', ACTIVE)]
+  const { host, dispose } = hostWithEntries(entries)
+  try {
+    installFixture(dir, name)
+    expect(await hotMount(host, dir, name)).toEqual({ ok: true, reason: null })
+    expect(host.plugin).toHaveBeenCalledOnce()
+
+    entries.length = 0
+    expect(await hotMount(host, dir, name)).toEqual({ ok: true, reason: null })
+    expect(host.plugin).toHaveBeenCalledTimes(2)
+    expect(dispose).toHaveBeenCalledOnce()
+  } finally {
+    await hotUnmount(name)
     rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -1118,9 +1118,39 @@ export function hotMountFailure(packageName: string, profileDir?: string): strin
   return `组件 ${components} 启动失败。请在诊断中查看原因。 / Components failed to start (${components}). Check Diagnostics for the error.`
 }
 
+/**
+ * Whether the loader still holds a live child for a hot mount this process
+ * made.
+ *
+ * The tables are the market's MEMORY of a mount; the tree's entries are what
+ * the composition actually has. A host replay that recomposes the profile can
+ * drop the market's include subtree, and the record then keeps claiming the
+ * package is live: `hot=true` on every later read, and an adopt check that
+ * believes it is already active (#1317). Asked on read, so the answer follows
+ * the composition instead of freezing the moment of mounting.
+ *
+ * An unreadable tree keeps the previous answer: a mount this process cannot
+ * inspect is not evidence that it went away.
+ */
+function hotMountStillLive(packageName: string, profileDir?: string): boolean {
+  const file = mountedFile(packageName, profileDir)
+  const tree = file === undefined ? undefined : hotTrees.get(file)
+  if (tree === undefined || typeof tree.entries !== 'function') return false
+  try {
+    for (const entry of tree.entries()) {
+      if (isLiveFiber(entry.fiber)) return true
+    }
+  } catch {
+    return true
+  }
+  // A tree with no live entry is a mount the loader no longer serves: either
+  // the entries are gone or every fiber is stopped/failed.
+  return false
+}
+
 /** Hot mounts the market can report as live. */
 export function listLiveHotMounts(): string[] {
-  return listHotMounts().filter(name => hotMountFailure(name) === null)
+  return listHotMounts().filter(name => hotMountFailure(name) === null && hotMountStillLive(name))
 }
 
 let hotSequence = 0
@@ -1422,7 +1452,12 @@ export async function hotMount(
     // Recheck the patch even when a tree is already live, but retain its
     // handle. Registering another include here would orphan the original.
     if (mountedFile(packageName, profileDir) !== undefined) {
-      return mountResult(hotMountFailure(packageName, profileDir))
+      if (hotMountStillLive(packageName, profileDir)) return mountResult(hotMountFailure(packageName, profileDir))
+      // The record outlived the entries it describes (a host replay dropped
+      // the include subtree). That is not "already mounted": tear the dead
+      // tree down so the mount below installs a real one, instead of leaving
+      // `hot=true` on a package nothing in the composition serves (#1317).
+      await hotUnmount(packageName)
     }
     if (clientOnly) shimNames.add(packageName)
     const dir = join(profileDir, HOT_DIR)
