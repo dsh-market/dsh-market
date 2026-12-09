@@ -279,7 +279,7 @@ export interface PatchScan {
 
 /** Whether a literal `disabled`/`enabled` value leaves the row off. */
 function switchLeavesOff(key: string, value: string | undefined): boolean | undefined {
-  const literal = /^\s*('?)(true|false)\1\s*$/.exec(value ?? '')
+  const literal = /^\s*(['"]?)(true|false)\1\s*$/.exec(value ?? '')
   if (literal === null) return undefined
   return key === 'enabled' ? literal[2] === 'false' : literal[2] === 'true'
 }
@@ -1168,8 +1168,9 @@ export function hotMountFailure(packageName: string, profileDir?: string): strin
  */
 function hotMountStillLive(packageName: string, profileDir?: string): boolean {
   const file = mountedFile(packageName, profileDir)
-  const tree = file === undefined ? undefined : hotTrees.get(file)
-  if (tree === undefined || typeof tree.entries !== 'function') return false
+  if (file === undefined) return false
+  const tree = hotTrees.get(file)
+  if (tree === undefined || typeof tree.entries !== 'function') return true
   try {
     for (const entry of tree.entries()) {
       if (isLiveFiber(entry.fiber)) return true
