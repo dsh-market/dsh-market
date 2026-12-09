@@ -1218,4 +1218,22 @@ describe('restart reason names the actual patch shape (#1102)', () => {
     expect(verify().state).toBe('restart')
     expect(reason()).not.toContain('config')
   })
+
+  // #1382: the shape is named, but the key and the value were still wrong.
+  // `disabled: false` leaves the row ON, and an override row's `name` is a
+  // legal field of that row — neither should decide the sentence.
+  it('does not call an explicitly enabled row switched off', () => {
+    install({ 'cordis.patch.yml': "- insert:\n  - id: 'a'\n    name: 'b'\n- id: 'on'\n  disabled: false\n" })
+    expect(verify().state).toBe('restart')
+    expect(reason()).toContain('disabled')
+    expect(reason()).not.toContain('仍然是关的')
+  })
+
+  it('names the row a patch overrides instead of that row name field', () => {
+    install({
+      'cordis.patch.yml': "- id: 'skill-filesystem'\n  name: '@deepseek-ai/dsh-skill-filesystem'\n  disabled: false\n  config:\n    bundledSkillDir: /tmp/skills\n",
+    })
+    expect(verify().state).toBe('restart')
+    expect(reason()).not.toContain('(name)')
+  })
 })

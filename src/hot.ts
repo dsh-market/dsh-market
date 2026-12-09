@@ -268,6 +268,20 @@ export interface PatchScan {
   blocker: PatchBlocker | null
   /** The key that stopped the scan, when there is one to name. */
   key?: string
+  /**
+   * For a `disabled`/`enabled` row, whether the patch leaves that row off.
+   * Undefined when the value is not a literal (`!!js …`): the scan cannot
+   * evaluate an expression, and guessing "switched off" there is how
+   * `disabled: false` came to read as "that row stays off" (#1382).
+   */
+  off?: boolean
+}
+
+/** Whether a literal `disabled`/`enabled` value leaves the row off. */
+function switchLeavesOff(key: string, value: string | undefined): boolean | undefined {
+  const literal = /^\s*('?)(true|false)\1\s*$/.exec(value ?? '')
+  if (literal === null) return undefined
+  return key === 'enabled' ? literal[2] === 'false' : literal[2] === 'true'
 }
 
 export function scanPatch(patchText: string): PatchScan {
@@ -305,10 +319,20 @@ export function scanPatch(patchText: string): PatchScan {
       pending = null
       continue
     }
-    const leaf = /^\s*(?:-\s+)?([A-Za-z_][\w-]*)\s*:/.exec(line)
+    const leaf = /^\s*(?:-\s+)?([A-Za-z_][\w-]*)\s*:(.*)$/.exec(line)
     const key = leaf?.[1]
+    // A row at column 0 overrides an existing entry, so every field an insert
+    // row may carry is legal here — `name` included. An override row has no
+    // `pending` for the shape above to fill, so its own `name` line fell into
+    // the leaf fallback and was reported as "a row beyond plain inserts (name)"
+    // — while the `disabled`/`config` line right below it was the real cause.
+    // And because the scan stops at the first body line it cannot read, the
+    // sentence flipped when a plugin reordered those two fields (#1382).
+    if (key === 'name' && topLevelRow) continue
     if (key === 'config') return { rows, blocker: 'config', key }
-    if (key === 'disabled' || key === 'enabled') return { rows, blocker: 'disabled', key }
+    if (key === 'disabled' || key === 'enabled') {
+      return { rows, blocker: 'disabled', key, off: switchLeavesOff(key, leaf?.[2]) }
+    }
     return { rows, blocker: 'other', key }
   }
   if (pending !== null) return { rows, blocker: 'incomplete' }
@@ -325,11 +349,21 @@ export function scanPatch(patchText: string): PatchScan {
  * cause and what happens next. Shared by the hot mount and the activation
  * verdict so the two cannot drift apart on the same fact again.
  */
-export function patchBlockerReason(blocker: PatchBlocker, key?: string): string {
+export function patchBlockerReason(blocker: PatchBlocker, key?: string, off?: boolean): string {
   switch (blocker) {
     case 'config':
       return 'bundle patch 里有 config 块,热挂载只重放纯 insert 行;重启后由 bundle 层按原样加载 / the bundle patch has a config block; hot-mount replays plain insert rows only — a restart loads the bundle as written'
     case 'disabled':
+      // #1382: the off sentence is only true when the value says off. A row
+      // the patch explicitly keeps on (`disabled: false`, `enabled: true`)
+      // was told the opposite of what it does; an expression cannot be read
+      // at all, so there the sentence stays silent about on/off.
+      if (off === false) {
+        return '这个包的 patch 用开关字段(disabled/enabled)把这一行打开着,热挂载不重放开关行;重启后由 bundle 层按原样加载,这一行是开着的 / the patch keeps this row switched on through a switch field; hot-mount does not replay switch rows — a restart loads the bundle as written, with that row on'
+      }
+      if (off === undefined) {
+        return '这个包的 patch 带开关字段(disabled/enabled),热挂载不重放开关行;重启后由 bundle 层按原样加载 / the patch carries a switch field; hot-mount does not replay switch rows — a restart loads the bundle as written'
+      }
       return '这个包有一行被关掉了(disabled),热挂载不重放开关行;重启后按原样加载,那一行仍然是关的 / one of its rows is switched off (disabled); hot-mount does not replay switch rows — a restart loads the bundle as written and that row stays off'
     case 'incomplete':
       return 'bundle patch 里有一行 id 没有配 name,市场读不懂这一行;重启后由 bundle 层按原样加载,仍不生效就修这个包的 patch / a row has an id but no name, so the market cannot read it — a restart loads the bundle as written; fix the package patch if it still does not work'
@@ -1389,12 +1423,14 @@ export async function hotMount(
         return {
           ok: false,
           deferred: true,
-          reason: patchBlockerReason(scan.blocker, scan.key),
+          reason: patchBlockerReason(scan.blocker, scan.key, scan.off),
         }
       }
       rows = keepOff === undefined ? scan.rows : scan.rows.filter(row => !keepOff.has(row.id))
       if (rows.length === 0) {
-        return { ok: false, deferred: true, reason: patchBlockerReason('disabled', 'disabled') }
+        // Every row this package inserts is in the user's keep-off set, so the
+        // rows really are off — that sentence needs no value from the scan.
+        return { ok: false, deferred: true, reason: patchBlockerReason('disabled', 'disabled', true) }
       }
     } else if (declared.length > 0) {
       // The declaration is VOID — one of its files cannot be read. The host
