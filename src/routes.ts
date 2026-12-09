@@ -1312,7 +1312,11 @@ export function mountMarketRoutes(
     let ok: boolean
     let reason: string | undefined
     if (enabled) {
-      if (!hostReplays && listHotMounts().includes(name)) {
+      // A live mount is already up: only the durable switch has to move.
+      // `listLiveHotMounts()` — not `listHotMounts()` — so a record whose tree
+      // the composition no longer holds falls through to the mount below
+      // instead of answering "enabled" for a package nothing serves (#1317).
+      if (!hostReplays && listLiveHotMounts().includes(name)) {
         ok = true
         reason = hotMountFailure(name, dir) ?? undefined
       } else if (carrierRowIds(dir, name).length > 0) {
@@ -1862,13 +1866,16 @@ export function mountMarketRoutes(
   }
 
   /**
-   * Everything live in the running composition: market hot mounts plus
-   * bundle-layer loader entries whose fiber is up (loaded at boot). This is
-   * the source of truth for verifyActivation's `live` state — without the
-   * loader side, every boot-loaded bundle plugin would read as "restart".
+   * Names and `#<id>`s the HOST loader is running right now — the loader's own
+   * evidence alone.
+   *
+   * `liveNames()` adds the market's hot-mount records on top, which is the
+   * right answer for "is this plugin up" but not for "did the HOST already
+   * mount it": a record the market wrote and the loader no longer holds would
+   * adopt a loader entry that does not exist (#1317).
    */
-  function liveNames(): Set<string> {
-    const live = new Set(listLiveHotMounts())
+  function loaderLiveNames(): Set<string> {
+    const live = new Set<string>()
     for (const entry of host.loader.entries()) {
       if (!isLiveFiber(entry.fiber)) continue
       if (entry.options.name !== undefined) {
@@ -1898,6 +1905,20 @@ export function mountMarketRoutes(
         if (bare !== undefined && bare !== entryId) live.add(`#${bare}`)
       }
     }
+    return live
+  }
+
+  /**
+   * Everything live in the running composition: the market's own hot mounts
+   * plus the host loader's entries. This is the source of truth for
+   * verifyActivation's `live` state — without the loader side, every
+   * boot-loaded bundle plugin would read as "restart", and without the hot
+   * records a mount this process made is reported live even where the host's
+   * entry listing cannot see it.
+   */
+  function liveNames(): Set<string> {
+    const live = new Set(listLiveHotMounts())
+    for (const name of loaderLiveNames()) live.add(name)
     return live
   }
 
@@ -10457,11 +10478,13 @@ export function mountMarketRoutes(
                     // insert a second loader entry for an id the live
                     // composition already serves. An entry whose fiber is
                     // already up is ADOPTED, not re-mounted: the loader
-                    // inventory (live names and `#<id>`) is the fact
-                    // "already active this session", the same source
-                    // verifyActivation reads below.
+                    // inventory is the only evidence that the HOST mounted
+                    // anything. `liveNames()` also carries the market's own
+                    // hot-mount records, and a stale one made this adopt a
+                    // loader entry that was not there — `hot=true`, no entry,
+                    // and nothing that would ever mount one (#1317).
                     const isAdopted = (): boolean => {
-                      const names = liveNames()
+                      const names = loaderLiveNames()
                       return names.has(name)
                         || names.has(`#${name}`)
                         || bundlePatchInsertedIds(join(activeProfileDir, 'node_modules', name))

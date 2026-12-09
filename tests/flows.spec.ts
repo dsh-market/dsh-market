@@ -2284,6 +2284,56 @@ describe('install flow', () => {
     expect(hot.failNext).toBe(false)
   })
 
+  it('adopts a loader entry, never the market\'s own hot record, on reinstall (#1317)', async () => {
+    // (b) in the issue: the adopt check read `liveNames()`, which STARTS from
+    // `listLiveHotMounts()` — the market's memory of what IT mounted. When that
+    // record outlives the loader entries it describes (a recomposition dropped
+    // them), an install adopted a loader entry that did not exist: `hot=true`,
+    // no bundle in `ctx.loader.entries()`, and nothing that would ever mount
+    // one. Adoption has to be decided on the loader's own evidence.
+    bed.dispose()
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    bed = createTestbed({ hostReplayWaitMs: 0 })
+    // The market mounted this package earlier in this process; the loader holds
+    // no entry for it now (`loaderEntries` empty is the replayed-away state).
+    hot.mounts.push('dsh-loop')
+    hot.failNext = true
+    const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+    expect(r.status).toBe(200)
+    // Consuming `failNext` proves a fresh hotMount was attempted; a mount that
+    // fails must not be reported hot just because the record says it is up.
+    expect(hot.failNext).toBe(false)
+    expect(r.json.hot).toBe(false)
+  })
+
+  it('does not keep reporting an adopted entry live after a later replay drops it (#1317)', async () => {
+    // (a) in the issue: the host's own replay mounted the entry, the install
+    // adopted it and answered hot=true, and a later recomposition took the
+    // entry away again. The install reply is a moment-in-time verdict, but the
+    // installed list must not keep promising live: adoption leaves no market
+    // record behind, so every later read is answered by the loader again.
+    bed.dispose()
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    bed = createTestbed({ hostReplayWaitMs: 5000 })
+    const adoptedEntry = { options: { id: 'dsh-loop', name: 'dsh-loop' } as never, fiber: {}, update: vi.fn() }
+    const replay = setTimeout(() => {
+      bed.loaderEntries.push(adoptedEntry)
+    }, 600)
+    try {
+      const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+      expect(r.status).toBe(200)
+      expect(r.json.hot).toBe(true)
+      expect(hot.mounts).not.toContain('dsh-loop')
+
+      // The later recomposition: the loader no longer holds the adopted row.
+      bed.loaderEntries.splice(bed.loaderEntries.indexOf(adoptedEntry), 1)
+      const listed = await bed.dispatch('GET', '/dsh-market/installed')
+      expect(listed.json.activation['dsh-loop'].state).not.toBe('live')
+    } finally {
+      clearTimeout(replay)
+    }
+  })
+
   it('waits for the profile watcher to drop the uninstalled entry before uninstall returns (#1317)', async () => {
     bed.dispose()
     fake.repos['github:o/dsh-patchy'] = {
