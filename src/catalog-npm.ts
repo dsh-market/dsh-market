@@ -112,6 +112,23 @@ export async function fileFromTarballAsync(gz: Buffer, wanted: string): Promise<
   return extractFileFromTar(await gunzipAsync(gz), wanted)
 }
 
+/**
+ * A reader over one decompressed tarball, for callers that need several
+ * entries out of the same download (#1260).
+ *
+ * The row-id precheck reads the package manifest and then the patch files the
+ * manifest names; calling `fileFromTarballAsync` per file would gunzip the
+ * same multi-megabyte artifact several times. Decompressing once and asking
+ * for entries afterwards keeps the check off the install's critical path.
+ *
+ * @param gz - the gzipped tarball.
+ * @returns a lookup: exact entry name → bytes, or null when absent.
+ */
+export async function tarFileReaderAsync(gz: Buffer): Promise<(wanted: string) => Buffer | null> {
+  const tar = await gunzipAsync(gz)
+  return (wanted: string): Buffer | null => extractFileFromTar(tar, wanted)
+}
+
 /** What a registry says about a package's newest release. */
 interface Packument {
   version?: unknown

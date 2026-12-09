@@ -37,6 +37,7 @@ import { dshHostInfo, findDshInstallDir } from './dsh-install.ts'
 import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, type HostCompatibility } from './discovery-compatibility.ts'
 import { configurePersistentLog, exportLogs, logEvent, readPersistentLog } from './log.ts'
 import { marketFetch } from './net.ts'
+import { candidateInsertedIds, findRowIdConflicts, protectedRowIds } from './row-conflicts.ts'
 import { catalogReleaseSourceOf, publishedReleaseUpdate, type CatalogReleaseSource } from './release-updates.ts'
 import { diagnosePackageManifests } from './diagnostics.ts'
 import {
@@ -2048,6 +2049,50 @@ export function mountMarketRoutes(
     if (sameLoaderRows(installedIds, incomingIds)) return current
     logEvent('info', 'install', `${entry.name}: ${current} declares no row this release inserts — installing beside it`)
     return null
+  }
+
+  /**
+   * Refuse a fresh install whose bundle patch inserts a row id the host's own
+   * layers already own (#1260).
+   *
+   * The failure this prevents cannot be repaired from the market afterwards:
+   * once the row lands, the host's plugin manager page owns that id, so the
+   * marketplace's switch and uninstall are refused, and the host's own CLI
+   * rejects the profile until the row is edited by hand. Refusing before pnpm
+   * runs leaves the profile untouched.
+   *
+   * Judged on the release being installed (exact version when the route
+   * resolved one), read from the published tarball — the same artifact pnpm
+   * will install. An unreadable artifact answers "cannot tell", and the
+   * install proceeds: a registry hiccup must never become a refusal (#1012's
+   * rule for the rename check, applied here).
+   *
+   * @returns true when the request was answered with a refusal.
+   */
+  async function refuseProtectedRowConflict(
+    pkg: string,
+    target: string,
+    displayName: string,
+    region: Region,
+    response: ServerResponse,
+  ): Promise<boolean> {
+    // `target` is either the bare name (latest) or `<pkg>@<version>`.
+    const exact = target.startsWith(`${pkg}@`) ? target.slice(pkg.length + 1) : null
+    if (exact !== null && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(exact)) return false
+    const inserted = await candidateInsertedIds(routesFor(region).npmRegistry, pkg, exact)
+    if (inserted === null || inserted.length === 0) return false
+    const conflicts = findRowIdConflicts(inserted, protectedRowIds(analyzeActiveProfile()))
+    if (conflicts.length === 0) return false
+    const first = conflicts[0]!
+    const extra = conflicts.length > 1 ? `（另有 ${String(conflicts.length - 1)} 处同名行）` : ''
+    logEvent('warn', 'install-rejected',
+      `${displayName}: bundle patch inserts row id "${first.rowId}" already owned by ${first.owner}${conflicts.length > 1 ? ` (+${String(conflicts.length - 1)} more)` : ''}`)
+    sendJson(response, 409, {
+      errorCode: 'ROW_ID_CONFLICT',
+      conflicts,
+      error: `「${displayName}」的补丁里有一行 id「${first.rowId}」，和「${first.owner}」已经在用的行同名${extra}。装上去会把那一行顶掉：官方插件页里它会被当成插件管理的一部分，开关和卸载都会被拒绝，宿主也会拒绝这个 profile。请让插件作者把这一行 id 改成唯一值（例如加个前缀）后重新发布；本次没有安装任何东西，profile 没有被改动。 / "${displayName}" ships a patch row whose id "${first.rowId}" collides with a row ${first.owner} already owns${conflicts.length > 1 ? ` (plus ${String(conflicts.length - 1)} more)` : ''}. Installing it would take that row over: the host's own page then treats the plugin as required by the plugin manager, refuses its switch and uninstall, and rejects the profile. Ask the plugin author to give the row a unique id and republish; nothing was installed and the profile was not touched.`,
+    })
+    return true
   }
 
   /**
@@ -10085,6 +10130,11 @@ export function mountMarketRoutes(
             // re-read `latest`'s manifest and refuse the very version the
             // dialog just found for this host — a loop with the user in it.
             if (npmName !== null && await refuseHostIncompatible(npmName, entry.name, requestedVersion, force, response, region, 'install-compat')) return
+            // #1260: a package that re-declares a row the host owns installs
+            // cleanly and then cannot be switched off or uninstalled. Judged
+            // on the artifact pnpm is about to install; an unreadable one
+            // proceeds (see refuseProtectedRowConflict).
+            if (npmName !== null && await refuseProtectedRowConflict(npmName, pinnedTarget, entry.name, region, response)) return
             if (await refuseWorkspaceRoot(target, entry.name, response)) return
             const beforeSpecs = readInstalled(config.profile, activeProfileDir)
             const before = new Set(Object.keys(beforeSpecs))
