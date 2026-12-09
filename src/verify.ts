@@ -707,7 +707,7 @@ export function verifyActivation(
       state: 'restart',
       reasons: [
         scan !== null && scan.blocker !== null
-          ? patchBlockerReason(scan.blocker, scan.key)
+          ? patchBlockerReason(scan.blocker, scan.key, scan.off)
           : '已进入 profile bundle 层但本次未能热挂载;重启后生效 / in the bundle layer but not hot-mounted this session — it activates on restart',
       ],
       bundle: true,
