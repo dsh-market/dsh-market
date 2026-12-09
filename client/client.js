@@ -1023,6 +1023,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installReplacement: "安装替代品",
 			replacementHint: "目录建议改用",
 			groupNew: "新建分组",
+			groupOrganize: "按类别整理",
+			groupOrganizing: "正在整理…",
+			groupOrganizeHint: "把未分组插件按目录分类归组，同名分组会并入",
+			groupOrganizeEmpty: "没有可整理的插件",
 			groupNamePh: "分组名称",
 			groupRename: "重命名",
 			groupDelete: "删除分组",
@@ -2070,6 +2074,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installReplacement: "Install replacement",
 			replacementHint: "Catalog suggests",
 			groupNew: "New group",
+			groupOrganize: "Group by category",
+			groupOrganizing: "Organizing…",
+			groupOrganizeHint: "Group ungrouped plugins by catalog category. Groups with the same name are merged.",
+			groupOrganizeEmpty: "Nothing to organize",
 			groupNamePh: "Group name",
 			groupRename: "Rename",
 			groupDelete: "Delete group",
@@ -3116,6 +3124,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installReplacement: "代替をインストール",
 			replacementHint: "カタログのおすすめの代替",
 			groupNew: "新しいグループ",
+			groupOrganize: "カテゴリ別に整理",
+			groupOrganizing: "整理中…",
+			groupOrganizeHint: "未グループのプラグインをカタログのカテゴリ別にまとめます。同じ名前のグループがあれば統合します。",
+			groupOrganizeEmpty: "整理できるプラグインはありません",
 			groupNamePh: "グループ名",
 			groupRename: "名前を変更",
 			groupDelete: "グループを削除",
@@ -16560,6 +16572,124 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		const HostCheckbox = optionalComponent("Checkbox");
 		const HostMenuItemButton = optionalComponent("MenuItemButton");
 		//#endregion
+		//#region src/client/market-category-groups.ts
+		/**
+		* "Group by category" (#898, first stage): one click files the plugins that
+		* are still under "Ungrouped" into groups named after their catalog category.
+		*
+		* This is deliberately NOT a background rule. The plan is computed from the
+		* list on screen, applied once through the ordinary group route, and never
+		* re-applied when a new plugin is installed or after the user moves a plugin
+		* by hand. Memberships and names stay ordinary `state.json` groups — nothing
+		* here is persisted separately.
+		*
+		* Themes are left out of the plan: the market's group switch may hold at most
+		* one theme, so a "Themes" group would be rejected by the same route that
+		* enforces that rule. The category name is looked up in the catalog's own
+		* bilingual labels, so a group created in one UI language is recognized by
+		* its label aliases after the user switches languages; a group the user
+		* renamed matches no label and is therefore never touched or renamed.
+		*/
+		/** Same alphabet the group route accepts (see src/groups.ts). */
+		const GROUP_NAME_MAX = 40;
+		const GROUP_NAME_ILLEGAL = /[^\p{L}\p{N}_ -]+/gu;
+		/**
+		* Turn a catalog label into a name the group route accepts. Catalog labels
+		* are prose ("AI & ML", "Tools / SDK"), while a group name allows only
+		* letters, digits, spaces, `_` and `-`; dropping the rest keeps the click
+		* from failing on a label the catalog itself thinks is fine.
+		*/
+		function groupNameForLabel(label) {
+			const cleaned = label.replace(GROUP_NAME_ILLEGAL, " ").replace(/\s+/gu, " ").trim().slice(0, GROUP_NAME_MAX).trim();
+			return cleaned === "" ? null : cleaned;
+		}
+		/** Every non-empty label a category carries, in catalog order. */
+		function categoryLabels(categories, id) {
+			const labels = categories?.[id];
+			if (labels === void 0) return [];
+			return Object.values(labels).filter((value) => typeof value === "string" && value.trim() !== "");
+		}
+		/**
+		* The category's name in the active language, falling back to English and
+		* then to whatever the catalog does have. Null means the catalog carries no
+		* readable name for the category — the plugins stay ungrouped rather than
+		* getting an internal id as a group name.
+		*/
+		function categoryLabel(categories, id, lang) {
+			const labels = categories?.[id];
+			if (labels === void 0) return null;
+			for (const key of [
+				lang,
+				"en",
+				...Object.keys(labels)
+			]) {
+				const value = labels[key];
+				if (typeof value === "string" && value.trim() !== "") return value;
+			}
+			return null;
+		}
+		/**
+		* Compute the changes one "Group by category" click would make. Empty means
+		* there is nothing to do (no ungrouped plugin has a usable catalog category).
+		*
+		* Rules, in order:
+		* - only names present in `ungrouped` (a plugin the user moved by hand is not
+		*   touched);
+		* - no catalog entry, an empty category list, a theme, or a category with no
+		*   readable label stays ungrouped;
+		* - an existing group whose name equals the category's label in ANY catalog
+		*   language is merged into (this is what keeps a group created before a UI
+		*   language switch from being duplicated); a group the user renamed matches
+		*   no label and is left alone;
+		* - otherwise the group is created with the label in the active language.
+		*/
+		function planCategoryGroups(input) {
+			const buckets = /* @__PURE__ */ new Map();
+			for (const name of input.ungrouped) {
+				if (input.themes.has(name)) continue;
+				const spec = input.installed[name];
+				if (spec === void 0) continue;
+				const entry = catalogEntryForInstalled(input.plugins, name, String(spec), input.repoIdentities?.[name], input.repoHints?.[name]);
+				if (entry === void 0) continue;
+				const categoryId = pluginCategories(entry)[0];
+				if (categoryId === void 0) continue;
+				const label = categoryLabel(input.categories, categoryId, input.lang);
+				if (label === null) continue;
+				const groupName = groupNameForLabel(label);
+				if (groupName === null) continue;
+				const bucket = buckets.get(groupName);
+				if (bucket === void 0) buckets.set(groupName, {
+					members: [name],
+					categoryIds: [categoryId]
+				});
+				else {
+					bucket.members.push(name);
+					if (!bucket.categoryIds.includes(categoryId)) bucket.categoryIds.push(categoryId);
+				}
+			}
+			const plans = /* @__PURE__ */ new Map();
+			for (const [bucketName, bucket] of buckets) {
+				const aliases = /* @__PURE__ */ new Set();
+				for (const categoryId of bucket.categoryIds) for (const label of categoryLabels(input.categories, categoryId)) {
+					const normalized = groupNameForLabel(label);
+					if (normalized !== null) aliases.add(normalized);
+				}
+				const existingName = Object.hasOwn(input.groups, bucketName) ? bucketName : input.groupOrder.find((name) => aliases.has(name) && Object.hasOwn(input.groups, name));
+				const target = existingName ?? bucketName;
+				const planned = plans.get(target);
+				if (planned === void 0) {
+					const members = existingName === void 0 ? [] : [...input.groups[existingName] ?? []];
+					for (const member of bucket.members) if (!members.includes(member)) members.push(member);
+					plans.set(target, {
+						name: target,
+						members,
+						create: existingName === void 0
+					});
+				} else for (const member of bucket.members) if (!planned.members.includes(member)) planned.members.push(member);
+			}
+			return [...plans.values()];
+		}
+		//#endregion
 		//#region src/client/download-stats.ts
 		const validCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 		/** Keep the established npm window first; the two sources are never added together. */
@@ -18845,10 +18975,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			*/
 			const pendingRefreshNames = (0, react.useMemo)(() => [.../* @__PURE__ */ new Set([...hotNames, ...refreshNames])], [hotNames, refreshNames]);
 			/** Installed plugins the market itself cannot group (#60). */
-			const groupableNames = Object.keys(installed).filter((name) => name !== "dsh-market" && name !== "dshmarket" && !dependencyOnlyNames.has(name));
+			const groupableNames = (0, react.useMemo)(() => Object.keys(installed).filter((name) => name !== "dsh-market" && name !== "dshmarket" && !dependencyOnlyNames.has(name)), [installed, dependencyOnlyNames]);
 			/** Names already inside some group; everything else shows under "ungrouped". */
 			const groupedNames = (0, react.useMemo)(() => new Set(Object.values(groups).flat()), [groups]);
-			const ungroupedNames = groupableNames.filter((name) => !groupedNames.has(name));
+			const ungroupedNames = (0, react.useMemo)(() => groupableNames.filter((name) => !groupedNames.has(name)), [groupableNames, groupedNames]);
 			const groupQuery = qInstalled.trim().toLowerCase();
 			const matchesInstalledQuery = (0, react.useCallback)((name) => {
 				if (groupQuery === "") return true;
@@ -18892,6 +19022,68 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				installed,
 				repoIdentities,
 				repoHints
+			]);
+			/**
+			* #898 first stage: what one "Group by category" click would do. Pure, so
+			* the button's disabled state and the action it fires always describe the
+			* same set — and only the plugins still under "Ungrouped" are in it.
+			*/
+			const categoryGroupPlan = (0, react.useMemo)(() => planCategoryGroups({
+				ungrouped: ungroupedNames,
+				installed,
+				plugins: data?.plugins ?? [],
+				categories: data?.categories,
+				lang,
+				groups,
+				groupOrder,
+				themes: installedThemeNames,
+				repoIdentities,
+				repoHints
+			}), [
+				data,
+				groups,
+				groupOrder,
+				installed,
+				installedThemeNames,
+				lang,
+				repoHints,
+				repoIdentities,
+				ungroupedNames
+			]);
+			/** True while the click's group requests are still landing. */
+			const [organizingByCategory, setOrganizingByCategory] = (0, react.useState)(false);
+			const canOrganizeByCategory = categoryGroupPlan.length > 0;
+			/**
+			* Apply the plan through the existing group route, one create + one
+			* set-members per group that needs it. The route already validates names,
+			* installed members and the one-theme-per-group rule; this only chooses
+			* what to ask for. Stops at the first refusal so the error banner names the
+			* group that failed instead of several identical failures.
+			*/
+			const doOrganizeByCategory = (0, react.useCallback)(() => {
+				if (organizingByCategory || categoryGroupPlan.length === 0) return;
+				setOrganizingByCategory(true);
+				(async () => {
+					try {
+						for (const item of categoryGroupPlan) {
+							if (item.create && !await doGroupAction({
+								action: "create",
+								name: item.name
+							})) return;
+							if (!await doGroupAction({
+								action: "set-members",
+								name: item.name,
+								members: item.members
+							})) return;
+						}
+					} finally {
+						setOrganizingByCategory(false);
+					}
+				})();
+			}, [
+				categoryGroupPlan,
+				doGroupAction,
+				organizingByCategory
 			]);
 			const openThemePanel = (0, react.useCallback)((group) => {
 				const current = (groups[group] ?? []).find((name) => installedThemeNames.has(name)) ?? null;
@@ -18957,9 +19149,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					},
 					children: updatingAll ? t("updating") : t("updateAll") + " (" + reminderBatchUpdatableNames.length + ")"
 				})] }),
+				canOrganizeByCategory,
 				capabilityDetail,
 				categories,
 				catsExpanded,
+				doOrganizeByCategory,
 				eligibleMarketVersion,
 				groupQuery,
 				hasUpdates,
@@ -18972,6 +19166,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				onOffSwitch,
 				openThemePanel,
 				orderedInstalledEntries,
+				organizingByCategory,
 				pendingRefreshNames,
 				pendingRestart,
 				pluginCard,
@@ -22740,7 +22935,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* The Installed tab: list and groups views, update/notes rows, install-task rows and per-plugin menus.
 		*/
 		function InstalledTab({ c }) {
-			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
+			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.installedTopRow,
@@ -22778,7 +22973,14 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							onChange: setInstalledSort,
 							t
 						}),
-						installedView === "groups" && (creatingGroup ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						installedView === "groups" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [!creatingGroup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							variant: "outline",
+							size: "sm",
+							disabled: !canOrganizeByCategory || organizingByCategory,
+							title: canOrganizeByCategory ? t("groupOrganizeHint") : t("groupOrganizeEmpty"),
+							onClick: doOrganizeByCategory,
+							children: organizingByCategory ? t("groupOrganizing") : t("groupOrganize")
+						}), creatingGroup ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: Market_module_css_default.groupCreateInline,
 							onBlur: (event) => {
 								const next = event.relatedTarget;
@@ -22815,7 +23017,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							size: "sm",
 							onClick: () => setCreatingGroup(true),
 							children: t("groupNew")
-						}))
+						})] })
 					]
 				}),
 				installedView === "groups" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [

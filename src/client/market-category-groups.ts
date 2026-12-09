@@ -158,9 +158,9 @@ export function planCategoryGroups(input: CategoryGroupPlanInput): CategoryGroup
     }
     // Exact name first (the label in the active language), then any label
     // alias, in the user's own group order so the choice is stable.
-    const existingName = input.groups[bucketName] !== undefined
+    const existingName = Object.hasOwn(input.groups, bucketName)
       ? bucketName
-      : input.groupOrder.find(name => aliases.has(name) && input.groups[name] !== undefined)
+      : input.groupOrder.find(name => aliases.has(name) && Object.hasOwn(input.groups, name))
     const target = existingName ?? bucketName
     const planned = plans.get(target)
     if (planned === undefined) {

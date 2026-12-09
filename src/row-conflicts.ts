@@ -40,6 +40,8 @@ export interface RowIdConflict {
 const MANIFEST_ENTRY = 'package/package.json'
 /** The conventional patch file a bundle may ship without declaring it. */
 const CONVENTIONAL_PATCH_ENTRY = 'package/cordis.patch.yml'
+/** Cap precheck tarball downloads so giant binary packages fail open instead of stalling or OOMing. */
+const MAX_PRECHECK_TARBALL_BYTES = 20 * 1024 * 1024
 
 /**
  * Ids of loader rows the host owns, mapped to a human-readable owner.
@@ -156,7 +158,11 @@ export async function candidateInsertedIds(
       signal: AbortSignal.timeout(deps.tarballTimeoutMs ?? 15_000),
     })
     if (!tarRes.ok) return null
-    const read = await tarFileReaderAsync(Buffer.from(await tarRes.arrayBuffer()))
+    const declaredSize = Number(tarRes.headers.get('content-length'))
+    if (Number.isFinite(declaredSize) && declaredSize > MAX_PRECHECK_TARBALL_BYTES) return null
+    const raw = Buffer.from(await tarRes.arrayBuffer())
+    if (raw.byteLength > MAX_PRECHECK_TARBALL_BYTES) return null
+    const read = await tarFileReaderAsync(raw)
 
     const ids = new Set<string>()
     const manifestBytes = read(MANIFEST_ENTRY)

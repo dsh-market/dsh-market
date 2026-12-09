@@ -2091,7 +2091,7 @@ export function mountMarketRoutes(
     sendJson(response, 409, {
       errorCode: 'ROW_ID_CONFLICT',
       conflicts,
-      error: `「${displayName}」的补丁里有一行 id「${first.rowId}」，和「${first.owner}」已经在用的行同名${extra}。装上去会把那一行顶掉：官方插件页里它会被当成插件管理的一部分，开关和卸载都会被拒绝，宿主也会拒绝这个 profile。请让插件作者把这一行 id 改成唯一值（例如加个前缀）后重新发布；本次没有安装任何东西，profile 没有被改动。 / "${displayName}" ships a patch row whose id "${first.rowId}" collides with a row ${first.owner} already owns${conflicts.length > 1 ? ` (plus ${String(conflicts.length - 1)} more)` : ''}. Installing it would take that row over: the host's own page then treats the plugin as required by the plugin manager, refuses its switch and uninstall, and rejects the profile. Ask the plugin author to give the row a unique id and republish; nothing was installed and the profile was not touched.`,
+      error: `「${displayName}」的补丁里有一行 id「${first.rowId}」，与宿主「${first.owner}」已占用的受保护行同名${extra}。安装后会占用该行，可能导致开关或卸载受阻、或配置校验失败。请让插件作者为这一行改用唯一 id 后重新发布；本次未安装，现有配置未改动。 / "${displayName}" ships a patch row whose id "${first.rowId}" collides with a protected row owned by ${first.owner}${conflicts.length > 1 ? ` (plus ${String(conflicts.length - 1)} more)` : ''}. Installing it would take over that host row, which can conflict with plugin management or fail profile validation. Ask the plugin author to use a unique row id and republish; nothing was installed and your configuration was not changed.`,
     })
     return true
   }

@@ -205,4 +205,18 @@ describe('candidateInsertedIds', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNRESET') }))
     await expect(candidateInsertedIds(REGISTRY, PKG, null)).resolves.toBeNull()
   })
+
+  it('fails open when the tarball exceeds the precheck size cap', async () => {
+    const tarballUrl = `${REGISTRY}/${PKG}/-/${PKG}-1.0.0.tgz`
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      if (String(input).endsWith('/latest')) {
+        return new Response(JSON.stringify({ version: '1.0.0', dist: { tarball: tarballUrl } }), { status: 200 })
+      }
+      return new Response(new Uint8Array(0), {
+        status: 200,
+        headers: { 'content-length': String(25 * 1024 * 1024) },
+      })
+    }))
+    await expect(candidateInsertedIds(REGISTRY, PKG, null)).resolves.toBeNull()
+  })
 })
