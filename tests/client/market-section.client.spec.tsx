@@ -8026,6 +8026,59 @@ describe('a plugin whose settings read a name nothing serves (#810)', () => {
   })
 })
 
+describe('removing a missing declaration (#1278)', () => {
+  const name = 'dsh-loop'
+  const installedPath = '/dsh-market/installed'
+  const removalPath = '/dsh-market/remove-declaration'
+  const missing = { state: 'missing', reasons: ['未安装 / not installed'], bundle: true, hot: false }
+  const original = { profile: 'web', installed: { [name]: '^1.0.0' }, live: [], activation: { [name]: missing } }
+
+  it('offers removal on the missing row and refreshes to a notice with reinstall guidance', async () => {
+    let removed = false
+    stubFetch({
+      [installedPath]: () => removed ? {
+        ...original, installed: {}, activation: {},
+        brokenPlugins: { [name]: { spec: '^1.0.0', reason: 'declaration-removed', at: '2026-12-09T00:00:00.000Z' } },
+      } : original,
+      [removalPath]: () => {
+        removed = true
+        return { ok: true, dropped: true, patchRowsLeft: true }
+      },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+
+    await openRowMenu(name)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove declaration' }))
+    await screen.findByText(`${name}'s declaration was removed`)
+    expect(screen.getByText(/cordis\.patch\.yml/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.brokenPluginAction })).toBeTruthy()
+    expect(screen.queryByText(name)).toBeNull()
+    expect(fetchCalls.filter(call => call.path === removalPath)).toEqual([
+      { path: removalPath, method: 'POST', body: { name } },
+    ])
+  })
+
+  it('keeps the row and shows the server error if the package can now load', async () => {
+    const error = 'This plugin can still load. Choose Uninstall from its menu.'
+    stubFetch({ [installedPath]: original, [removalPath]: { __status: 409, error } })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+
+    await openRowMenu(name)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove declaration' }))
+    expect(await screen.findByText(error)).toBeTruthy()
+    expect(screen.getByText(name)).toBeTruthy()
+  })
+
+  it('only offers Uninstall for a loadable row', async () => {
+    stubFetch({ [installedPath]: { ...original, activation: { [name]: { ...missing, state: 'live', reasons: [] } } } })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+
+    await openRowMenu(name)
+    expect(await screen.findByRole('menuitem', { name: en.uninstall })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Remove declaration' })).toBeNull()
+  })
+})
+
 describe('a plugin the market had to stop declaring (#663)', () => {
   // The plugin is NOT in `installed` — that is the whole point: the
   // declaration is gone, so nothing else in the UI can explain it.

@@ -570,9 +570,9 @@ export interface BrokenPlugin {
   at: string
 }
 
-export type BrokenReason = 'incomplete-build-locked' | 'incomplete-build-cancelled'
+export type BrokenReason = 'incomplete-build-locked' | 'incomplete-build-cancelled' | 'declaration-removed'
 
-const BROKEN_REASONS = new Set<string>(['incomplete-build-locked', 'incomplete-build-cancelled'])
+const BROKEN_REASONS = new Set<string>(['incomplete-build-locked', 'incomplete-build-cancelled', 'declaration-removed'])
 
 /** The on-disk shape of {@link MarketState.brokenPlugins}, sanitized. */
 function brokenPluginsFromUnknown(value: unknown): Record<string, BrokenPlugin> | undefined {

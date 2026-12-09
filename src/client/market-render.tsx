@@ -72,7 +72,7 @@ type MarketRenderIn = { props: MarketSectionProps }
     'updateExemptSet'>
   & Pick<MarketInstallCtx, 'blockToggleName' | 'favoriteStale'>
   & Pick<MarketOperationsCtx,
-    'askRestore' | 'clearStaleFavorites' | 'doCancel' | 'doUpdate' | 'doUseSkin' | 'toggleBlock' |
+    'askRestore' | 'clearStaleFavorites' | 'doCancel' | 'doRemoveDeclaration' | 'doUpdate' | 'doUseSkin' | 'toggleBlock' |
     'toggleFavorite' | 'toggleUpdateExempt'>
   & Pick<MarketGroupsBackupCtx,
     'dependencyOnlyNames' | 'doGroupAction' | 'doToggle' | 'doUpdateAll' | 'ignoreUpdateNotices' |
@@ -85,7 +85,7 @@ export function useMarketRender(c: MarketRenderIn) {
     activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId,
     busyUrl, cancelling, capsOpen, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel,
     catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel,
-    doGroupAction, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls,
+    doGroupAction, doRemoveDeclaration, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls,
     effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups,
     hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes,
     installed, installedFiles, installedMenuName, installedSort, installedView, lang,
@@ -298,6 +298,7 @@ export function useMarketRender(c: MarketRenderIn) {
     const favorited = favoriteUrl !== undefined && favoriteUrlSet.has(favoriteUrl)
     const removing = removingName === name
     const uninstallBusy = removingName !== null || busyUrl !== null || updatingName !== null || hostBusyNames.has(name)
+    const missing = activations[name]?.state === 'missing'
     const spec = String(installed[name] ?? '')
     const status = updates[name]
     const localDev = isLocalDev(spec, status)
@@ -324,6 +325,7 @@ export function useMarketRender(c: MarketRenderIn) {
           if (id === 'update-exempt') toggleUpdateExempt(name)
           if (id === 'ignore-boot') ignoreUpdateNotices([name])
           if (id === 'host-page') hostPage?.()
+          if (id === 'remove-declaration' && missing && !uninstallBusy) void doRemoveDeclaration(name)
           if (id === 'uninstall' && !uninstallBusy) setRemoveConfirm(name)
         }}
         align="end"
@@ -348,6 +350,7 @@ export function useMarketRender(c: MarketRenderIn) {
           ...(hostPage === null ? [] : [{ id: 'host-page', label: t('openInHostPage') }]),
           ...(showExempt ? [{ id: 'update-exempt', label: exempt ? t('updateExemptRemove') : t('updateExemptAdd') }] : []),
           { type: 'separator' as const, id: 'uninstall-sep' },
+          ...(missing ? [{ id: 'remove-declaration', label: t('removeDeclaration'), danger: true, disabled: uninstallBusy }] : []),
           { id: 'uninstall', label: removing ? t('uninstalling') : t('uninstall'), danger: true, disabled: uninstallBusy },
         ]}
       />

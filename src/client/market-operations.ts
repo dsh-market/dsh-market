@@ -967,6 +967,23 @@ export function useMarketOperations(c: MarketOperationsIn) {
     setRefreshNames(names => names.filter(entry => entry !== name))
   }, [])
 
+  const doRemoveDeclaration = useCallback((name: string) => {
+    setRemovingName(name)
+    setInstallError(null)
+    return fetch(api('/dsh-market/remove-declaration'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    })
+      .then(async res => {
+        const body = await res.json() as { ok?: unknown; error?: unknown } | null
+        if (res.ok && body?.ok === true) refreshInstalled()
+        else setInstallError(typeof body?.error === 'string' ? body.error : t('removeDeclarationFailed'))
+      })
+      .catch(() => setInstallError(t('removeDeclarationFailed')))
+      .finally(() => setRemovingName(null))
+  }, [refreshInstalled, setInstallError, setRemovingName, t])
+
   const doUninstall = useCallback((name: string, confirmAgentsRunning = false, preferReject = false) => {
     setRemoveConfirm(null)
     setInstallError(null)
@@ -1082,7 +1099,7 @@ export function useMarketOperations(c: MarketOperationsIn) {
   }, [refreshInstalled, hotNames, refreshNames, nextRecordId, rememberDrainMarker, t])
   return {
     applyRecoveryChoice, askRestore, askSourceMigration, clearPendingRefresh, clearStaleFavorites,
-    closeNotes, dismissBrokenPlugin, doCancel, doRestart, doSourceMigration, doUninstall, doUpdate,
+    closeNotes, dismissBrokenPlugin, doCancel, doRemoveDeclaration, doRestart, doSourceMigration, doUninstall, doUpdate,
     doUseSkin, openNotes, resolveConflict, saveNote, toggleBlock, toggleFavorite, toggleUpdateExempt,
   } as const
 }
