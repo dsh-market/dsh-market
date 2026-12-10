@@ -204,7 +204,17 @@ const knownHostIdsRef = useRef(new Set<string>())
       }
     }
 
-    const hostRecord = (operation: DrainOperationWire): OperationRecord => {
+    // The journal only records the terminal state, not the host's diagnostic.
+    // Keep a valid reason already learned for this failed task, but never
+    // mistake the earlier queue/wait message for a failure description.
+    const failureReason = (message: unknown, existing: OperationRecord | undefined): string => {
+      if (typeof message === 'string' && message.trim() !== '') return message
+      if (existing?.state === 'failed' && typeof existing.reason === 'string' && existing.reason.trim() !== '') {
+        return existing.reason
+      }
+      return t('agentDrainHistoryFailedShort')
+    }
+    const hostRecord = (operation: DrainOperationWire, existing: OperationRecord | undefined): OperationRecord => {
       const base = {
         id: `host-${operation.operationId}`,
         kind: operation.kind,
@@ -246,7 +256,7 @@ const knownHostIdsRef = useRef(new Set<string>())
       return {
         ...base,
         state: 'failed',
-        reason: operation.failure?.message ?? t('installFail'),
+        reason: failureReason(operation.failure?.message, existing),
         blockedBy: undefined,
         waitSince: undefined,
       }
@@ -257,7 +267,7 @@ const knownHostIdsRef = useRef(new Set<string>())
       for (const operation of operations) {
         if (dismissedHostRef.current.has(operation.operationId)) continue
         const existing = next.find(record => record.hostOperationId === operation.operationId)
-        const desired = hostRecord(operation)
+        const desired = hostRecord(operation, existing)
         if (existing === undefined) {
           next = enqueue(next, desired)
         } else {
@@ -288,7 +298,7 @@ const knownHostIdsRef = useRef(new Set<string>())
               : { state: 'done' as const, needsRefresh: false, blockedBy: undefined, waitSince: undefined, reason: undefined })
           : {
               state: entry.state === 'cancelled' ? 'warned' as const : 'failed' as const,
-              reason: entry.state === 'cancelled' ? t('agentDrainHistoryCancelled') : t('agentDrainHistoryFailedShort'),
+              reason: entry.state === 'cancelled' ? t('agentDrainHistoryCancelled') : failureReason(undefined, existing),
               blockedBy: undefined,
               waitSince: undefined,
             }

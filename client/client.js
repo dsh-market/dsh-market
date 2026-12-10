@@ -12627,7 +12627,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						if (operation.kind === "install" && operation.url !== void 0) setDoneUrls((urls) => urls.includes(operation.url) ? urls : urls.concat(operation.url));
 					} else refreshInstalled();
 				}
-				const hostRecord = (operation) => {
+				const failureReason = (message, existing) => {
+					if (typeof message === "string" && message.trim() !== "") return message;
+					if (existing?.state === "failed" && typeof existing.reason === "string" && existing.reason.trim() !== "") return existing.reason;
+					return t("agentDrainHistoryFailedShort");
+				};
+				const hostRecord = (operation, existing) => {
 					const base = {
 						id: `host-${operation.operationId}`,
 						kind: operation.kind,
@@ -12677,7 +12682,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return {
 						...base,
 						state: "failed",
-						reason: operation.failure?.message ?? t("installFail"),
+						reason: failureReason(operation.failure?.message, existing),
 						blockedBy: void 0,
 						waitSince: void 0
 					};
@@ -12687,7 +12692,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					for (const operation of operations) {
 						if (dismissedHostRef.current.has(operation.operationId)) continue;
 						const existing = next.find((record) => record.hostOperationId === operation.operationId);
-						const desired = hostRecord(operation);
+						const desired = hostRecord(operation, existing);
 						if (existing === void 0) next = enqueue(next, desired);
 						else {
 							const { id: _id, kind: _kind, name: _name, hostOperationId: _host, ...changes } = desired;
@@ -12717,7 +12722,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							reason: void 0
 						} : {
 							state: entry.state === "cancelled" ? "warned" : "failed",
-							reason: entry.state === "cancelled" ? t("agentDrainHistoryCancelled") : t("agentDrainHistoryFailedShort"),
+							reason: entry.state === "cancelled" ? t("agentDrainHistoryCancelled") : failureReason(void 0, existing),
 							blockedBy: void 0,
 							waitSince: void 0
 						};
