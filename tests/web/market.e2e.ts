@@ -212,6 +212,44 @@ describe.skipIf(!HAS_DSH)('web e2e: plugin market', () => {
     await cancel.click()
   })
 
+  it('keeps the detailed failure message when a Host task also has a history entry', async () => {
+    const reason = 'Unable to open the plugin archive.'
+    const pattern = '**/dsh-market/status*'
+    // The Host/Chromium composition is real. Only the task projection is a
+    // synthetic status fixture, so this test never has to start or disrupt
+    // actual Agent work or install a deliberately broken plugin.
+    await page.route(pattern, async route => {
+      const response = await route.fetch()
+      const status = await response.json()
+      const operationId = `${String(status.boot)}-drain-failure-fixture`
+      const now = Date.now()
+      await route.fulfill({ response, json: {
+        ...status,
+        drainOperations: [{
+          operationId, kind: 'update', name: 'failure-fixture', state: 'failed',
+          createdAt: now - 1000, startedAt: now - 900, finishedAt: now, wait: null,
+          failure: { code: 'MUTATION_FAILED', message: reason }, outcome: null,
+        }],
+        drainHistory: [{
+          at: now, id: operationId, kind: 'update', name: 'failure-fixture',
+          state: 'failed', agentsAtStart: 0, agentsAtEnd: 0,
+        }],
+      } })
+    })
+    try {
+      await page.reload({ waitUntil: 'load' })
+      await openMarketUi(page)
+      await waitMarketCatalog(page)
+      await page.getByRole('button', { name: /^(任务|Tasks)$/ }).click()
+      const detail = page.getByText(reason, { exact: true })
+      await detail.waitFor({ state: 'visible', timeout: 5000 })
+      expect(await detail.count()).toBe(1)
+      expect(await page.getByText(/上次排队的操作失败了|The last deferred operation failed/).count()).toBe(0)
+    } finally {
+      await page.unroute(pattern)
+    }
+  })
+
   it('no console errors across the whole journey', () => {
     // GitHub avatars may 404 offline; resource errors surface as console
     // errors with net:: markers — tolerate only those.
