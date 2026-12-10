@@ -935,6 +935,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			restoreSelfPinned: "市场自身的版本不会随恢复改变（否则会在恢复途中替换掉正在运行的自己）。需要时请用「更新」单独升级",
 			restoreBootError: "恢复后仍无法启动：",
 			orphanBundle: "⚠️ 下次启动会失败：profile 声明了这些插件，但它们没有安装。请重新安装，或从 profile 的 package.json 的 dsh.profile.bundles 中删除：",
+			bundleRowsLostNote: "⚠️ 更新成功了，但这些插件从 dsh.profile.bundles 里掉了：{0}。它们现在还能用，重启 DSH 后不再加载——把它们加回 dsh.profile.bundles，或卸载后重新安装，即可恢复",
 			restoreConfirm: "恢复将覆盖当前 profile 配置并重新安装插件，确定继续吗？",
 			restorePreviewDone: "备份已导入，请在「已安装」中确认后开始恢复",
 			restoreMissing: "备份中有 {0} 个插件尚未安装",
@@ -1986,6 +1987,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			restoreSelfPinned: "the market keeps its own version during a restore — swapping it mid-restore would replace the running market. Update it separately when you want the newer one",
 			restoreBootError: "Still cannot boot after the restore:",
 			orphanBundle: "⚠️ The next start will fail: the profile declares these plugins but they are not installed. Reinstall them, or remove them from dsh.profile.bundles in the profile package.json:",
+			bundleRowsLostNote: "⚠️ The update went through, but these plugins lost their dsh.profile.bundles row: {0}. They work for now and will not load after DSH restarts — add them back to dsh.profile.bundles, or uninstall and reinstall them, to recover",
 			restoreConfirm: "Restore will overwrite this profile configuration and reinstall plugins. Continue?",
 			restorePreviewDone: "Backup imported. Review Installed, then start restore.",
 			restoreMissing: "{0} plugins from this backup are not installed",
@@ -3036,6 +3038,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			restoreSelfPinned: "市場自身のバージョンは復元では変わりません（復元中に実行中の市場を置き換えてしまうため）。必要なときは「更新」で個別にアップグレードしてください",
 			restoreBootError: "復元してもまだ起動できません：",
 			orphanBundle: "⚠️ 次回の起動に失敗します。profile はこれらのプラグインを宣言していますが、インストールされていません。再インストールするか、profile の package.json の dsh.profile.bundles から削除してください：",
+			bundleRowsLostNote: "⚠️ 更新は完了しましたが、次のプラグインが dsh.profile.bundles から消えました：{0}。今は動作しますが、DSH の再起動後は読み込まれません。dsh.profile.bundles に戻すか、アンインストールして再インストールすると復旧します",
 			restoreConfirm: "復元すると現在の profile の設定が上書きされ、プラグインが再インストールされます。続けますか？",
 			restorePreviewDone: "バックアップをインポートしました。「インストール済み」で確認してから復元を始めてください",
 			restoreMissing: "このバックアップの {0} 件のプラグインはまだインストールされていません",
@@ -14966,10 +14969,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					}
 					if (status === 200 && body.ok) {
 						const unverified = body.versionUnverified !== null && typeof body.versionUnverified === "object" ? body.versionUnverified : null;
-						setRecords((list) => patch(list, updateRecordId, unverified === null ? { state: "done" } : {
+						const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row) => String(row)).filter((row) => row !== "") : [];
+						const successNotes = [lostRows.length > 0 ? t("bundleRowsLostNote").replace("{0}", lostRows.join(", ")) : null, unverified === null ? null : typeof unverified.installed === "string" && unverified.installed !== "" ? t("versionUnverifiedNote").replace("{0}", unverified.installed) : t("versionUnverifiedNoteUnknown")].filter((note) => note !== null);
+						setRecords((list) => patch(list, updateRecordId, successNotes.length === 0 ? { state: "done" } : {
 							state: "warned",
-							reason: typeof unverified.installed === "string" && unverified.installed !== "" ? t("versionUnverifiedNote").replace("{0}", unverified.installed) : t("versionUnverifiedNoteUnknown")
+							reason: successNotes.join("\n")
 						}));
+						if (lostRows.length > 0) setOperationsOpen(true);
 						setUpdatedNames((names) => names.concat(name));
 						const activation = body.activation && typeof body.activation === "object" ? body.activation[name] : void 0;
 						if (!activation || activation.state === "restart") setRestartNames((names) => names.includes(name) ? names : names.concat(name));
