@@ -42,6 +42,9 @@ export function redactCredentials(text: string): string {
     .replace(URL_USERINFO_PATTERN, '$1***@')
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
     .replace(/gh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_***')
+    // Fine-grained personal access tokens carry an underscore inside the
+    // secret (`github_pat_<22>_<59>`), so the classic rule above misses them.
+    .replace(/github_pat_[A-Za-z0-9_]{16,}/g, 'github_pat_***')
     .replace(/npm_[A-Za-z0-9]{16,}/g, 'npm_***')
     .replace(/bearer\s+\S+/giu, 'Bearer ***')
     .replace(/(authorization|token|apikey|api-key|password)(["':=\s]+)\S+/giu, '$1$2***')

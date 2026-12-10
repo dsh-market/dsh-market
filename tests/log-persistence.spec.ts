@@ -310,6 +310,20 @@ describe('URL userinfo redaction', () => {
     expect(readFileSync(logFile, 'utf8')).not.toContain('ghp_1234567890abcdef1234')
   })
 
+  it('masks a bare fine-grained GitHub token the same way as a classic one', () => {
+    // GitHub's fine-grained personal access tokens are `github_pat_` + 22
+    // characters + `_` + 59 characters; `gh[pousr]_` never matched them.
+    const fineGrained = `github_pat_11ABCDEFG0${'a'.repeat(12)}_${'B1'.repeat(29)}C`
+    const exported = exportLogs({}, [`git clone failed: authenticating with ${fineGrained} was refused`])
+    expect(exported).not.toContain(fineGrained)
+    expect(exported).toContain('git clone failed: authenticating with github_pat_*** was refused')
+
+    configurePersistentLog(logFile)
+    logEvent('error', 'install', `auth ${fineGrained}`)
+    expect(readFileSync(logFile, 'utf8')).toContain('auth github_pat_***')
+    expect(readFileSync(logFile, 'utf8')).not.toContain(fineGrained)
+  })
+
   it('stays linear-time on 100 KB adversarial inputs (no ReDoS)', () => {
     const inputs = [
       'a'.repeat(100_000),
