@@ -72,12 +72,13 @@ export interface ProfileBackup {
 function profileFiles(root: string, dir = root): string[] {
   const files: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    // Any .bak marker, not just the numeric-suffixed one this codebase
-    // writes. Recovery and the host's own repair paths leave other shapes —
-    // `package.json.bak-asm`, `cordis.patch.yml.rp-merged.bak` — and a
-    // backup that carried them restored them too, so the profile came back
-    // with the wreckage that made it need repairing (#205 by @Rudyy898).
-    if (SKIP_NAMES.has(entry.name) || /\.bak\b/.test(entry.name)) continue
+    // Any .bak or .tmp marker, not just the numeric-suffixed one this codebase
+    // writes. Recovery, atomic writes, and pnpm leave other shapes —
+    // `package.json.bak-asm`, `cordis.patch.yml.rp-merged.bak`,
+    // `context-trim-calibration.json.tmp-30356`, `pnpm-lock.yaml.c8068e4d5141.tmp`
+    // — and a backup that carried them restored them too, so the profile came
+    // back with the wreckage or stale temp files (#205 by @Rudyy898, #1393).
+    if (SKIP_NAMES.has(entry.name) || /\.(?:bak|tmp)\b/i.test(entry.name)) continue
     // Plugin caches live in hidden directories (`.dsh-mattskillsdeck-cache`,
     // `.plugin-manager`, …). Walking them counted megabytes of logs as
     // "configuration" and blew the 2 MB cap (#972). Hidden FILES stay —

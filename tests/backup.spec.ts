@@ -101,6 +101,23 @@ describe('profile backup and restore', () => {
     expect(paths).toEqual(['bakery.yml', 'my.backup.yml', 'package.json'])
   })
 
+  it('excludes leftover .tmp atomic-write and lockfile remnants while keeping ordinary config (#1393)', () => {
+    const dir = profileDir('web')
+    mkdirSync(join(dir, 'nested'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}')
+    writeFileSync(join(dir, 'context-trim-calibration.json'), '{"ok":true}')
+    writeFileSync(join(dir, 'context-trim-calibration.json.tmp-30356'), '{"stale":true}')
+    writeFileSync(join(dir, 'pnpm-lock.yaml.c8068e4d5141.tmp'), 'lockfileVersion: 9.0')
+    writeFileSync(join(dir, 'nested', 'state.json.tmp'), '{}')
+    writeFileSync(join(dir, 'nested', 'upper.TMP'), '{}')
+    // Ordinary config names that merely contain "tmp" as a prefix must survive.
+    writeFileSync(join(dir, 'my.tmpl.yml'), 'keep: me')
+    writeFileSync(join(dir, 'template.yml'), 'keep: me too')
+
+    const paths = createProfileBackup('web').files.map(file => file.path)
+    expect(paths).toEqual(['context-trim-calibration.json', 'my.tmpl.yml', 'package.json', 'template.yml'])
+  })
+
   it('skips hidden plugin cache directories but keeps hidden config files (#972)', () => {
     // Plugins write logs under their own dot-directories inside the profile.
     // Walking those in made a 19 KB config look like a 5 MB backup and
