@@ -127,7 +127,7 @@ it('pressing clear keeps focus in the field, so the pending query is never appli
 it('in AI mode typing never filters, Enter asks the model, and switching back applies the text as a filter', () => {
   const commit = vi.fn()
   const submit = vi.fn()
-  const ai = { on: true, toggle: vi.fn(), submit, placeholder: 'describe it' }
+  const ai = { on: true, toggle: vi.fn(), submit, reset: vi.fn(), placeholder: 'describe it' }
   const { rerender } = render(<SearchInput t={label} value="" onCommit={commit} ai={ai} />)
   expect(input().placeholder).toBe('describe it')
   type('a plugin that remembers what I said'); tick(); fireEvent.blur(input()); tick()
@@ -146,6 +146,6 @@ it('in AI mode typing never filters, Enter asks the model, and switching back ap
 })
 
 it('explains what AI search needs and costs next to the switch', () => {
-  render(<SearchInput t={label} value="" onCommit={vi.fn()} ai={{ on: false, toggle: vi.fn(), submit: vi.fn(), placeholder: 'x' }} />)
+  render(<SearchInput t={label} value="" onCommit={vi.fn()} ai={{ on: false, toggle: vi.fn(), submit: vi.fn(), reset: vi.fn(), placeholder: 'x' }} />)
   expect(screen.getByLabelText('aiSearchHelp')).toBeTruthy()
 })

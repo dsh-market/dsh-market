@@ -32,6 +32,7 @@ export interface SearchAiMode {
   on: boolean
   toggle(): void
   submit(query: string): void
+  reset(): void
   placeholder: string
 }
 
@@ -60,7 +61,14 @@ export function SearchInput({ value, onCommit, className, placeholder, resetToke
   }
   const schedule = (next: string) => {
     cancel()
-    if (composing.current || aiOn) return
+    if (composing.current) return
+    if (aiOn) {
+      if (next === '') {
+        ai!.reset()
+        commit('')
+      }
+      return
+    }
     if (next === '') commit(next)
     else timer.current = setTimeout(() => commit(next), SEARCH_DELAY_MS)
   }
@@ -74,6 +82,7 @@ export function SearchInput({ value, onCommit, className, placeholder, resetToke
    */
   const clear = () => {
     setDraft('')
+    if (aiOn) ai!.reset()
     commit('')
     // The host Input renders the native element internally and does not
     // forward a ref, so focus is returned through this component's own

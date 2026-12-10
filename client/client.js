@@ -20884,7 +20884,14 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			};
 			const schedule = (next) => {
 				cancel();
-				if (composing.current || aiOn) return;
+				if (composing.current) return;
+				if (aiOn) {
+					if (next === "") {
+						ai.reset();
+						commit("");
+					}
+					return;
+				}
 				if (next === "") commit(next);
 				else timer.current = setTimeout(() => commit(next), 250);
 			};
@@ -20897,6 +20904,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			*/
 			const clear = () => {
 				setDraft("");
+				if (aiOn) ai.reset();
 				commit("");
 				field.current?.querySelector("input")?.focus();
 			};
@@ -21552,6 +21560,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			});
 			const [state, setState] = (0, react.useState)({ phase: "idle" });
 			const seq = (0, react.useRef)(0);
+			const reset = (0, react.useCallback)(() => {
+				seq.current += 1;
+				setState({ phase: "idle" });
+			}, []);
 			const submit = (0, react.useCallback)((raw) => {
 				const query = raw.trim();
 				if (query === "") return;
@@ -21592,13 +21604,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					try {
 						localStorage.setItem(STORAGE_KEY$1, next ? "1" : "0");
 					} catch {}
-					if (!next) {
-						seq.current += 1;
-						setState({ phase: "idle" });
-					}
+					if (!next) reset();
 					return next;
 				});
-			}, []);
+			}, [reset]);
 			let status = null;
 			if (on) status = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: Market_module_css_default.aiStatus,
@@ -21648,6 +21657,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					on,
 					toggle,
 					submit,
+					reset,
 					placeholder: t("aiSearchOn")
 				},
 				status,

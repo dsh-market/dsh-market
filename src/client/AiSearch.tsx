@@ -27,6 +27,13 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
   const [state, setState] = useState<AiState>({ phase: 'idle' })
   const seq = useRef(0)
 
+  // Clearing the field must also discard the previous AI result (or error).
+  // Invalidate an outstanding response without starting another model call.
+  const reset = useCallback(() => {
+    seq.current += 1
+    setState({ phase: 'idle' })
+  }, [])
+
   const submit = useCallback((raw: string) => {
     const query = raw.trim()
     if (query === '') return
@@ -52,10 +59,10 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
     setOn(prev => {
       const next = !prev
       try { localStorage.setItem(STORAGE_KEY, next ? '1' : '0') } catch { /* storage unavailable */ }
-      if (!next) { seq.current += 1; setState({ phase: 'idle' }) }
+      if (!next) reset()
       return next
     })
-  }, [])
+  }, [reset])
 
   // In the market the picks are drawn as the market's own plugin cards (by the
   // Discover tab); this hook only owns the line above them: what is happening,
@@ -83,5 +90,5 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
     )
   }
   const picks: FindPick[] | null = on && state.phase === 'done' ? state.result.picks : null
-  return { mode: { on, toggle, submit, placeholder: t('aiSearchOn') }, status, picks }
+  return { mode: { on, toggle, submit, reset, placeholder: t('aiSearchOn') }, status, picks }
 }
