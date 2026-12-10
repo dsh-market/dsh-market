@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Privacy — dsh-market</title>
-<meta name="description" content="What the dsh-market plugin and website do and do not collect. The plugin sends one anonymous count a day, which you can turn off; cookie-less analytics, and no advertising on the site.">
+<meta name="description" content="What the dsh-market plugin and website do and do not collect: one optional anonymous count a day in the plugin, cookie-less analytics, and Google AdSense advertising on the website.">
 <link rel="canonical" href="https://dshmarket.com/privacy/">
 <link rel="alternate" hreflang="en" href="https://dshmarket.com/privacy/">
 <link rel="alternate" hreflang="zh" href="https://dshmarket.com/zh/privacy/">
@@ -62,10 +62,10 @@ footer a:hover{color:var(--accent)}
 </header>
 <main class="prose">
 <h1>Privacy</h1>
-<p class="updated">Last updated 2026-08-30. This page describes this website and the dsh-market plugin. It is written from the code, not from intent — every claim below is checkable in <a href="https://github.com/dsh-market/dsh-market">the repository</a>.</p>
+<p class="updated">Last updated 2026-12-11. This page describes this website and the dsh-market plugin. It is written from the code, not from intent — every claim below is checkable in <a href="https://github.com/dsh-market/dsh-market">the repository</a>.</p>
 
 <h2>The short version</h2>
-<p>The plugin sends nothing about you anywhere. It downloads what you ask it to download. This website counts visits without cookies and without identifying you, and carries no advertising.</p>
+<p>The plugin sends no personal information about you. It sends one optional anonymous daily count (which you can turn off in Settings) and downloads only what you ask it to download. This website counts visits without cookies, and may display <a href="#advertising">Google AdSense ads</a>, which use cookies.</p>
 
 <h2>This website (dshmarket.com)</h2>
 
@@ -73,16 +73,16 @@ footer a:hover{color:var(--accent)}
 <p>We use <strong>Cloudflare Web Analytics</strong>. It is cookie-less and does not fingerprint or track you across sites. It records page views and coarse technical facts — referrer, country, browser and device class — which Cloudflare aggregates. We see counts, never individuals. See <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>.</p>
 
 <h3>What the page loads</h3>
-<p>One request to <code>awesome-dsh-plugin.com</code>, to display the current number of plugins in the catalog. Nothing about you is included in it. Plugin screenshots load from <code>raw.githubusercontent.com</code>, the same host they live on in their own repositories. There are no ads, no third-party fonts and no other scripts.</p>
+<p>One request to <code>awesome-dsh-plugin.com</code> on the home page to display the current number of plugins in the catalog. Nothing about you is included in it. Plugin screenshots load from <code>raw.githubusercontent.com</code>, the same host they live on in their own repositories. There are no third-party webfonts. Pages other than this privacy notice and the full-list index may load the Google AdSense script described below.</p>
 
-<h3>Comments</h3>
-<p>Each plugin page carries a comment thread, which lives in <strong>GitHub Discussions</strong> and is rendered by <a href="https://giscus.app">giscus</a> in an embedded frame. That frame is not loaded up front: it is requested only once the comment section comes close to the screen — on most pages, after you scroll past the README — and only then do <code>giscus.app</code> and GitHub receive your IP address, as any web server must to answer a request. Reading needs no account. Posting a comment or a reaction signs you in to GitHub through giscus, and what you write is a public GitHub Discussion in the <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/discussions">awesome-dsh-plugin</a> repository, governed by GitHub's terms — we store none of it ourselves. See the <a href="https://github.com/giscus/giscus/blob/main/PRIVACY-POLICY.md">giscus privacy policy</a>.</p>
+<h3 id="advertising">Advertising</h3>
+<p>This website may display ads served by <strong>Google AdSense</strong>, loaded from <code>pagead2.googlesyndication.com</code>. Google and its partners may set cookies or use similar technologies to serve, measure, and personalize ads, and Google receives your IP address with each ad request. You can review or change how Google uses your data for ads at <a href="https://myadcenter.google.com/" rel="noopener">Google My Ad Center</a>, or read <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">How Google uses information from sites that use its services</a>. The dsh-market plugin running inside DeepSeek Harness never loads AdSense or any ad network.</p>
 
 <h3>Hosting</h3>
 <p>The site is served by <strong>GitHub Pages</strong>. Like any web server, GitHub receives your IP address in order to answer the request. See the <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement">GitHub Privacy Statement</a>.</p>
 
 <h3>Cookies</h3>
-<p>This site sets none of its own, and carries no advertising. Nothing here is served by a third party, so no one else can set a cookie for you from this site.</p>
+<p>This site sets no first-party cookies of its own. When Google AdSense is enabled on content pages, Google may set third-party cookies for advertising — see <a href="#advertising">Advertising</a> above.</p>
 
 <h2>The dsh-market plugin</h2>
 <p>The plugin runs inside your own DeepSeek Harness, on your machine. There is no dsh-market account. One anonymous count a day, no personal information, can be turned off in Settings: a random install ID, the market version, the DSH version, desktop or web, the download region, and whether you opened the market that day (only that you did, not what you did there). We cannot see what you install.</p>
@@ -108,11 +108,11 @@ footer a:hover{color:var(--accent)}
 </ul>
 
 <h2>Contact</h2>
-<p>Corrections and questions: <a href="https://github.com/dsh-market/dsh-market/issues">open an issue</a>. If something on this page does not match the code, that is a bug and we want to hear about it.</p>
+<p>Corrections and questions: <a href="https://github.com/dsh-market/dsh-market/issues">open an issue</a> or email <a href="mailto:fkysly@gmail.com">fkysly@gmail.com</a>. If something on this page does not match the code, that is a bug and we want to hear about it.</p>
 
 </main>
 <footer>
-  <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a></span>
+  <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a> · <a href="/about/">About</a></span>
   <span><a href="/">&larr; Back to home</a></span>
 </footer>
 </div>

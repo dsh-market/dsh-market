@@ -1,0 +1,51 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Back up, restore, and move your DSH plugins across machines</h1>
+<p class="lede">When you switch laptops, move <code>dsh web</code> to a server, or want a safety net before upgrading, dsh-market can export and restore your entire plugin setup — with validation before writing and automatic rollback if anything fails.</p>
+
+<h2>What a backup includes (and what it does not)</h2>
+<p>A profile backup captures the files that define which plugins are installed and how they are configured in your current profile:</p>
+<ul>
+  <li><b>Plugin list &amp; versions:</b> <code>package.json</code> and workspace settings such as <code>pnpm-workspace.yaml</code> (including your approved build scripts).</li>
+  <li><b>Plugin configuration:</b> <code>cordis.patch.yml</code> and profile configuration files that store plugin toggles, themes, and per-plugin options.</li>
+  <li><b>Not included:</b> large downloaded <code>node_modules</code> trees and temporary backup/lock remnants (<code>.bak</code>, <code>.tmp</code>). When you restore on another machine, pnpm re-downloads the declared plugin versions cleanly for that operating system and CPU architecture.</li>
+</ul>
+<div class="callout"><p><b>Backups can contain API keys and tokens.</b> Plugin configuration files often store provider keys or webhook secrets. Never post a backup file publicly, and only upload to a private Gist or a WebDAV server you control.</p></div>
+
+<h2>Three ways to back up in dsh-market</h2>
+<p>Open <b>Plugin Market → Backup &amp; Restore</b> and pick the destination that fits how you work:</p>
+<div class="tablewrap"><table>
+<tr><th>Method</th><th>Best for</th><th>How it works</th></tr>
+<tr><td><b>Local file export</b></td><td>Quick snapshots before an upgrade, or offline archives.</td><td>Downloads a single validated bundle to your computer. No account or external server needed.</td></tr>
+<tr><td><b>Private GitHub Gist</b></td><td>Syncing one setup across two or three personal computers.</td><td>Uses a GitHub personal access token with only the <code>gist</code> scope to read and write a secret Gist at <code>gist.github.com</code>.</td></tr>
+<tr><td><b>WebDAV server</b></td><td>Self-hosted backups (Nextcloud, Synology, Jianguoyun, etc.).</td><td>Uploads directly to the WebDAV URL you configure. Your WebDAV password is never saved in browser storage.</td></tr>
+</table></div>
+
+<h2>How safe restore works</h2>
+<p>Restoring a bad or half-edited archive should never leave your DSH profile broken. Before touching your live profile, dsh-market:</p>
+<ol>
+  <li>Validates the backup format and checks that required profile files parse cleanly.</li>
+  <li>Creates a local safety snapshot of your current profile before overwriting anything.</li>
+  <li>Applies the restored configuration and installs the declared plugins.</li>
+  <li>Rolls back automatically to your previous state if validation or restoration fails partway through.</li>
+</ol>
+
+<h2>Moving your plugins to a new machine</h2>
+<p>Follow these steps when moving from one machine to another (or from a laptop to a Linux server):</p>
+<ol>
+  <li>On the old machine, open <b>dsh-market → Backup &amp; Restore</b> and export a backup file (or push to your private Gist / WebDAV).</li>
+  <li>Install DeepSeek Harness on the new machine and install dsh-market:
+    <pre><code>dsh plugin --profile web add dshmarket</code></pre>
+  </li>
+  <li>Restart <code>dsh web</code>, open <b>Plugin Market → Backup &amp; Restore</b>, and import the backup.</li>
+  <li>Wait for plugin installation to finish, then restart <code>dsh web</code> once if any restored plugin requires a host restart.</li>
+</ol>
+
+<h2>Remember: desktop app and dsh web are separate</h2>
+<p>The DSH desktop app and <code>dsh web</code> maintain separate profile directories. Exporting a backup from <code>dsh web</code> and importing it inside the desktop app (or vice versa) is a clean way to copy your setup between the two, because both share the same profile format — just double-check any terminal-only plugins afterward. See <a href="__GUIDE_desktop-vs-web__">Desktop app or dsh web</a> for details.</p>
+
+<h2>Related reading</h2>
+<ul>
+  <li><a href="__GUIDE_desktop-vs-web__">Desktop app or dsh web: where your plugins live</a></li>
+  <li><a href="__GUIDE_plugin-states__">"Installed, not in effect": what each plugin state means</a></li>
+  <li><a href="__GUIDE_market-stopped__">"The plugin market stopped running": what happened and what to do</a></li>
+</ul>

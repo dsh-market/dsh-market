@@ -24,6 +24,8 @@ export default [
     index: 'site/index.en.html',
     privacy: 'site/privacy.en.html',
     privacyPath: '/privacy/',
+    about: 'site/about.en.html',
+    aboutPath: '/about/',
     browsePath: '/browse/',
     // The install page is the one piece of the site that is instructions
     // rather than a list. Its body is per-locale HTML for the same reason
@@ -86,6 +88,7 @@ export default [
       P_COMMENTS_FALLBACK: 'Read the discussion on GitHub ↗',
       COPY: 'copy',
       COPIED: 'Copied',
+      ABOUT: 'About',
       PRIVACY: 'Privacy',
       BACK: '← Back',
     },
@@ -100,6 +103,8 @@ export default [
     index: 'site/index.zh.html',
     privacy: 'site/privacy.zh.html',
     privacyPath: '/zh/privacy/',
+    about: 'site/about.zh.html',
+    aboutPath: '/zh/about/',
     browsePath: '/zh/browse/',
     install: 'site/install.zh.html',
     installPath: '/zh/install/',
@@ -156,6 +161,7 @@ export default [
       P_COMMENTS_FALLBACK: '前往 GitHub 查看讨论 ↗',
       COPY: '复制',
       COPIED: '已复制',
+      ABOUT: '关于',
       PRIVACY: '隐私政策',
       BACK: '← 返回',
     },

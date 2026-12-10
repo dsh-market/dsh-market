@@ -1,0 +1,50 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>备份、恢复与迁移你的 DSH 插件配置</h1>
+<p class="lede">换新电脑、把 <code>dsh web</code> 迁到服务器，或者在大升级前留个退路时，dsh-market 可以把整套插件配置导出并恢复——恢复前先做校验，中途失败会自动回滚。</p>
+
+<h2>备份里包含什么（以及不包含什么）</h2>
+<p>一次配置备份会打包当前 profile 里决定「装了哪些插件、怎么配置」的核心文件：</p>
+<ul>
+  <li><b>插件清单与版本：</b><code>package.json</code> 以及 <code>pnpm-workspace.yaml</code>（包含你放行过的构建脚本列表）。</li>
+  <li><b>插件配置：</b><code>cordis.patch.yml</code> 与配置文件，记录插件开关、主题选择以及各个插件的选项。</li>
+  <li><b>不包含：</b>体积庞大的 <code>node_modules</code> 以及临时残留文件（如 <code>.bak</code>、<code>.tmp</code>）。在新机器恢复时，pnpm 会按目标系统的操作系统与芯片架构重新拉取对应版本的插件。</li>
+</ul>
+<div class="callout"><p><b>备份文件里可能包含 API 密钥与令牌。</b>插件配置里常常保存了模型密钥或 Webhook 凭证。不要把备份文件发到公开群或公开仓库；云端同步请只使用私有 Gist 或你自己控制的 WebDAV 服务。</p></div>
+
+<h2>dsh-market 内置的三种备份方式</h2>
+<p>打开<b>插件市场 → 备份与恢复</b>，按习惯选一种即可：</p>
+<div class="tablewrap"><table>
+<tr><th>方式</th><th>适合场景</th><th>怎么工作</th></tr>
+<tr><td><b>导出本地文件</b></td><td>升级前快速留档，或离线保存。</td><td>直接下载一份经过校验的备份包到本地，不需要账号和外部服务器。</td></tr>
+<tr><td><b>私有 GitHub Gist</b></td><td>在两三台个人电脑之间同步配置。</td><td>使用仅勾选 <code>gist</code> 权限的 GitHub 令牌，把备份读写到 <code>gist.github.com</code> 的私有 Gist。</td></tr>
+<tr><td><b>WebDAV 服务器</b></td><td>自建网盘同步（Nextcloud、群晖、坚果云等）。</td><td>直接上传到你填写的 WebDAV 地址。WebDAV 密码不会存进浏览器存储。</td></tr>
+</table></div>
+
+<h2>为什么恢复不怕把现有环境弄坏</h2>
+<p>在改写任何正在运行的文件之前，dsh-market 会按顺序做四件事：</p>
+<ol>
+  <li>先检查备份包结构与配置文件语法，不合法直接拒绝，不会半路覆盖。</li>
+  <li>把当前 profile 先做一份本地安全快照。</li>
+  <li>写入恢复后的配置并安装清单里的插件。</li>
+  <li>如果中途校验或恢复失败，自动回滚到操作前的状态。</li>
+</ol>
+
+<h2>把插件迁移到新机器的步骤</h2>
+<ol>
+  <li>在旧机器上打开 <b>dsh-market → 备份与恢复</b>，导出本地文件（或同步到私有 Gist / WebDAV）。</li>
+  <li>在新机器上装好 DeepSeek Harness，先装市场插件：
+    <pre><code>dsh plugin --profile web add dshmarket</code></pre>
+  </li>
+  <li>重启一次 <code>dsh web</code>，打开<b>插件市场 → 备份与恢复</b>，导入刚才的备份。</li>
+  <li>等插件全部安装完成；如果有需要重启才生效的插件，再重启一次 <code>dsh web</code>。</li>
+</ol>
+
+<h2>提醒：桌面端和 dsh web 的插件是分开存的</h2>
+<p>DSH 桌面端与 <code>dsh web</code> 各自维护一套 profile。如果你想把网页版里配好的一整套插件搬到桌面端（或反过来），直接导出再导入是最省事的做法——搬完后只需顺手确认下纯终端类插件是否适用。详见<a href="__GUIDE_desktop-vs-web__">桌面端还是 dsh web</a>。</p>
+
+<h2>相关阅读</h2>
+<ul>
+  <li><a href="__GUIDE_desktop-vs-web__">桌面端还是 dsh web：你的插件装在哪里</a></li>
+  <li><a href="__GUIDE_plugin-states__">「已安装，未生效」是什么意思</a></li>
+  <li><a href="__GUIDE_market-stopped__">「插件市场已停止运行」：发生了什么，该怎么办</a></li>
+</ul>

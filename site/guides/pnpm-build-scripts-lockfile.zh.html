@@ -1,0 +1,45 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>装插件遇到构建脚本拦截（ERR_PNPM_IGNORED_BUILDS）怎么办</h1>
+<p class="lede">安装时停在 <code>ERR_PNPM_IGNORED_BUILDS</code> 或 <code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code>，并不是软件坏了。这是 pnpm 在等你确认：要不要允许这个包在安装过程中运行脚本。</p>
+
+<h2>为什么 pnpm 会拦住安装</h2>
+<p>DeepSeek Harness 用 <code>pnpm</code> 把插件装进你的配置目录。有些包——特别是带原生二进制的依赖（比如 SQLite 驱动），或者直接从 GitHub 源码安装的插件——会在安装时运行构建或准备脚本。</p>
+<p>默认情况下，pnpm 不允许任何包自动执行这些脚本，除非你明确放行。这条规则用来防供应链攻击：避免某个新加的依赖在你刚敲完 <code>dsh plugin add</code> 时就悄悄在机器上执行命令。</p>
+<div class="callout"><p><b>放行构建脚本是一次信任决定。</b>放行后，这个包在安装期间会用你的系统权限运行代码。只对你确认过来源的包点同意。</p></div>
+
+<h2>最常见的两种报错</h2>
+<div class="tablewrap"><table>
+<tr><th>错误码</th><th>发生了什么</th><th>常见场景</th></tr>
+<tr><td><code>ERR_PNPM_IGNORED_BUILDS</code></td><td>某个依赖带了 <code>postinstall</code> 或原生编译脚本，pnpm 默认跳过了它。</td><td>安装包含原生模块或自定义构建步骤的 npm 包。</td></tr>
+<tr><td><code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code></td><td>GitHub 来源的插件需要跑 <code>prepare</code> 脚本（通常是把 TypeScript 编译成 JS）才能加载。</td><td>通过 <code>github:owner/repo</code> 安装没有发布预构建 npm 包的插件。</td></tr>
+</table></div>
+
+<h2>办法一：在 dsh-market 里一键放行</h2>
+<p>如果你是在 DeepSeek Harness 里的 <b>dsh-market</b> 点安装，不需要自己改 YAML 文件：</p>
+<ol>
+  <li>安装被 pnpm 拦下时，市场会停下来，列出具体是哪个包想运行构建步骤。</li>
+  <li>确认包名无误（确实是你要装的插件或常见的底层依赖），点按钮同意并重试。</li>
+  <li>市场只把这一个包写进当前配置的 <code>pnpm-workspace.yaml</code>，然后重新完成安装。</li>
+</ol>
+<p>在<a href="__TESTED__">安装实测</a>页里，可以看到热门插件中有多少会触发这一步。</p>
+
+<h2>办法二：命令行手动配置 allowBuilds</h2>
+<p>如果你是用终端运行 <code>dsh plugin --profile web add ...</code>，dsh 会打印出需要放行的准确键名。打开对应配置目录里的 <code>pnpm-workspace.yaml</code>，加到 <code>allowBuilds</code> 下面：</p>
+<pre><code>allowBuilds:
+  '需要放行的包名': true</code></pre>
+<p>保存后再执行一次 <code>dsh plugin --profile web add</code> 即可。如果你的配置名不是 <code>web</code>，请修改对应配置目录下的 <code>pnpm-workspace.yaml</code>。</p>
+
+<h2>放行后还是装不上？排查这几项</h2>
+<ul>
+  <li><b>优先装 npm 版本。</b>已发布到 npm 的预构建插件通常不需要 Git 编译步骤，装得更快也更稳。先看插件页有没有提供 npm 包名。</li>
+  <li><b>检查残留锁文件。</b>如果上一次安装中途被强行打断，先关掉所有正在运行的 DSH（包括桌面端），检查配置目录里有没有残留的 <code>package.json.lock</code>，删掉后再试。</li>
+  <li><b>确认本机有编译环境。</b>需要现场编译 C++ 的原生依赖，要求系统装有基础编译工具（macOS 为 Xcode Command Line Tools，Linux 为 <code>build-essential</code>，Windows 为 Visual Studio Build Tools）。</li>
+  <li><b>区分发布等待期。</b>如果报错提到「发布太新」或「没有匹配的版本」，那是另一道检查，请看<a href="__GUIDE_release-age-wait__">发布等待期说明</a>。</li>
+</ul>
+
+<h2>相关阅读</h2>
+<ul>
+  <li><a href="__GUIDE_plugin-security-audit__">安装前怎么快速检查一个 DSH 插件是否可靠</a></li>
+  <li><a href="__GUIDE_permission-labels__">插件页上的权限标签是什么意思</a></li>
+  <li><a href="__GUIDE_plugin-states__">「已安装，未生效」是什么意思</a></li>
+</ul>

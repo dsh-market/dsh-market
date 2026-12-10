@@ -1,0 +1,38 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Choosing DeepSeek Harness plugins by workflow</h1>
+<p class="lede">The DSH catalog has grown past ten thousand entries, and most installs still concentrate in a small set of proven plugins. Instead of scrolling endlessly, start from the workflow you actually want to improve.</p>
+
+<h2>Start with the signal, not the noise</h2>
+<p>As our <a href="__REPORT__">ecosystem report</a> shows, the top 100 plugins account for the vast majority of real-world downloads. When comparing two plugins that claim to do the same thing, look at four concrete signals in order:</p>
+<ol>
+  <li><b>30-day npm downloads</b> — shows what people actively install and keep updating (combining npm and npmmirror traffic).</li>
+  <li><b>Real-host install test status</b> — confirms the plugin actually installs and loads on a current DSH version without breaking. See <a href="__TESTED__">our install test table</a>.</li>
+  <li><b>Prebuilt npm availability</b> — npm packages install in seconds and rarely interrupt you with build-script prompts.</li>
+  <li><b>Clear README &amp; screenshots</b> — an author who documents configuration and ships screenshots usually maintains the plugin when DSH updates.</li>
+</ol>
+
+<h2>Plugins grouped by real workflows</h2>
+<div class="tablewrap"><table>
+<tr><th>What you want to do</th><th>Start in these categories</th><th>What to look for</th></tr>
+<tr><td><b>Daily coding &amp; code review</b></td><td><a href="/categories/git/">Git &amp; Code Review</a>, <a href="/categories/dev/">Development &amp; Runtime</a>, <a href="/categories/tools/">Tools &amp; Capabilities</a></td><td>Diff viewers, commit helpers, terminal bridges, and workspace tools that match your OS (check <a href="/categories/wsl/">WSL &amp; Windows Interop</a> if you work on Windows).</td></tr>
+<tr><td><b>Long sessions &amp; persistent context</b></td><td><a href="/categories/memory/">Memory</a>, <a href="/categories/session/">Sessions &amp; Messages</a></td><td>Look for clear storage locations (local SQLite/Markdown vs cloud sync) and check whether the plugin adds extra model calls on every turn.</td></tr>
+<tr><td><b>Adding models &amp; tracking spend</b></td><td><a href="/categories/model/">Models &amp; Providers</a>, <a href="/categories/usage/">Usage &amp; Billing</a></td><td>Prefer providers that keep keys in DSH's normal config and publish clear token/cost breakdowns without sending prompts to unexpected hosts.</td></tr>
+<tr><td><b>Customizing the interface</b></td><td><a href="/categories/theme/">Themes &amp; Appearance</a>, <a href="/categories/ui/">UI Enhancements</a>, <a href="/categories/docs/">Docs &amp; Rendering</a></td><td>Themes switch cleanly inside dsh-market and survive restarts. Avoid stacking multiple layout-altering UI plugins at the same time.</td></tr>
+<tr><td><b>Automation, browser &amp; skills</b></td><td><a href="/categories/workflow/">Workflow &amp; Automation</a>, <a href="/categories/browser/">Browser &amp; Web</a>, <a href="/categories/skill/">Skills</a></td><td>Verify whether a plugin requires external binaries (like Chromium or Python) and check its permission labels before installing.</td></tr>
+<tr><td><b>Working from a phone or another device</b></td><td><a href="/categories/remote/">Remote &amp; Mobile</a>, <a href="/categories/notify/">Notifications &amp; Integrations</a></td><td>Check how authentication and transport security are handled before exposing a local DSH instance off localhost.</td></tr>
+</table></div>
+
+<h2>Keep your profile lean</h2>
+<p>Installing fifty plugins at once slows down host startup and increases the chance that two plugins fight over the same UI slot or slash command. A few habits keep your setup fast:</p>
+<ul>
+  <li><b>Install one category at a time.</b> Try a plugin for a day before adding a second one that overlaps with it.</li>
+  <li><b>Use Favorites instead of installing everything.</b> Inside dsh-market, star plugins you want to test later so your live profile stays small.</li>
+  <li><b>Take a quick backup before experimenting.</b> Exporting a local backup takes two seconds and lets you roll back cleanly if a new plugin misbehaves. See <a href="__GUIDE_backup-and-migrate__">Backup and migrate</a>.</li>
+</ul>
+
+<h2>Related reading</h2>
+<ul>
+  <li><a href="__REPORT__">The DSH plugin ecosystem in numbers</a></li>
+  <li><a href="__TESTED__">We installed the most downloaded DSH plugins</a></li>
+  <li><a href="__GUIDE_plugin-security-audit__">How to review a DSH plugin before installing it</a></li>
+</ul>

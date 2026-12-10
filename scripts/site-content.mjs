@@ -39,25 +39,54 @@ export const GUIDES = [
     en: { title: '"The plugin market stopped running": what happened and what to do', desc: 'Why the market page can report that it stopped after an install or update, what to try in order, and what happened to the operation you were running.' },
     zh: { title: '「插件市场已停止运行」：发生了什么，该怎么办', desc: '为什么安装或更新之后，市场页面会提示它停了；按什么顺序试；以及你刚才那次操作的结果在哪里。' },
   },
+  {
+    slug: 'pnpm-build-scripts-lockfile',
+    en: { title: 'Fixing build-script errors when installing DSH plugins (ERR_PNPM_IGNORED_BUILDS)', desc: 'Why pnpm pauses on ERR_PNPM_IGNORED_BUILDS or ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED, how to approve a package safely in dsh-market or pnpm-workspace.yaml, and how to clear stale locks.' },
+    zh: { title: '装插件遇到构建脚本拦截（ERR_PNPM_IGNORED_BUILDS）怎么办', desc: '为什么 pnpm 会在 ERR_PNPM_IGNORED_BUILDS 或 ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED 停下，怎么在 dsh-market 或 pnpm-workspace.yaml 里安全放行，以及锁文件残留怎么处理。' },
+  },
+  {
+    slug: 'backup-and-migrate',
+    en: { title: 'Back up, restore, and move your DSH plugins across machines', desc: 'Export and restore your DeepSeek Harness plugin profile via local file, private GitHub Gist, or WebDAV — with pre-restore validation, automatic rollback, and key safety notes.' },
+    zh: { title: '备份、恢复与迁移你的 DSH 插件配置', desc: '通过本地文件、私有 GitHub Gist 或 WebDAV 备份与恢复 DeepSeek Harness 插件配置：恢复前自动校验、失败回滚，以及跨机器与桌面/网页端迁移步骤。' },
+  },
+  {
+    slug: 'publish-a-plugin',
+    en: { title: 'How to publish a DeepSeek Harness (DSH) plugin and get it listed', desc: 'Packaging a prebuilt npm plugin for DeepSeek Harness, configuring package.json and screenshots.json, and opening one PR to list it in awesome-dsh-plugin and dsh-market.' },
+    zh: { title: '如何发布一个 DeepSeek Harness（DSH）插件并提交收录', desc: '如何把 DSH 插件打包发到 npm、配好 package.json 与 screenshots.json，并通过一个 PR 同步收录到 awesome-dsh-plugin、dsh-market 与官方发现索引。' },
+  },
+  {
+    slug: 'plugin-security-audit',
+    en: { title: 'How to review a DSH plugin before installing it', desc: 'A practical 2-minute checklist for checking DeepSeek Harness plugins: reading capability labels, inspecting package.json and entry code, pinning commits, and understanding static scan limits.' },
+    zh: { title: '安装前怎么快速检查一个 DSH 插件是否可靠', desc: '安装 DeepSeek Harness 插件前的两分钟检查清单：对照权限标签、快速扫 package.json 与入口源码、锁定版本或 commit，以及静态扫描的边界。' },
+  },
+  {
+    slug: 'choosing-plugins-by-workflow',
+    en: { title: 'Choosing DeepSeek Harness plugins by workflow: coding, memory, models, and UI', desc: 'How to navigate thousands of DSH plugins using real download and install-test signals, grouped by coding, memory, models, themes, automation, and mobile workflows.' },
+    zh: { title: '按使用场景选 DSH 插件：编程、记忆、模型接入与界面', desc: '在一万多个 DSH 插件里按真实下载量与安装实测筛选插件，覆盖编程评审、长对话记忆、模型接入、主题界面、自动化与移动端场景。' },
+  },
 ]
 
 export const UI = {
   en: {
     navGuides: 'Guides', navReport: 'Ecosystem report',
-    guidesTitle: 'Guides for DSH plugins — dsh-market',
-    guidesH1: 'Guides', guidesDesc: 'Short, practical explanations of how DSH plugins install, update and behave, written from the problems people actually run into.',
-    guidesLede: 'How the market and DSH behave, and what to do when something looks wrong. Each guide answers one question.',
-    reportTitle: 'The DSH plugin ecosystem in numbers — dsh-market',
-    reportDesc: 'How many DSH plugins exist, how fast the catalog grows, which categories dominate, how concentrated installs are, and what plugins ask to do. Computed from the catalog on every rebuild.',
+    guidesTitle: 'DeepSeek Harness (DSH) Plugin Guides — dsh-market',
+    guidesH1: 'DeepSeek Harness (DSH) Plugin Guides', guidesDesc: 'Practical, plain-language guides to installing, troubleshooting, securing, backing up, and publishing DeepSeek Harness (DSH) plugins.',
+    guidesLede: 'How DeepSeek Harness and dsh-market behave in practice, and what to do when something looks wrong. Written from the code and real user issues.',
+    reportTitle: 'DeepSeek Harness (DSH) Plugin Ecosystem Report — dsh-market',
+    reportDesc: 'How many DeepSeek Harness (DSH) plugins exist, how fast the catalog grows, which categories lead, how concentrated installs are, and what static scans find. Computed daily from live data.',
+    aboutTitle: 'About dsh-market — DeepSeek Harness (DSH) Plugin Market',
+    aboutDesc: 'Who maintains dsh-market, how catalog rankings, static permission scans, and real-host install tests work, and how to contact the maintainers.',
     home: 'Home', updatedOn: 'Catalog data as of',
   },
   zh: {
     navGuides: '使用指南', navReport: '生态报告',
     guidesTitle: 'DSH 插件使用指南 — dsh-market',
-    guidesH1: '使用指南', guidesDesc: '用大白话讲清楚 DSH 插件怎么安装、更新、为什么这样表现，内容来自大家真正遇到过的问题。',
-    guidesLede: '市场和 DSH 是怎么工作的，以及看起来不对劲时该怎么办。每篇只回答一个问题。',
+    guidesH1: 'DSH 插件使用指南', guidesDesc: '用大白话讲清楚 DeepSeek Harness（DSH）插件怎么安装、排错、安全检查、备份迁移与发布收录，内容来自真实源码和用户问题。',
+    guidesLede: '市场和 DSH 是怎么工作的，以及看起来不对劲时该怎么办。每篇只回答一个具体问题。',
     reportTitle: 'DSH 插件生态数据报告 — dsh-market',
     reportDesc: 'DSH 插件有多少、目录增长多快、哪些分类最多、安装集中在哪、插件会要求做什么。每次重建都从目录数据重新计算。',
+    aboutTitle: '关于 dsh-market — DeepSeek Harness 插件市场',
+    aboutDesc: '了解 dsh-market 是谁维护的、排行与静态权限扫描及真实宿主实测怎么运作，以及如何联系维护者。',
     home: '首页', updatedOn: '目录数据截至',
   },
 }

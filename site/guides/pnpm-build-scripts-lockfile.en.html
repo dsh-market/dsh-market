@@ -1,0 +1,45 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Fixing build-script errors when installing DSH plugins</h1>
+<p class="lede">When an install stops with <code>ERR_PNPM_IGNORED_BUILDS</code> or <code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code>, nothing is broken. pnpm is pausing to ask whether you trust a package to run code during installation.</p>
+
+<h2>Why pnpm stops the install</h2>
+<p>DeepSeek Harness uses <code>pnpm</code> to install plugins into your profile. Some packages — especially native modules (like SQLite bindings) and plugins installed straight from GitHub source — declare a build or prepare script that runs automatically during installation.</p>
+<p>By default, pnpm refuses to run those scripts unless you explicitly approve the package. That rule protects you from supply-chain attacks where a newly added dependency silently executes a shell script the moment you run <code>dsh plugin add</code>.</p>
+<div class="callout"><p><b>Approving a build script is a trust decision.</b> Once approved, that package runs arbitrary code with your user permissions during installation. Only approve packages whose source you recognize.</p></div>
+
+<h2>The two error codes you will see</h2>
+<div class="tablewrap"><table>
+<tr><th>Error code</th><th>What happened</th><th>When it happens</th></tr>
+<tr><td><code>ERR_PNPM_IGNORED_BUILDS</code></td><td>A dependency has a <code>postinstall</code> or native build script that pnpm skipped.</td><td>Installing npm packages with native binaries or custom build steps.</td></tr>
+<tr><td><code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code></td><td>A GitHub-sourced plugin needs its <code>prepare</code> script (usually TypeScript compilation) to build before loading.</td><td>Installing a plugin via <code>github:owner/repo</code> that does not ship prebuilt files on npm.</td></tr>
+</table></div>
+
+<h2>Option 1: Approve in one click inside dsh-market</h2>
+<p>If you install through <b>dsh-market</b> inside DeepSeek Harness, you do not have to edit YAML files by hand:</p>
+<ol>
+  <li>When pnpm blocks a build script, the market stops the install and names the exact package asking to run a build step.</li>
+  <li>Review the package name. If it matches the plugin or a well-known dependency (such as a native driver), click the button to approve and retry.</li>
+  <li>The market writes only that specific package into your profile's <code>pnpm-workspace.yaml</code> and re-runs the install.</li>
+</ol>
+<p>You can see how many popular plugins trigger this prompt on our <a href="__TESTED__">real-host install tests</a> page.</p>
+
+<h2>Option 2: Approve manually from the terminal</h2>
+<p>If you are installing from the command line with <code>dsh plugin --profile web add ...</code>, pnpm prints the exact package key that needs permission. Add it under <code>allowBuilds</code> in your profile's <code>pnpm-workspace.yaml</code>:</p>
+<pre><code>allowBuilds:
+  'some-plugin-or-dep': true</code></pre>
+<p>Save the file and run your <code>dsh plugin --profile web add</code> command again. If you use a custom profile name instead of <code>web</code>, edit the <code>pnpm-workspace.yaml</code> inside that profile's directory.</p>
+
+<h2>What if the install still fails after approval?</h2>
+<ul>
+  <li><b>Prefer the npm package when one exists.</b> Prebuilt npm packages rarely need a Git prepare step and install much faster. Check the plugin's page to see if an npm name is listed.</li>
+  <li><b>Check for a leftover lock file.</b> If a previous install was interrupted mid-way, quit every running DSH process (including the desktop app), check whether a stale <code>package.json.lock</code> was left behind in the profile folder, and retry.</li>
+  <li><b>Check your Node.js / compiler toolchain.</b> Native addons that compile C++ during <code>postinstall</code> need platform build tools (Xcode Command Line Tools on macOS, <code>build-essential</code> on Linux, or Visual Studio Build Tools on Windows).</li>
+  <li><b>Check the release-age wait.</b> If the error mentions "published too recently" or "no matching version", that is a separate safety check — see <a href="__GUIDE_release-age-wait__">the release-age wait guide</a>.</li>
+</ul>
+
+<h2>Related reading</h2>
+<ul>
+  <li><a href="__GUIDE_plugin-security-audit__">How to review a DSH plugin before installing it</a></li>
+  <li><a href="__GUIDE_permission-labels__">What the permission labels on a plugin mean</a></li>
+  <li><a href="__GUIDE_plugin-states__">"Installed, not in effect": what each plugin state means</a></li>
+</ul>

@@ -1,0 +1,46 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>How to review a DSH plugin before installing it</h1>
+<p class="lede">Every DeepSeek Harness plugin runs inside your DSH process with the same file, network, and environment permissions as your own user account. Taking two minutes to check a plugin before clicking Install goes a long way.</p>
+
+<h2>Understand what a plugin can actually reach</h2>
+<p>DSH's chat tool-approval prompts guard what an AI model asks a tool to do — they do <b>not</b> sandbox a plugin's own JavaScript code. Once loaded into your DSH host, a plugin can read files you can read, see environment variables (including API keys), make network requests, or run shell commands.</p>
+<p>That is why the catalog lists capability labels and why dsh-market blocks install-time build scripts by default. Neither replaces your own judgment, but both show you where to look first.</p>
+
+<h2>A 2-minute checklist before you install</h2>
+<ol>
+  <li><b>Check whether the permission labels match the job.</b> A model provider plugin using the network and keys is completely normal. A visual theme or Markdown renderer that runs shell commands or reads environment variables deserves a closer look before you install it. See <a href="__GUIDE_permission-labels__">what each label means</a>.</li>
+  <li><b>Watch for install-time scripts and unusual endpoints.</b> Static scans call out <code>postinstall</code> scripts, fixed IP addresses, unencrypted <code>http://</code> URLs, and plugins that override DSH internal components. Read those lines in the repository before proceeding.</li>
+  <li><b>Open the GitHub repository and skim two files.</b>
+    <ul>
+      <li><code>package.json</code> — look at <code>scripts</code> (any <code>install</code> / <code>postinstall</code> / <code>prepare</code>?) and <code>dependencies</code> (is it pulling in unfamiliar packages?).</li>
+      <li>The entry source file (<code>src/index.ts</code> or <code>index.js</code>) — check what external domains it contacts and whether it reads files outside your workspace.</li>
+    </ul>
+  </li>
+  <li><b>Check community signals, but do not rely on them alone.</b> Download counts, GitHub stars, recent commit activity, and whether it passed our <a href="__TESTED__">real-host install tests</a> help filter out abandoned experiments — though a popular package can still ship a bad update later.</li>
+</ol>
+
+<div class="callout"><p><b>"Nothing detected" never means "safe".</b> Static analysis cannot see code fetched over the network at runtime, obfuscated payloads, or transitive dependencies it did not traverse. Treat a clean scan as "no obvious flags found", not a security audit.</p></div>
+
+<h2>Pin versions or commits for plugins you rely on</h2>
+<p>If a plugin is part of your daily work, lock it to a version or commit you have already checked instead of tracking moving branches blindly:</p>
+<ul>
+  <li><b>For npm packages:</b> install a specific version with <code>@x.y.z</code> (for example, <code>dsh plugin --profile web add package-name@1.2.0</code>), and review the "What changed" notes in dsh-market before updating.</li>
+  <li><b>For GitHub-sourced plugins:</b> pin the exact commit hash rather than the default branch:
+    <pre><code>dsh plugin --profile web add github:owner/repo#a1b2c3d4e5f6</code></pre>
+  </li>
+  <li><b>Keep the release-age wait on.</b> Waiting 24 hours before installing a brand-new npm release gives the community and registries time to catch compromised releases. See <a href="__GUIDE_release-age-wait__">the release-age wait guide</a>.</li>
+</ul>
+
+<h2>If you already installed something suspicious</h2>
+<ol>
+  <li>Uninstall it immediately from <b>dsh-market → Installed</b> or run <code>dsh plugin --profile web remove &lt;name&gt;</code>, then restart <code>dsh web</code> so the code leaves memory.</li>
+  <li>Rotate any API keys or tokens stored in your DSH profile or shell environment variables.</li>
+  <li>If you found a genuinely malicious plugin in the catalog, report it right away on <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/issues" rel="noopener">awesome-dsh-plugin issues</a> so it can be investigated and delisted.</li>
+</ol>
+
+<h2>Related reading</h2>
+<ul>
+  <li><a href="__GUIDE_permission-labels__">What the permission labels on a plugin mean</a></li>
+  <li><a href="__GUIDE_pnpm-build-scripts-lockfile__">Fixing build-script errors when installing DSH plugins</a></li>
+  <li><a href="__GUIDE_backup-and-migrate__">Back up, restore, and move your DSH plugins across machines</a></li>
+</ul>

@@ -15,7 +15,7 @@
      (a German exam, among others); the full product name is what the Chinese
      queries actually use, and alternateName carries the short forms. -->
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"WebSite","name":"dsh-market","alternateName":["DeepSeek Harness 插件市场","dsh 插件市场","DSH 插件市场"],"url":"https://dshmarket.com/zh/","inLanguage":"zh-CN","description":"DeepSeek Harness（dsh）的插件市场：社区插件、分类浏览、一行命令安装。"}
+[{"@context":"https://schema.org","@type":"WebSite","name":"dsh-market","alternateName":["DeepSeek Harness 插件市场","dsh 插件市场","DSH 插件市场"],"url":"https://dshmarket.com/zh/","inLanguage":"zh-CN","description":"DeepSeek Harness（dsh）的插件市场：社区插件、分类浏览、一行命令安装。"},{"@context":"https://schema.org","@type":"SoftwareApplication","name":"dsh-market","applicationCategory":"DeveloperApplication","operatingSystem":"DeepSeek Harness (macOS, Linux, Windows)","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"url":"https://dshmarket.com/zh/","softwareHelp":"https://dshmarket.com/zh/guides/","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/dsh-market/dsh-market"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"插件是做什么的？","acceptedAnswer":{"@type":"Answer","text":"给 dsh 加功能的扩展：换个界面、接一个模型、多一个工具、让手机也能用。装错了随时卸掉。"}},{"@type":"Question","name":"怎么装插件？","acceptedAnswer":{"@type":"Answer","text":"先装上这个市场（dsh plugin --profile web add dshmarket），之后在市场里点「安装」。也可以从命令行或桌面端安装。"}},{"@type":"Question","name":"插件要花钱吗？","acceptedAnswer":{"@type":"Answer","text":"市场和列表本身免费、开源（MIT）。插件由各自作者发布，收不收费看插件自己的说明。"}},{"@type":"Question","name":"装完要重启 dsh 吗？","acceptedAnswer":{"@type":"Answer","text":"多数插件刷新页面就生效，少数需要重启一次 dsh web。装完在「设置 → 插件」里能看到，就说明装上了。"}}]}]
 </script>
 <meta property="og:title" content="DeepSeek Harness 插件市场 — dsh-market">
 <meta property="og:description" content="逛一逛，点一下，装好。多数插件免重启即刻生效；装不上时这里也写了怎么办。">
@@ -84,16 +84,18 @@ footer a:hover{color:var(--accent)}
 </style>
 __HOME_CSS__
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6fdc1fdb390e417599a363e3109357b2"}'></script><!-- End Cloudflare Web Analytics -->
+__AD_HEAD__
 </head>
 <body>
 __SPONSORS__<div class="wrap">
 <header>
   <img src="../assets/wordmark.svg" alt="dsh-market">
   <span class="grow"></span>
-  <a href="__BROWSE__">浏览 __COUNT__ 个插件</a>
+  <a href="/zh/guides/">使用指南</a>
+  <a href="/zh/report/">生态报告</a>
   <a href="/zh/install/">安装插件</a>
+  <a href="__BROWSE__">全部 __COUNT__ 个</a>
   <a href="https://github.com/dsh-market/dsh-market">GitHub</a>
-  <a href="https://www.npmjs.com/package/dshmarket">npm</a>
   <a href="../">English</a>
 </header>
 
@@ -150,7 +152,7 @@ __HOME_CATALOG__
 <footer>
   <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a></span>
   <span>数据来源:<a href="https://awesome-dsh-plugin.com">awesome-dsh-plugin</a> · CI 每日刷新</span>
-  <span><a href="/zh/privacy/">隐私说明</a></span>
+  <span><a href="/zh/about/">关于</a> · <a href="/zh/privacy/">隐私说明</a></span>
 </footer>
 </div>
 <script>

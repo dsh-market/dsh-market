@@ -1,0 +1,38 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>按使用场景选 DSH 插件：编程、记忆、模型接入与界面</h1>
+<p class="lede">DSH 插件目录已经超过一万个条目，但真实使用量依然高度集中在少数经过验证的插件上。与其从头翻到尾，不如直接从你最想改善的工作流切入。</p>
+
+<h2>先看真实信号，避开噪音</h2>
+<p>从<a href="__REPORT__">生态数据报告</a>能看到，排名前 100 的插件占掉了绝大部分真实下载量。两个功能相似的插件拿不准时，按顺序看这四个指标：</p>
+<ol>
+  <li><b>近 30 天下载量</b>——合并了 npm 与 npmmirror 的真实拉取量，最能反映大家是不是真在用、在持续更新。</li>
+  <li><b>真实宿主安装实测</b>——确认它在当前 DSH 版本上确实装得上、跑得起来。见<a href="__TESTED__">安装实测结果</a>。</li>
+  <li><b>是否发了 npm 预构建包</b>——发过 npm 的插件通常几秒装完，也很少弹构建脚本拦截。</li>
+  <li><b>README 和截图是否清楚</b>——愿意写清配置步骤、贴真实截图的作者，通常在 DSH 升级后也会持续跟进维护。</li>
+</ol>
+
+<h2>按常见工作流挑分类</h2>
+<div class="tablewrap"><table>
+<tr><th>你想解决什么问题</th><th>先逛这几个分类</th><th>挑选时重点看什么</th></tr>
+<tr><td><b>日常写代码与代码评审</b></td><td><a href="/zh/categories/git/">Git 与代码评审</a>、<a href="/zh/categories/dev/">开发与运行时</a>、<a href="/zh/categories/tools/">工具与能力</a></td><td>看 Diff 展示、提交辅助、终端桥接是否匹配你的系统（Windows 用户可以顺手看<a href="/zh/categories/wsl/">WSL 与 Windows 互操作</a>）。</td></tr>
+<tr><td><b>长对话与跨会话记忆</b></td><td><a href="/zh/categories/memory/">记忆</a>、<a href="/zh/categories/session/">会话与消息</a></td><td>看清楚数据存在哪（本地 SQLite/Markdown 还是云端），以及每轮对话会不会额外触发模型调用。</td></tr>
+<tr><td><b>接入更多模型与统计花费</b></td><td><a href="/zh/categories/model/">模型与账号接入</a>、<a href="/zh/categories/usage/">用量与计费</a></td><td>优先选密钥留在本地配置、费用统计透明、不会把对话发给不明中转地址的插件。</td></tr>
+<tr><td><b>顺手好用的界面与排版</b></td><td><a href="/zh/categories/theme/">主题与外观</a>、<a href="/zh/categories/ui/">UI 增强</a>、<a href="/zh/categories/docs/">文档与渲染</a></td><td>主题在 dsh-market 里可以互斥一键切换且重启保留；尽量别同时叠装多个大改布局的 UI 插件。</td></tr>
+<tr><td><b>自动化、浏览器与技能包</b></td><td><a href="/zh/categories/workflow/">工作流与自动化</a>、<a href="/zh/categories/browser/">浏览器与网页</a>、<a href="/zh/categories/skill/">技能包</a></td><td>确认是否依赖外部程序（如浏览器或 Python），装前看一眼权限标签。</td></tr>
+<tr><td><b>手机远程访问与消息提醒</b></td><td><a href="/zh/categories/remote/">远程与移动端</a>、<a href="/zh/categories/notify/">通知与集成</a></td><td>把本地 DSH 暴露到局域网或公网前，务必先确认鉴权与传输加密方式。</td></tr>
+</table></div>
+
+<h2>让你的插件清单保持精简</h2>
+<p>一口气装四五十个插件会拖慢宿主启动速度，也容易让两个插件抢同一个界面位置或斜杠命令。养成三个小习惯更省心：</p>
+<ul>
+  <li><b>同类插件一次只试一个。</b>用顺手了再考虑加下一个，避免互相打架。</li>
+  <li><b>先收藏，别急着全装。</b>在 dsh-market 里把感兴趣的插件点进「收藏」，正式环境只留真正常用的。</li>
+  <li><b>尝鲜前顺手做一次备份。</b>导出本地备份只要两秒，新插件不合心意随时完整恢复。见<a href="__GUIDE_backup-and-migrate__">备份与迁移指南</a>。</li>
+</ul>
+
+<h2>相关阅读</h2>
+<ul>
+  <li><a href="__REPORT__">DSH 插件生态数据报告</a></li>
+  <li><a href="__TESTED__">我们装了下载量最高的那批 DSH 插件</a></li>
+  <li><a href="__GUIDE_plugin-security-audit__">安装前怎么快速检查一个 DSH 插件是否可靠</a></li>
+</ul>

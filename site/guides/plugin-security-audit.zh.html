@@ -1,0 +1,46 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>安装前怎么快速检查一个 DSH 插件是否可靠</h1>
+<p class="lede">每个 DeepSeek Harness 插件都直接运行在你的 DSH 进程里，权限和你本机当前账号一致。点「安装」之前花两分钟过一遍下面这几项，能避开绝大多数风险。</p>
+
+<h2>先搞清楚插件到底能碰到什么</h2>
+<p>DSH 对话里的工具审批只拦 AI 模型发起的工具调用，<b>拦不住插件自己的代码</b>。插件一旦加载进宿主，就能读你能读的文件、看到环境变量（包括 API 密钥）、访问网络、甚至执行终端命令。</p>
+<p>这也是为什么目录要做静态权限扫描、dsh-market 默认拦住安装期构建脚本。它们不能代替你做判断，但能让你一眼看到最该查的地方。</p>
+
+<h2>安装前两分钟检查清单</h2>
+<ol>
+  <li><b>看权限标签和插件功能对不对得上。</b>接模型接口的插件「会联网 + 用密钥」完全正常；但如果一个主题外观或文档渲染插件却标着「能运行命令」或「会读环境变量」，装之前先问一句为什么。详见<a href="__GUIDE_permission-labels__">权限标签说明</a>。</li>
+  <li><b>重点看安装期脚本与异常地址。</b>静态扫描会专门标出 <code>postinstall</code> 脚本、直连固定 IP、明文 <code>http://</code> 地址，以及改动 DSH 内置组件的行为。遇到这些提示，先点进仓库把相关代码看一眼。</li>
+  <li><b>点开 GitHub 仓库，扫两份文件：</b>
+    <ul>
+      <li><code>package.json</code>——看 <code>scripts</code> 里有没有 <code>install</code> / <code>postinstall</code> / <code>prepare</code>，看 <code>dependencies</code> 里有没有来路不明的依赖。</li>
+      <li>入口源码（如 <code>src/index.ts</code> 或 <code>index.js</code>）——看它连接了哪些外部域名，有没有读写工作区之外的文件。</li>
+    </ul>
+  </li>
+  <li><b>参考社区信号，但别只看数字。</b>近 30 天下载量、GitHub Star、近期提交记录，以及<a href="__TESTED__">安装实测</a>结果，能帮你筛掉没人维护的半成品；不过热门包后续更新也可能出问题，更新前仍要看一眼改动说明。</li>
+</ol>
+
+<div class="callout"><p><b>「没有扫描到」从不等于「安全」。</b>静态扫描看不到运行时才从网上拉下来的代码、混淆载荷或未深入展开的间接依赖。没有标出风险只代表「没扫到明显特征」，不是安全认证。</p></div>
+
+<h2>主力插件建议锁定版本或提交</h2>
+<p>每天都在用的核心插件，与其跟着分支盲目自动变，不如钉死在你确认过的版本上：</p>
+<ul>
+  <li><b>npm 插件：</b>安装时指定版本号（如 <code>dsh plugin --profile web add package-name@1.2.0</code>），后续在 dsh-market 里看过「更新内容」再手动升级。</li>
+  <li><b>GitHub 源码插件：</b>锁定具体的 commit 哈希，而不是默认分支：
+    <pre><code>dsh plugin --profile web add github:owner/repo#a1b2c3d4e5f6</code></pre>
+  </li>
+  <li><b>保留发布等待期。</b>新发布的 npm 版本等满 24 小时再装，能给社区和仓库留出发现被投毒版本的时间。详见<a href="__GUIDE_release-age-wait__">发布等待期说明</a>。</li>
+</ul>
+
+<h2>如果已经装了可疑插件怎么办</h2>
+<ol>
+  <li>立刻在 <b>dsh-market → 已安装</b> 里卸载，或运行 <code>dsh plugin --profile web remove 插件名</code>，然后重启一次 <code>dsh web</code> 确保代码从内存退出。</li>
+  <li>尽快轮换 DSH 配置与终端环境变量里存放的 API 密钥和令牌。</li>
+  <li>如果发现目录里存在恶意插件，请立刻在 <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/issues" rel="noopener">awesome-dsh-plugin issues</a> 反馈，以便核查并下架。</li>
+</ol>
+
+<h2>相关阅读</h2>
+<ul>
+  <li><a href="__GUIDE_permission-labels__">插件页上的权限标签是什么意思</a></li>
+  <li><a href="__GUIDE_pnpm-build-scripts-lockfile__">装插件遇到构建脚本拦截怎么办</a></li>
+  <li><a href="__GUIDE_backup-and-migrate__">备份、恢复与迁移你的 DSH 插件配置</a></li>
+</ul>

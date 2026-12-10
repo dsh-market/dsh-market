@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>隐私说明 — dsh-market</title>
-<meta name="description" content="dsh-market 插件与网站收集什么、不收集什么。插件每天发一次可关闭的匿名计数；网站使用无 cookie 的访问统计，且不投放广告。">
+<meta name="description" content="dsh-market 插件与网站收集什么、不收集什么。插件每天发一次可关闭的匿名计数；网站使用无 cookie 的访问统计，并可能展示 Google AdSense 广告。">
 <link rel="canonical" href="https://dshmarket.com/zh/privacy/">
 <link rel="alternate" hreflang="en" href="https://dshmarket.com/privacy/">
 <link rel="alternate" hreflang="zh" href="https://dshmarket.com/zh/privacy/">
@@ -62,10 +62,10 @@ footer a:hover{color:var(--accent)}
 </header>
 <main class="prose">
 <h1>隐私说明</h1>
-<p class="updated">最后更新 2026-08-30。本页说明本网站与 dsh-market 插件的数据处理方式。内容依据代码写成，而非依据意图——下面每一条都可以在<a href="https://github.com/dsh-market/dsh-market">代码仓库</a>里核对。</p>
+<p class="updated">最后更新 2026-12-11。本页说明本网站与 dsh-market 插件的数据处理方式。内容依据代码写成，而非依据意图——下面每一条都可以在<a href="https://github.com/dsh-market/dsh-market">代码仓库</a>里核对。</p>
 
 <h2>一句话版本</h2>
-<p>插件不会把关于你的任何信息发到任何地方，它只下载你让它下载的东西。本网站统计访问量的部分不使用 cookie、也不识别你的身份；网站上没有任何广告，也没有广告相关的 cookie。</p>
+<p>插件不会把你的个人信息发到任何地方，它只发送一次可关闭的匿名每日计数，并只下载你让它下载的东西。本网站统计访问量的部分不使用 cookie、也不识别你的身份；网站页面可能展示 <a href="#advertising">Google AdSense 广告</a>，广告会用到 cookie。</p>
 
 <h2>本网站（dshmarket.com）</h2>
 
@@ -73,16 +73,16 @@ footer a:hover{color:var(--accent)}
 <p>我们使用 <strong>Cloudflare Web Analytics</strong>。它不使用 cookie，也不做指纹识别或跨站跟踪，记录的是页面访问量和粗粒度的技术信息——来源页、国家/地区、浏览器与设备类型——由 Cloudflare 汇总。我们看到的是数字，不是个人。详见 <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>。</p>
 
 <h3>页面会加载什么</h3>
-<p>一个到 <code>awesome-dsh-plugin.com</code> 的请求，用于显示目录里当前的插件数量，其中不包含关于你的任何信息。插件截图从 <code>raw.githubusercontent.com</code> 加载，也就是它们在各自仓库里原本所在的位置。没有广告、没有第三方字体，也没有其它脚本。</p>
+<p>首页会向 <code>awesome-dsh-plugin.com</code> 发起一次请求，用于显示目录里当前的插件数量，其中不包含关于你的任何信息。插件截图从 <code>raw.githubusercontent.com</code> 加载，也就是它们在各自仓库里原本所在的位置。没有第三方字体。除本隐私说明页和全量列表页外，其他内容页可能加载下文所述的 Google AdSense 广告脚本。</p>
 
-<h3>评论</h3>
-<p>每个插件页面都带有评论区。评论存放在 <strong>GitHub Discussions</strong>，由 <a href="https://giscus.app">giscus</a> 以内嵌框架的形式呈现。页面打开时并不会立即加载这个框架——只有当评论区接近屏幕时才会请求它（多数页面上，也就是你向下滚过 README 之后），也只有在那一刻，<code>giscus.app</code> 与 GitHub 才会收到你的 IP 地址（任何网页服务器为了响应请求都必须知道它）。只是阅读的话不需要账号。发表评论或点表情时，giscus 会引导你登录 GitHub；你写下的内容是 <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/discussions">awesome-dsh-plugin</a> 仓库里一条公开的 GitHub Discussion，适用 GitHub 的条款，我们自己不保存其中任何内容。详见 <a href="https://github.com/giscus/giscus/blob/main/PRIVACY-POLICY.md">giscus 隐私政策</a>。</p>
+<h3 id="advertising">广告</h3>
+<p>本网站可能展示由 <strong>Google AdSense</strong> 提供的广告，脚本从 <code>pagead2.googlesyndication.com</code> 加载。Google 及其合作伙伴可能会设置 cookie 或使用类似技术来投放、衡量和个性化广告，并在每次广告请求中收到你的 IP 地址。你可以在 <a href="https://myadcenter.google.com/" rel="noopener">Google 我的广告中心</a> 查看或修改 Google 对广告数据的使用方式，也可以阅读 <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">Google 如何使用来自合作网站的信息</a>。运行在你本地 DeepSeek Harness 里的 dsh-market 插件本身绝不加载 AdSense 或任何广告网络。</p>
 
 <h3>托管</h3>
 <p>本站由 <strong>GitHub Pages</strong> 提供服务。和任何网页服务器一样，GitHub 会为了响应请求而收到你的 IP 地址。详见 <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement">GitHub 隐私声明</a>。</p>
 
 <h3>Cookie</h3>
-<p>本站自身不设置任何 cookie，也没有任何广告。这里没有任何第三方脚本，所以没有别人能从本站给你设置 cookie。</p>
+<p>本站自身不设置第一方 cookie。在启用 Google AdSense 的内容页上，Google 可能会为广告设置第三方 cookie，见上文<a href="#advertising">广告</a>一节。</p>
 
 <h2>dsh-market 插件</h2>
 <p>插件运行在你自己的 DeepSeek Harness 里，在你自己的机器上。没有 dsh-market 账号。每天一次匿名计数，不含任何个人信息，可在设置里关闭：只含随机安装编号、市场版本、DSH 版本、桌面端或网页端、下载区域，以及当天有没有打开过市场（只记「打开过」，不记你在里面做了什么）。<strong>我们无法知道你装了什么。</strong></p>
@@ -108,11 +108,11 @@ footer a:hover{color:var(--accent)}
 </ul>
 
 <h2>联系方式</h2>
-<p>更正与疑问请<a href="https://github.com/dsh-market/dsh-market/issues">提交 issue</a>。如果本页描述与代码不符，那就是一个 bug，我们希望知道。</p>
+<p>更正与疑问请<a href="https://github.com/dsh-market/dsh-market/issues">提交 issue</a>，或发邮件至 <a href="mailto:fkysly@gmail.com">fkysly@gmail.com</a>。如果本页描述与代码不符，那就是一个 bug，我们希望知道。</p>
 
 </main>
 <footer>
-  <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a></span>
+  <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a> · <a href="/zh/about/">关于</a></span>
   <span><a href="/zh/">&larr; 返回首页</a></span>
 </footer>
 </div>

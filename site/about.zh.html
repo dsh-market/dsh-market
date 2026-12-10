@@ -1,0 +1,27 @@
+<div class="crumb"><a href="__HOME__">dsh-market</a></div>
+<h1>关于 dsh-market</h1>
+<p class="lede">dsh-market 是面向 <strong>DeepSeek Harness（DSH）</strong> 的开源插件市场。它直接运行在 DSH 内部，让你不用反复敲命令，就能浏览、安装、更新、备份和检查社区插件。</p>
+
+<h2>这个网站发布什么内容</h2>
+<p><code>dshmarket.com</code> 上的内容主要分为三类：</p>
+<ul>
+  <li><b>实用指南（<a href="__GUIDES__">使用指南</a>）</b>——结合市场源码与用户真实提交的问题，用大白话写清楚安装、更新、权限、备份和排错方法。</li>
+  <li><b>数据报告（<a href="__REPORT__">生态报告</a>与分类页）</b>——目录增长、下载集中度与静态权限统计，全部在每次站点重建时从实时目录快照自动计算，不靠手填。</li>
+  <li><b>真实宿主实测（<a href="__TESTED__">安装实测</a>）</b>——在干净的 DSH 配置里，通过真实的 pnpm 与 Cordis 逐个安装热门插件并记录实际结果，而不是照抄 README。</li>
+</ul>
+
+<h2>目录数据与权限标签怎么来</h2>
+<p>插件清单维护在同系列的开源仓库 <a href="https://awesome-dsh-plugin.com" rel="noopener">awesome-dsh-plugin</a> 中。插件投稿以公开 Pull Request 提交，经过格式、仓库地址与 npm 包关联的自动校验后进入目录。</p>
+<p>安装插件前，市场会展示静态扫描在发布代码中发现的行为：读写文件、联网、执行命令、读取密钥以及安装期脚本。静态扫描用于告诉你该先看哪里，但<b>「没有扫描到」从不等于「安全」</b>——运行时拼出来的代码或后续下载的代码无法通过静态扫描看到。详见<a href="__GUIDE_permission-labels__">插件页上的权限标签是什么意思</a>。</p>
+
+<h2>中立性与维护资金</h2>
+<p>本站上的所有排行——下载最多、最新收录、分类榜以及安装实测结果——都严格由公开数据生成（npm 与 npmmirror 下载量、GitHub Star、收录时间以及真实宿主测试结果）。赞助商和广告方不能购买排名，不能改动实测结果，也不能隐藏权限标签。</p>
+<p>本项目以 MIT 协议开源并独立维护。首页顶部清晰标注的直接赞助商，以及网站上的 Google AdSense 广告，用于分担服务器、测试环境与日常维护成本。dsh-market 是社区项目，与 DeepSeek 无隶属关系。</p>
+
+<h2>维护者与联系方式</h2>
+<p>dsh-market 由 <a href="https://github.com/dsh-market" rel="noopener">dsh-market 维护团队</a> 在 GitHub 公开维护：</p>
+<ul>
+  <li><b>问题反馈与市场 Bug：</b><a href="https://github.com/dsh-market/dsh-market/issues" rel="noopener">github.com/dsh-market/dsh-market/issues</a></li>
+  <li><b>提交或更新插件收录：</b><a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin" rel="noopener">github.com/awesome-dsh-plugin/awesome-dsh-plugin</a></li>
+  <li><b>安全通报、赞助或其它联系：</b><a href="mailto:fkysly@gmail.com">fkysly@gmail.com</a></li>
+</ul>

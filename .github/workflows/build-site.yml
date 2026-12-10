@@ -12,6 +12,8 @@ on:
     paths:
       - 'site/**'
       - 'scripts/build-site.mjs'
+      - 'scripts/site-*.mjs'
+      - 'scripts/sponsors.mjs'
       - '.github/workflows/build-site.yml'
 
 # The build never writes to the repository: snapshots are fetched into the
@@ -67,7 +69,14 @@ jobs:
             https://awesome-dsh-plugin.com/index.json -o data/market-index.json \
             || echo "index.json unavailable — this deploy carries no market index"
 
-      - run: node scripts/build-site.mjs
+      - name: Build site
+        env:
+          # Unset until AdSense is enabled on this domain; while unset the
+          # build emits no ad script, so the output stays identical to an
+          # ad-free build. A repo variable rather than a secret: the publisher
+          # id ships in the HTML either way.
+          ADSENSE_CLIENT: ${{ vars.ADSENSE_CLIENT }}
+        run: node scripts/build-site.mjs
 
       - uses: actions/upload-pages-artifact@v3
         with:

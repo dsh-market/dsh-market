@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dsh-market — the plugin market inside DeepSeek Harness</title>
-<meta name="description" content="Browse, search, and one-click install __COUNT__ community plugins for DeepSeek Harness. Most installs go live without a restart. One anonymous count a day, no personal information, can be turned off in Settings.">
+<title>DeepSeek Harness (DSH) Plugin Market — dsh-market</title>
+<meta name="description" content="Browse, compare, and one-click install __COUNT__ community plugins for DeepSeek Harness (DSH). Guides, real-host install tests, capability summaries, and backups — free and open source.">
 <link rel="sitemap" type="application/xml" href="https://dshmarket.com/sitemap.xml">
-    <link rel="canonical" href="https://dshmarket.com/">
+<link rel="canonical" href="https://dshmarket.com/">
 <link rel="alternate" hreflang="en" href="https://dshmarket.com/">
 <link rel="alternate" hreflang="zh" href="https://dshmarket.com/zh/">
 <link rel="alternate" hreflang="x-default" href="https://dshmarket.com/">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
-<meta property="og:title" content="dsh-market — the plugin market inside DeepSeek Harness">
-<meta property="og:description" content="Browse, search, one-click install. Most plugins go live without a restart.">
+<script type="application/ld+json">
+[{"@context":"https://schema.org","@type":"WebSite","name":"dsh-market","alternateName":["DeepSeek Harness Plugin Market","DSH Plugin Marketplace","dsh-market"],"url":"https://dshmarket.com/","inLanguage":"en","description":"Browse, compare, and one-click install community plugins inside DeepSeek Harness (DSH), with plain-language guides and real-host install tests."},{"@context":"https://schema.org","@type":"SoftwareApplication","name":"dsh-market","applicationCategory":"DeveloperApplication","operatingSystem":"DeepSeek Harness (macOS, Linux, Windows)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://dshmarket.com/","softwareHelp":"https://dshmarket.com/guides/","license":"https://opensource.org/licenses/MIT","codeRepository":"https://github.com/dsh-market/dsh-market"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is a DeepSeek Harness (DSH) plugin?","acceptedAnswer":{"@type":"Answer","text":"An extension that adds something to DeepSeek Harness (dsh): a different interface, another AI model provider, a new tool, memory, workflow automation, or mobile access. You can uninstall any plugin at any time."}},{"@type":"Question","name":"How do I install a DSH plugin?","acceptedAnswer":{"@type":"Answer","text":"Install dsh-market with dsh plugin --profile web add dshmarket, restart dsh web, and click Install inside Plugins → Plugin Market. You can also install from a terminal or the desktop app."}},{"@type":"Question","name":"Does dsh-market cost anything?","acceptedAnswer":{"@type":"Answer","text":"The market and the plugin list are free and open source under the MIT license. Individual plugins are published by their authors; check each plugin's page to see whether it uses a paid service or API key."}},{"@type":"Question","name":"Do I need to restart dsh after installing a plugin?","acceptedAnswer":{"@type":"Answer","text":"Most plugins take effect immediately after reloading the page; a few require one restart of dsh web. If the plugin shows up under Plugins, it is installed."}}]}]
+</script>
+<meta property="og:title" content="DeepSeek Harness (DSH) Plugin Market — dsh-market">
+<meta property="og:description" content="Browse, compare, and one-click install community plugins inside DeepSeek Harness (DSH). Most plugins go live without a restart.">
 <meta property="og:image" content="https://dshmarket.com/assets/demo-en.png">
 <meta property="og:url" content="https://dshmarket.com/">
 <style>
@@ -82,16 +85,18 @@ footer a:hover{color:var(--accent)}
 </style>
 __HOME_CSS__
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6fdc1fdb390e417599a363e3109357b2"}'></script><!-- End Cloudflare Web Analytics -->
+__AD_HEAD__
 </head>
 <body>
 __SPONSORS__<div class="wrap">
 <header>
   <img src="assets/wordmark.svg" alt="dsh-market">
   <span class="grow"></span>
-  <a href="__BROWSE__">Browse __COUNT__ plugins</a>
-  <a href="/install/">Install a plugin</a>
+  <a href="/guides/">Guides</a>
+  <a href="/report/">Report</a>
+  <a href="/install/">Install</a>
+  <a href="__BROWSE__">All __COUNT__ plugins</a>
   <a href="https://github.com/dsh-market/dsh-market">GitHub</a>
-  <a href="https://www.npmjs.com/package/dshmarket">npm</a>
   <a href="zh/">中文</a>
 </header>
 
@@ -148,7 +153,7 @@ __HOME_CATALOG__
 <footer>
   <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a></span>
   <span>Data: <a href="https://awesome-dsh-plugin.com">awesome-dsh-plugin</a> · refreshed daily by CI</span>
-  <span><a href="/privacy/">Privacy</a></span>
+  <span><a href="/about/">About</a> · <a href="/privacy/">Privacy</a></span>
 </footer>
 </div>
 <script>

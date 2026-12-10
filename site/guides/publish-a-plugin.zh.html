@@ -1,0 +1,46 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>如何发布一个 DeepSeek Harness（DSH）插件并提交收录</h1>
+<p class="lede">写好了一个 DSH 插件，想让更多人几秒钟装上？这篇指南讲清楚怎么打包最不容易踩坑，以及怎么提交到同时驱动 awesome-dsh-plugin、dsh-market 和官方「发现」索引的社区目录。</p>
+
+<h2>第一步：选对分发方式——优先发 npm 包</h2>
+<p>DSH 支持从三种来源安装插件：<b>npm</b>、<b>GitHub Release 预构建包</b>、以及 <b>GitHub 源码仓库</b>。只要条件允许，强烈建议把编译好的成品发到 npm：</p>
+<div class="tablewrap"><table>
+<tr><th>分发方式</th><th>安装速度</th><th>是否触发构建拦截</th><th>下载量统计</th></tr>
+<tr><td><b>npm 包（推荐）</b></td><td>秒级（CDN 分发，支持国内镜像）</td><td>不需要（除非含原生二进制）</td><td>自动统计（npm + npmmirror）</td></tr>
+<tr><td><b>Release 预构建包</b></td><td>较快（单个压缩包）</td><td>通常不需要</td><td>不统计</td></tr>
+<tr><td><b>仅 GitHub 源码</b></td><td>较慢（拉仓库 + 现场编译）</td><td>会——用户会遇到 <code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code></td><td>不统计</td></tr>
+</table></div>
+<p>如果插件是用 TypeScript 写的，请先编译出 JS 产物（如 <code>dist/</code> 或 <code>lib/</code>），并在 <code>package.json</code> 的 <code>files</code> 字段里把产物包含进去，这样用户机器上不需要装编译工具链也能直接装上。</p>
+
+<h2>第二步：把 package.json 的四个关键字段写对</h2>
+<p>用户反馈的大多数「装不上」问题，根因都在下面四个字段：</p>
+<ul>
+  <li><b><code>repository</code> 地址：</b>填你准确的 GitHub 仓库地址。目录每天自动探测 npm 包时，只会把 <code>repository</code> 指向对应仓库的 npm 包关联到列表条目。</li>
+  <li><b><code>main</code> / <code>exports</code>：</b>必须指向真正打进压缩包的编译后 JS 文件。发布前用 <code>npm pack --dry-run</code> 看一眼打包清单。</li>
+  <li><b>宿主版本范围：</b>按实际需要的 DSH / Cordis 版本声明兼容范围，不要无故锁死在旧的预览版上，以免新版宿主用户被误拦。</li>
+  <li><b>尽量不要带安装期脚本：</b>除非确实需要（比如拉取原生二进制），否则不要写 <code>postinstall</code> 脚本。带安装期脚本的包会被静态扫描重点标出，也会让用户多一次拦截确认。</li>
+</ul>
+
+<h2>第三步：补齐截图和清楚的双语简介</h2>
+<ul>
+  <li><b>插件截图：</b>在 <code>package.json</code> 同级放一个 <code>screenshots.json</code>，列出 1–8 张相对路径或 GitHub 托管的 HTTPS 图片链接。目录会自动识别，展示在市场详情弹窗与首页截图墙里。</li>
+  <li><b>一句话简介：</b>直接说清楚插件解决什么问题，少写「强大的 AI 插件」这类空话。</li>
+  <li><b>README：</b>写明安装命令、需要填哪些配置或密钥，以及插件会读写哪些文件或连接哪些外部服务。</li>
+</ul>
+
+<h2>第四步：提交 PR 到 awesome-dsh-plugin</h2>
+<p>只需要提一个 PR，你的插件就会同步出现在 <b>awesome-dsh-plugin.com</b>、<b>dsh-market</b> 和官方「发现」索引里：</p>
+<ol>
+  <li>Fork <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin" rel="noopener">awesome-dsh-plugin/awesome-dsh-plugin</a>。</li>
+  <li>在 <code>data/plugins/&lt;owner&gt;__&lt;repo&gt;.yml</code> 下新增一个 YAML 文件，填好仓库地址、分类和中英文简介。不要手改 README，合并后 CI 会自动重新生成。</li>
+  <li>顺手给你的 GitHub 仓库加上 <code>dsh-plugin</code> topic，方便开发者在 GitHub 搜索到。</li>
+  <li>提交 PR，等自动校验通过即可。</li>
+</ol>
+<div class="callout"><p><b>刚发到 npm 的新版本？</b>pnpm 默认会对刚发布不久的版本执行发布等待期（通常 24 小时）。如果要让尝鲜用户立刻安装，记得说明等待期或安全跳过方式，见<a href="__GUIDE_release-age-wait__">发布等待期说明</a>。</p></div>
+
+<h2>相关阅读</h2>
+<ul>
+  <li><a href="__GUIDE_pnpm-build-scripts-lockfile__">装插件遇到构建脚本拦截怎么办</a></li>
+  <li><a href="__GUIDE_permission-labels__">插件页上的权限标签是什么意思</a></li>
+  <li><a href="__REPORT__">DSH 插件生态数据报告</a></li>
+</ul>

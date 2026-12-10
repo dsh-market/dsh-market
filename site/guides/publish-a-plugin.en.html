@@ -1,0 +1,47 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>How to publish a DeepSeek Harness (DSH) plugin and get it listed</h1>
+<p class="lede">Built a plugin for DeepSeek Harness? Here is how to package it so users can install it cleanly in seconds, and how to list it in the community catalog that powers awesome-dsh-plugin, dsh-market, and the official Discover tab.</p>
+
+<h2>1. Choose how you distribute it: npm beats GitHub source</h2>
+<p>DSH can install plugins from three places: <b>npm</b>, a <b>prebuilt GitHub Release tarball</b>, or a <b>GitHub repository</b>. Whenever you can, publish a prebuilt package to npm:</p>
+<div class="tablewrap"><table>
+<tr><th>Distribution</th><th>Install speed</th><th>Build approval needed?</th><th>Download stats</th></tr>
+<tr><td><b>npm package (recommended)</b></td><td>Seconds (CDN tarball, works with mirrors)</td><td>No, unless you ship native addons</td><td>Tracked automatically (npm + npmmirror)</td></tr>
+<tr><td><b>Release tarball</b></td><td>Fast (single archive)</td><td>Usually no</td><td>Not tracked</td></tr>
+<tr><td><b>GitHub source only</b></td><td>Slower (clones repo + builds)</td><td>Yes — users hit <code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code></td><td>Not tracked</td></tr>
+</table></div>
+<p>If your plugin is written in TypeScript, compile it to JavaScript before publishing (`dist/` or `lib/`) and include the compiled output in <code>package.json</code>'s <code>files</code> field so end users never need a compiler on their machine.</p>
+
+<h2>2. Get package.json right on the first try</h2>
+<p>Most install failures filed by users trace back to four fields in <code>package.json</code>:</p>
+<ul>
+  <li><b><code>repository</code> URL:</b> Point it to your exact GitHub repository URL. The catalog's daily npm probe only maps an npm package to a listing when <code>package.json</code>'s <code>repository</code> points back to that repo.</li>
+  <li><b><code>main</code> / <code>exports</code>:</b> Must point to the built JavaScript file that actually ships inside the published tarball. Test with <code>npm pack --dry-run</code> before publishing.</li>
+  <li><b>Host compatibility:</b> Declare the DSH / Cordis version range your plugin actually needs rather than locking to an older prerelease, so users on newer hosts are not blocked unnecessarily.</li>
+  <li><b>Avoid install-time scripts:</b> Do not run <code>postinstall</code> scripts unless strictly required (for example, downloading a native binary). Packages with install-time scripts trigger extra warnings and user prompts.</li>
+</ul>
+
+<h2>3. Add screenshots and clear bilingual metadata</h2>
+<p>Users browsing the market decide in a few seconds whether a plugin solves their problem:</p>
+<ul>
+  <li><b>Screenshots:</b> Place a <code>screenshots.json</code> file next to your <code>package.json</code> listing relative paths or GitHub-hosted HTTPS URLs (1 to 8 images). The catalog picks it up automatically and shows your screenshots in the market's detail modal and homepage gallery.</li>
+  <li><b>One-line description:</b> State what the plugin does in plain words — skip generic openers like "A powerful AI plugin for DSH".</li>
+  <li><b>README:</b> Include a quick install command, what configuration keys (if any) it needs, and what files or external services it talks to.</li>
+</ul>
+
+<h2>4. Submit your plugin to awesome-dsh-plugin</h2>
+<p>One pull request puts your plugin in <b>awesome-dsh-plugin.com</b>, <b>dsh-market</b>, and the format-1 <b>Discover index</b>:</p>
+<ol>
+  <li>Fork <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin" rel="noopener">awesome-dsh-plugin/awesome-dsh-plugin</a>.</li>
+  <li>Add one YAML file under <code>data/plugins/&lt;owner&gt;__&lt;repo&gt;.yml</code> with your repo URL, category, and English + Chinese descriptions. Do not hand-edit the README files — CI regenerates them on merge.</li>
+  <li>Add the <code>dsh-plugin</code> topic to your GitHub repository so people searching GitHub can find it too.</li>
+  <li>Open the pull request and wait for the automated checks to pass.</li>
+</ol>
+<div class="callout"><p><b>Just published to npm?</b> Remember that pnpm holds brand-new releases for a release-age wait (typically 24 hours) by default. Tell early testers how to wait it out or override it safely — see <a href="__GUIDE_release-age-wait__">the release-age wait guide</a>.</p></div>
+
+<h2>Related reading</h2>
+<ul>
+  <li><a href="__GUIDE_pnpm-build-scripts-lockfile__">Fixing build-script errors when installing DSH plugins</a></li>
+  <li><a href="__GUIDE_permission-labels__">What the permission labels on a plugin mean</a></li>
+  <li><a href="__REPORT__">The DSH plugin ecosystem in numbers</a></li>
+</ul>

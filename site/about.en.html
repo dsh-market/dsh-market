@@ -1,0 +1,27 @@
+<div class="crumb"><a href="__HOME__">dsh-market</a></div>
+<h1>About dsh-market</h1>
+<p class="lede">dsh-market is an open-source plugin marketplace for <strong>DeepSeek Harness (DSH)</strong>. It runs inside DSH so you can browse, install, update, back up, and verify community plugins without living in a terminal.</p>
+
+<h2>What this site publishes</h2>
+<p>Every page on <code>dshmarket.com</code> falls into one of three kinds:</p>
+<ul>
+  <li><b>Hands-on guides (<a href="__GUIDES__">Guides</a>)</b> — plain-language troubleshooting and workflow notes written directly from the market's source code and real issues filed by users.</li>
+  <li><b>Data-driven reports (<a href="__REPORT__">Ecosystem report</a> &amp; category pages)</b> — growth, install concentration, and static capability counts computed automatically from the live catalog snapshot on each rebuild.</li>
+  <li><b>Real-host install tests (<a href="__TESTED__">Install tests</a>)</b> — results observed by installing popular plugins one by one into a clean DSH profile with real pnpm and Cordis, never guessed from a README.</li>
+</ul>
+
+<h2>How catalog data and safety labels work</h2>
+<p>The plugin roster itself is maintained in the sibling open-source repository <a href="https://awesome-dsh-plugin.com" rel="noopener">awesome-dsh-plugin</a>. Submissions arrive as public pull requests and are checked automatically for format, valid repository URLs, and optional npm package links.</p>
+<p>Before you install a plugin, the market shows a summary of what static scanning found in its published code — file access, network calls, shell commands, key usage, and install-time scripts. Static scanning helps you see where to look first, but <b>"nothing detected" never means "safe"</b>: code assembled at runtime or fetched later cannot be seen statically. See <a href="__GUIDE_permission-labels__">what the permission labels mean</a>.</p>
+
+<h2>Editorial independence and funding</h2>
+<p>Rankings on this site — most downloaded, newest listed, category rankings, and install test results — are generated strictly from public data (npm and npmmirror download counts, GitHub stars, catalog dates, and real test runs). Sponsors and advertisers cannot buy ranking placement, alter install test results, or suppress capability labels.</p>
+<p>The project is MIT-licensed and maintained independently. Direct sponsors (labelled clearly in the top bar on the home page) and optional Google AdSense advertising help cover hosting, testing infrastructure, and maintenance time. dsh-market is a community project and is not affiliated with DeepSeek.</p>
+
+<h2>Maintainers and contact</h2>
+<p>dsh-market is maintained by <a href="https://github.com/dsh-market" rel="noopener">the dsh-market maintainers</a> in public on GitHub:</p>
+<ul>
+  <li><b>Bug reports and plugin market issues:</b> <a href="https://github.com/dsh-market/dsh-market/issues" rel="noopener">github.com/dsh-market/dsh-market/issues</a></li>
+  <li><b>Submit or update a plugin listing:</b> <a href="https://github.com/awesome-dsh-plugin/awesome-dsh-plugin" rel="noopener">github.com/awesome-dsh-plugin/awesome-dsh-plugin</a></li>
+  <li><b>Security, sponsorship, or general inquiries:</b> <a href="mailto:fkysly@gmail.com">fkysly@gmail.com</a></li>
+</ul>
