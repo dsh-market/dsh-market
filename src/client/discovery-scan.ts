@@ -62,6 +62,27 @@ interface CatalogPage {
   pages?: number
 }
 
+/**
+ * The host revalidates its catalog on every page-zero request. Its paging
+ * snapshot is tied to that exact server-side catalog object, not to the
+ * catalog's updated string. Require the entire fresh first-page response to
+ * match too: host version, policy, source status and the first rows may all
+ * change independently of that string. Unpaged/ambiguous replies keep the
+ * ordinary download path.
+ */
+function completedPageKey(first: CatalogPage): string | null {
+  if (typeof first.snapshot !== 'string' || first.snapshot === '' || first.page !== 0
+    || first.pages === undefined || first.pages < 2
+    || typeof first.hostVersion !== 'string' || first.hostVersion.trim() === ''
+    || typeof first.registry.updated !== 'string' || first.registry.updated === ''
+    || !Number.isInteger(first.registry.count) || first.registry.count < first.registry.plugins.length
+    || first.registry.categories === null || typeof first.registry.categories !== 'object'
+    || Array.isArray(first.registry.categories)
+    || (first.registry.sources !== undefined && !Array.isArray(first.registry.sources))
+    || (first.policy !== undefined && (first.policy === null || typeof first.policy !== 'object' || Array.isArray(first.policy)))) return null
+  return JSON.stringify(first)
+}
+
 async function readCatalogPage(
   page: number, snapshot?: string, reportSources?: typeof noteSources,
 ): Promise<CatalogPage | 'gone' | 'expired'> {
@@ -175,7 +196,9 @@ export class DiscoveryScan {
   private hostVersion: Snapshot['hostVersion']
   private catalog: Registry | null = null
   private catalogPreview: Registry | null = null
-  private catalogDownload: { first: CatalogPage; items: Array<RegistryPlugin[] | undefined> } | undefined
+  private catalogDownload: { first: CatalogPage; items: Array<RegistryPlugin[] | undefined>; epoch: number } | undefined
+  private completedCatalog: { key: string; catalog: Registry } | undefined
+  private catalogEpoch = 0
   private boot: string | undefined
   private enabled: boolean | undefined
   private context = 0
@@ -211,6 +234,7 @@ export class DiscoveryScan {
     this.catalog = null
     this.catalogPreview = null
     this.catalogDownload = undefined
+    this.forgetCompletedCatalog()
     this.catalogRequest += 1
     this.resumeRequest = undefined
     this.boot = undefined
@@ -237,13 +261,21 @@ export class DiscoveryScan {
     this.update()
   }
 
-  private async loadCatalog(): Promise<CatalogLoad> {
+  private forgetCompletedCatalog() {
+    this.completedCatalog = undefined
+    this.catalogEpoch += 1
+  }
+
+  private async loadCatalog(reuseCompleted = false): Promise<CatalogLoad> {
     const request = ++this.catalogRequest
     // A retry resumes only missing pages. If the server restarted or discarded
     // the snapshot, start once from a new catalog instead of mixing revisions.
     for (let restart = 0; restart <= 1; restart++) {
       let download = this.catalogDownload
       if (download === undefined) {
+        const completed = reuseCompleted ? this.completedCatalog : undefined
+        this.completedCatalog = undefined
+        const epoch = this.catalogEpoch
         const first = await readCatalogPage(0, undefined, sources => {
           if (request === this.catalogRequest) noteSources(sources)
         })
@@ -255,7 +287,17 @@ export class DiscoveryScan {
         if (first === 'expired') throw new Error('the catalog changed while loading')
         // Apply restrictions before publishing the first cards.
         setOrgPolicy(first.policy)
-        download = { first, items: [first.registry.plugins] }
+        const key = completedPageKey(first)
+        if (completed !== undefined && epoch === this.catalogEpoch && completed.catalog === this.catalog
+          && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {
+          // Page zero confirmed the same snapshot and all its metadata. The
+          // source was revalidated, but there is no need to transfer or parse
+          // the remaining pages, or rebuild the catalog's identity caches.
+          this.completedCatalog = completed
+          this.update()
+          return 'loaded'
+        }
+        download = { first, items: [first.registry.plugins], epoch }
         this.catalogDownload = download
       }
       const { first, items } = download
@@ -294,8 +336,12 @@ export class DiscoveryScan {
       const host = first.hostVersion
       this.catalogDownload = undefined
       this.catalogPreview = null
-      this.setCatalog({ ...first.registry, plugins: items.flatMap(items => items ?? []) },
-        typeof host === 'string' || host === null ? host : undefined)
+      const catalog = { ...first.registry, plugins: items.flatMap(items => items ?? []) }
+      this.setCatalog(catalog, typeof host === 'string' || host === null ? host : undefined)
+      const key = completedPageKey(first)
+      if (key !== null && download.epoch === this.catalogEpoch && catalog.count === catalog.plugins.length) {
+        this.completedCatalog = { key, catalog }
+      }
       return 'loaded'
     }
     throw new Error('the catalog changed while loading')
@@ -332,6 +378,7 @@ export class DiscoveryScan {
     const previous = this.boot
     this.boot = boot
     if (previous === undefined || previous === boot) return
+    this.forgetCompletedCatalog()
     this.invalidate()
     this.markOversizedEntries()
     this.catalogRefreshUsed = false
@@ -343,6 +390,7 @@ export class DiscoveryScan {
     this.active = false
     this.gone = true
     this.catalogDownload = undefined
+    this.forgetCompletedCatalog()
     this.catalogPreview = null
     this.catalogRefreshUsed = false
     this.catalogRequest += 1
@@ -354,7 +402,7 @@ export class DiscoveryScan {
     // Simultaneous mounts share a read. Automatic revalidation can still
     // supersede that read when the route reports a newer catalog revision.
     if (this.resumeRequest?.id === this.catalogRequest) return this.resumeRequest.result
-    const result = this.loadCatalog().finally(() => {
+    const result = this.loadCatalog(true).finally(() => {
       if (this.resumeRequest?.result === result) this.resumeRequest = undefined
     })
     this.resumeRequest = { id: this.catalogRequest, result }
