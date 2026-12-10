@@ -383,6 +383,31 @@ function props() {
   }
 }
 
+describe('an update that drops rows it never targeted (#1384)', () => {
+  it('names the plugins that lost their start-up row instead of reporting a plain success', async () => {
+    // The host's in-place update rewrote dsh.profile.bundles and left 17
+    // bystanders without a row while every other check passed. The market
+    // already sees that (#720) and writes it to the log — and to the answer —
+    // but the row said only "updated": the first sign of trouble was a plugin
+    // missing after the next start.
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/updates': { updates: { 'dsh-loop': {
+        kind: 'npm', current: '1.0.0', latest: '1.2.0', updateAvailable: true,
+      } } },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-loop': '1.2.0', 'dsh-manual': '0.21.1' } },
+      '/dsh-market/update': { ok: true, changed: ['dsh-loop'], droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    fireEvent.click(await screen.findByRole('button', { name: `${en.update} v1.2.0` }))
+    const note = await screen.findByText(new RegExp(en.bundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    // Still a success: no failure banner. Naming a bystander's loss must not
+    // turn the run into an error.
+    expect(screen.queryByText(new RegExp(en.updateFail))).toBeNull()
+  })
+})
+
 describe('/find-plugin installation source (#1290)', () => {
   const sameName = { ...REGISTRY.plugins[0]!, owner: 'same-name-fork', url: 'https://github.com/same-name-fork/dsh-loop', npm: '@same-name-fork/dsh-loop' }
   const pick = { ...sameName, why: 'Fits this task', categories: ['Tools'], description: 'Selected repo', downloads: null }
@@ -14916,7 +14941,6 @@ describe('what an organization turned off or fixed', () => {
     expect(screen.getAllByText(/Version set by your organization/)).toHaveLength(1)
   })
 })
-
 
 describe('AI search reset', () => {
   it('restores ordinary catalog after clearing finished AI search', async () => {

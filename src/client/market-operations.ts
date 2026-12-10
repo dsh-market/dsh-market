@@ -376,14 +376,29 @@ export function useMarketOperations(c: MarketOperationsIn) {
           const unverified = body.versionUnverified !== null && typeof body.versionUnverified === 'object'
             ? body.versionUnverified as { installed?: unknown }
             : null
-          setRecords(list => patchRecord(list, updateRecordId, unverified === null
+          // A successful run can still drop a plugin that was never its target
+          // (#1384). The route names those rows (#720), but until now nothing
+          // on this side read the field, so the answer looked like a plain
+          // success and the first sign of trouble was a plugin missing after
+          // the next start. Said on the row, not as a failure banner: the
+          // update did land, and every plugin still works this session.
+          const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row: unknown) => String(row)).filter((row: string) => row !== '') : []
+          const successNotes = [
+            lostRows.length > 0 ? t('bundleRowsLostNote').replace('{0}', lostRows.join(', ')) : null,
+            unverified === null
+              ? null
+              : typeof unverified.installed === 'string' && unverified.installed !== ''
+                ? t('versionUnverifiedNote').replace('{0}', unverified.installed)
+                : t('versionUnverifiedNoteUnknown'),
+          ].filter(note => note !== null)
+          setRecords(list => patchRecord(list, updateRecordId, successNotes.length === 0
             ? { state: 'done' }
-            : {
-                state: 'warned',
-                reason: typeof unverified.installed === 'string' && unverified.installed !== ''
-                  ? t('versionUnverifiedNote').replace('{0}', unverified.installed)
-                  : t('versionUnverifiedNoteUnknown'),
-              }))
+            : { state: 'warned', reason: successNotes.join('\n') }))
+          // The row this note lands on is inside the Tasks panel, which is
+          // closed by default: a note nobody opens is the silence this fixes.
+          // Only an actually lost row opens it — the update's own success
+          // stays quiet, as it should.
+          if (lostRows.length > 0) setOperationsOpen(true)
           setUpdatedNames(names => names.concat(name))
           // #558: the restart banner counts plugins the host parked behind a
           // restart, not every completed change. A client-only plugin comes
