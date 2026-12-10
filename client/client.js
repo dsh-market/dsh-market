@@ -8355,6 +8355,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			requirement: null,
 			declarations: []
 		};
+		/**
+		* The host revalidates its catalog on every page-zero request. Its paging
+		* snapshot is tied to that exact server-side catalog object, not to the
+		* catalog's updated string. Require the entire fresh first-page response to
+		* match too: host version, policy, source status and the first rows may all
+		* change independently of that string. Unpaged/ambiguous replies keep the
+		* ordinary download path.
+		*/
+		function completedPageKey(first) {
+			if (typeof first.snapshot !== "string" || first.snapshot === "" || first.page !== 0 || first.pages === void 0 || first.pages < 2 || typeof first.hostVersion !== "string" || first.hostVersion.trim() === "" || typeof first.registry.updated !== "string" || first.registry.updated === "" || !Number.isInteger(first.registry.count) || first.registry.count < first.registry.plugins.length || first.registry.categories === null || typeof first.registry.categories !== "object" || Array.isArray(first.registry.categories) || first.registry.sources !== void 0 && !Array.isArray(first.registry.sources) || first.policy !== void 0 && (first.policy === null || typeof first.policy !== "object" || Array.isArray(first.policy))) return null;
+			return JSON.stringify(first);
+		}
 		async function readCatalogPage(page, snapshot, reportSources) {
 			const query = snapshot === void 0 ? "" : "?" + new URLSearchParams({
 				page: String(page),
@@ -8467,6 +8479,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			catalog = null;
 			catalogPreview = null;
 			catalogDownload;
+			completedCatalog;
+			catalogEpoch = 0;
 			boot;
 			enabled;
 			context = 0;
@@ -8506,6 +8520,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.catalog = null;
 				this.catalogPreview = null;
 				this.catalogDownload = void 0;
+				this.forgetCompletedCatalog();
 				this.catalogRequest += 1;
 				this.resumeRequest = void 0;
 				this.boot = void 0;
@@ -8532,11 +8547,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				}
 				this.update();
 			}
-			async loadCatalog() {
+			forgetCompletedCatalog() {
+				this.completedCatalog = void 0;
+				this.catalogEpoch += 1;
+			}
+			async loadCatalog(reuseCompleted = false) {
 				const request = ++this.catalogRequest;
 				for (let restart = 0; restart <= 1; restart++) {
 					let download = this.catalogDownload;
 					if (download === void 0) {
+						const completed = reuseCompleted ? this.completedCatalog : void 0;
+						this.completedCatalog = void 0;
+						const epoch = this.catalogEpoch;
 						const first = await readCatalogPage(0, void 0, (sources) => {
 							if (request === this.catalogRequest) noteSources(sources);
 						});
@@ -8547,9 +8569,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}
 						if (first === "expired") throw new Error("the catalog changed while loading");
 						setOrgPolicy(first.policy);
+						const key = completedPageKey(first);
+						if (completed !== void 0 && epoch === this.catalogEpoch && completed.catalog === this.catalog && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {
+							this.completedCatalog = completed;
+							this.update();
+							return "loaded";
+						}
 						download = {
 							first,
-							items: [first.registry.plugins]
+							items: [first.registry.plugins],
+							epoch
 						};
 						this.catalogDownload = download;
 					}
@@ -8589,10 +8618,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					const host = first.hostVersion;
 					this.catalogDownload = void 0;
 					this.catalogPreview = null;
-					this.setCatalog({
+					const catalog = {
 						...first.registry,
 						plugins: items.flatMap((items) => items ?? [])
-					}, typeof host === "string" || host === null ? host : void 0);
+					};
+					this.setCatalog(catalog, typeof host === "string" || host === null ? host : void 0);
+					const key = completedPageKey(first);
+					if (key !== null && download.epoch === this.catalogEpoch && catalog.count === catalog.plugins.length) this.completedCatalog = {
+						key,
+						catalog
+					};
 					return "loaded";
 				}
 				throw new Error("the catalog changed while loading");
@@ -8626,6 +8661,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				const previous = this.boot;
 				this.boot = boot;
 				if (previous === void 0 || previous === boot) return;
+				this.forgetCompletedCatalog();
 				this.invalidate();
 				this.markOversizedEntries();
 				this.catalogRefreshUsed = false;
@@ -8636,6 +8672,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.active = false;
 				this.gone = true;
 				this.catalogDownload = void 0;
+				this.forgetCompletedCatalog();
 				this.catalogPreview = null;
 				this.catalogRefreshUsed = false;
 				this.catalogRequest += 1;
@@ -8644,7 +8681,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}
 			resume() {
 				if (this.resumeRequest?.id === this.catalogRequest) return this.resumeRequest.result;
-				const result = this.loadCatalog().finally(() => {
+				const result = this.loadCatalog(true).finally(() => {
 					if (this.resumeRequest?.result === result) this.resumeRequest = void 0;
 				});
 				this.resumeRequest = {

@@ -463,6 +463,12 @@ describe('body validation — 400 contracts', () => {
       expect(jsonBody(await read()).registry).toEqual(original)
       const first = jsonBody(await read('?page=0'))
       expect(first).toMatchObject({ page: 0, pages: 3, snapshot: expect.any(String) })
+      const validations = registry.mock.calls.length
+      const warmFirst = jsonBody(await read('?page=0'))
+      // Every new page-zero request still revalidates the source. Only a
+      // confirmed identical server catalog object reuses the paging token.
+      expect(registry.mock.calls.length).toBe(validations + 1)
+      expect(warmFirst).toEqual(first)
       const next = { ...original, updated: 'next', plugins: [...plugins].reverse() }
       registry.mockResolvedValue(next)
       const newer = jsonBody(await read('?page=0'))
