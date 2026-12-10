@@ -176,6 +176,52 @@ describe.skipIf(!dshAvailable())('web e2e: search clear controls and sticky head
     await expect.poll(() => clear.count()).toBe(0)
   })
 
+  it('clears completed AI results in the real market and restores typing focus', async () => {
+    await page.locator('[data-dsh-market-root]').getByRole('button', { name: /^(发现|Discover)$/ }).first().click()
+    const mode = page.getByRole('switch', { name: /^(AI 搜索|AI search)$/ })
+    const search = page.locator('[class*="tabSearchRow"] input').first()
+    const cards = page.locator('[class*="masonryCol"] > [class*="card"]')
+    await expect.poll(() => cards.count()).toBeGreaterThan(1)
+    const picked = await cards.first().evaluate(card => {
+      const name = card.querySelector('button[title]')?.getAttribute('title')
+      const url = card.querySelector('a[href^="https://github.com/"]')?.getAttribute('href')
+      if (name == null || url == null) throw new Error('fixture catalog card has no name or repository')
+      return { name, url }
+    })
+
+    let calls = 0
+    const route = '**/dsh-market/ai-search'
+    await page.route(route, async request => {
+      calls += 1
+      // The actual model is the only stub: exercise the running market UI
+      // without spending tokens or needing an account/model configuration.
+      await request.fulfill({ json: { result: {
+        intro: 'One match', request: 'memory', model: 'fixture', at: 42,
+        picks: [{
+          ...picked,
+          why: 'Fixture', description: 'Fixture', categories: ['memory'],
+        }],
+      } } })
+    })
+    try {
+      await mode.click()
+      await expect.poll(() => mode.getAttribute('aria-checked')).toBe('true')
+      await search.fill('memory')
+      await search.press('Enter')
+      await expect.poll(() => calls).toBe(1)
+      await expect.poll(() => cards.count(), { timeout: 10_000 }).toBe(1)
+      await page.getByRole('button', { name: /^(清除搜索|Clear search)$/ }).click()
+      expect(await search.inputValue()).toBe('')
+      expect(await search.evaluate(input => input === input.ownerDocument.activeElement)).toBe(true)
+      expect(await mode.getAttribute('aria-checked')).toBe('true')
+      await expect.poll(() => cards.count()).toBeGreaterThan(1)
+      expect(calls).toBe(1)
+    } finally {
+      if (await mode.getAttribute('aria-checked') === 'true') await mode.click()
+      await page.unroute(route)
+    }
+  })
+
   it('keeps navigation and task controls inside a narrow panel', async () => {
     await page.setViewportSize({ width: 640, height: 800 })
     const tabs = page.locator('[data-dsh-market-root] [class$="_tabs"]').first()
@@ -214,4 +260,5 @@ describe.skipIf(!dshAvailable())('web e2e: search clear controls and sticky head
     await panel.waitFor({ state: 'detached' })
     await page.setViewportSize({ width: 1200, height: 800 })
   })
+
 })
