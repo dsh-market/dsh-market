@@ -48,6 +48,11 @@ const fake = vi.hoisted(() => ({
    * reconcile losing a row (#720). Consumed once.
    */
   dropBundleRowAfterAdd: null as string | null,
+  /**
+   * After the next successful remove, drop this bystander package from
+   * `dsh.profile.bundles` while leaving it in `dependencies` (#1384). Consumed once.
+   */
+  dropBundleRowAfterRemove: null as string | null,
   /** Answer every http(s) add with this stderr instead (a failure that is NOT the integrity one). */
   tarballFailsWith: '',
   /** Simulate pnpm minimumReleaseAge: adds resolve to the ALREADY INSTALLED version, exit 0. */
@@ -361,6 +366,13 @@ vi.mock('../src/dsh-cli.ts', async (importOriginal) => {
         return { exitCode: 1, timedOut: false, stdout: '', cancelled: false, stderr }
       }
       removeDep(target)
+      if (fake.dropBundleRowAfterRemove !== null) {
+        const manifest = readManifest()
+        const bundles = manifest.dsh?.profile?.bundles ?? []
+        manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: bundles.filter(row => row !== fake.dropBundleRowAfterRemove) } }
+        writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify(manifest))
+        fake.dropBundleRowAfterRemove = null
+      }
       return ok
     }
     // cmd === 'add'
@@ -991,6 +1003,7 @@ beforeEach(() => {
   fake.tarballs = {}
   fake.tarballWithoutIntegrity = false
   fake.dropBundleRowAfterAdd = null
+  fake.dropBundleRowAfterRemove = null
   fake.tarballFailsWith = ''
   fake.staleUpdates = false
   fake.releaseHold = null
@@ -3119,6 +3132,58 @@ describe('update flow — no npm publishing required', () => {
     expect(logs.text).toContain('update-bundles-dropped')
     expect(logs.text).toContain('dsh-manual')
     // Read-only: it reported the loss and did NOT write the row back.
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('dsh-manual')
+  })
+
+  it('names a bystander bundle row that vanished during an install (#1384)', async () => {
+    const other = join(fake.profileDir, 'node_modules', 'dsh-manual')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'package.json'), JSON.stringify({ name: 'dsh-manual', version: '0.21.1', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    const manifest = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...manifest,
+      dependencies: { ...manifest.dependencies, 'dsh-manual': '^0.21.1' },
+      dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...(manifest.dsh?.profile?.bundles ?? []), 'dsh-manual'] } },
+    }))
+    fake.npm['dsh-share'] = {
+      latest: '1.0.0',
+      versions: { '1.0.0': { manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } },
+    }
+    fake.dropBundleRowAfterAdd = 'dsh-manual'
+
+    const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })
+
+    expect(r.status).toBe(200)
+    expect(r.json.ok).toBe(true)
+    expect(r.json.droppedBundles).toEqual(['dsh-manual'])
+    const logs = await bed.dispatch('GET', '/dsh-market/logs')
+    expect(logs.text).toContain('install-bundles-dropped')
+    expect(logs.text).toContain('after this install dsh-manual')
+    // Read-only: report the loss without writing the row back.
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('dsh-manual')
+  })
+
+  it('names a bystander bundle row that vanished during an uninstall (#1384)', async () => {
+    const other = join(fake.profileDir, 'node_modules', 'dsh-manual')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'package.json'), JSON.stringify({ name: 'dsh-manual', version: '0.21.1', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    const manifest = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...manifest,
+      dependencies: { ...manifest.dependencies, 'dsh-manual': '^0.21.1' },
+      dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...(manifest.dsh?.profile?.bundles ?? []), 'dsh-manual'] } },
+    }))
+    fake.dropBundleRowAfterRemove = 'dsh-manual'
+
+    const r = await bed.dispatch('POST', '/dsh-market/uninstall', { name: 'dsh-loop' })
+
+    expect(r.status).toBe(200)
+    expect(r.json.ok).toBe(true)
+    expect(r.json.droppedBundles).toEqual(['dsh-manual'])
+    const logs = await bed.dispatch('GET', '/dsh-market/logs')
+    expect(logs.text).toContain('uninstall-bundles-dropped')
+    expect(logs.text).toContain('after this uninstall dsh-manual')
+    // Read-only: report the loss without writing the row back.
     expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('dsh-manual')
   })
 

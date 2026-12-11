@@ -396,7 +396,10 @@ export function useMarketInstall(c: MarketInstallIn) {
           setOperationsOpen(true)
           return
         }
-        if (status === 200 && body.ok && body.hot && pluginCategories(plugin).includes('theme')) {
+        const lostRows = Array.isArray(body.droppedBundles)
+          ? body.droppedBundles.map((row: unknown) => String(row)).filter((row: string) => row !== '')
+          : []
+        if (status === 200 && body.ok && body.hot && pluginCategories(plugin).includes('theme') && lostRows.length === 0) {
           // Themes auto-activate on install; reload straight into the Themes
           // tab so the new look is on screen immediately.
           sessionStorage.setItem('dshm-toast', JSON.stringify([plugin.name]))
@@ -437,23 +440,29 @@ export function useMarketInstall(c: MarketInstallIn) {
             setCompatibilityNotice(body.compatibility as CompatibilityNotice)
           }
           // `warned` keeps the ✓: the plugin IS installed, so calling a
-          // compatibility risk a failure would misreport what happened.
-          setRecords(list => patchRecord(list, recordId, body.heldRelease !== undefined
-            // The plugin is installed and works; the profile's own
-            // minimumReleaseAge is why it is not the newest one. A `warned`
-            // keeps the ✓ that the install earned, and the record carries the
-            // version the hold refused so the row can offer it (#635).
+          // compatibility risk or dropped bystander row (#1384) a failure would
+          // misreport what happened.
+          const installNotes = [
+            lostRows.length > 0 ? t('installBundleRowsLostNote').replace('{0}', lostRows.join(', ')) : null,
+            body.heldRelease !== undefined
+              ? t('heldReleaseNotice')
+                  .replace('{0}', String(body.heldRelease.latest))
+                  .replace('{1}', String(body.heldRelease.installed ?? ''))
+              : null,
+            body.heldRelease === undefined
+              && body.compatibility?.code === 'soft-incompatible'
+              && (body.compatibility.risks.length > 0 || (body.compatibility.brokenBundles?.length ?? 0) > 0)
+              ? t('compatRiskBanner')
+              : null,
+          ].filter(note => note !== null)
+          setRecords(list => patchRecord(list, recordId, installNotes.length > 0
             ? {
                 state: 'warned',
-                reason: t('heldReleaseNotice')
-                  .replace('{0}', String(body.heldRelease.latest))
-                  .replace('{1}', String(body.heldRelease.installed ?? '')),
-                heldRelease: body.heldRelease,
+                reason: installNotes.join('\n'),
+                ...(body.heldRelease !== undefined ? { heldRelease: body.heldRelease } : {}),
               }
-            : body.compatibility?.code === 'soft-incompatible'
-              && (body.compatibility.risks.length > 0 || (body.compatibility.brokenBundles?.length ?? 0) > 0)
-              ? { state: 'warned', reason: t('compatRiskBanner') }
-              : { state: 'done', needsRefresh: body.hot !== true }))
+            : { state: 'done', needsRefresh: body.hot !== true }))
+          if (lostRows.length > 0) setOperationsOpen(true)
           refreshInstalled()
         } else {
           // The Host lost the drain capability between the status sample and

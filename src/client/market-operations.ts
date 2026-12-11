@@ -1067,8 +1067,19 @@ export function useMarketOperations(c: MarketOperationsIn) {
           setOperationsOpen(true)
           return
         }
-        setRecords(list => drop(list, uninstallRecordId))
+        const lostRows = Array.isArray(body.droppedBundles)
+          ? body.droppedBundles.map((row: unknown) => String(row)).filter((row: string) => row !== '')
+          : []
         if (status === 200 && body.ok) {
+          if (lostRows.length > 0) {
+            setRecords(list => patchRecord(list, uninstallRecordId, {
+              state: 'warned',
+              reason: t('uninstallBundleRowsLostNote').replace('{0}', lostRows.join(', ')),
+            }))
+            setOperationsOpen(true)
+          } else {
+            setRecords(list => drop(list, uninstallRecordId))
+          }
           if (!body.hot) setRemovedCount(n => n + 1)
           // A client-part plugin stays injected until a page reload — the same
           // pending-refresh banner as enable/disable tells the user to reload,
@@ -1087,6 +1098,15 @@ export function useMarketOperations(c: MarketOperationsIn) {
           } else clearPendingRefresh(name)
           refreshInstalled()
         } else {
+          if (lostRows.length > 0 && body.reconciled === true) {
+            setRecords(list => patchRecord(list, uninstallRecordId, {
+              state: 'warned',
+              reason: t('uninstallBundleRowsLostNote').replace('{0}', lostRows.join(', ')),
+            }))
+            setOperationsOpen(true)
+          } else {
+            setRecords(list => drop(list, uninstallRecordId))
+          }
           if (body.cancelled === true) {
             refreshInstalled()
             if (body.partial === true) setInstallError(t('partialNote'))

@@ -2937,6 +2937,26 @@ export function mountMarketRoutes(
     }
   }
 
+  /**
+   * Report bystander plugins that stayed in `dependencies` but lost their
+   * `dsh.profile.bundles` row during an install, update, or uninstall (#720, #1384).
+   * Read-only: the market never writes rows back on a successful run because the
+   * host's Plugins page also switches packages off by removing that row (#696).
+   */
+  function reportDroppedBundles(
+    operation: 'install' | 'update' | 'uninstall',
+    subject: string,
+    manifestBefore: ProfileManifestSnapshot,
+    except?: ReadonlySet<string>,
+  ): string[] {
+    const dropped = bundlesDroppedFromProfile(manifestBefore, config.profile, activeProfileDir, except)
+    if (dropped.length > 0) {
+      logEvent('warn', `${operation}-bundles-dropped`,
+        `${subject}: after this ${operation} ${dropped.join(', ')} ${dropped.length === 1 ? 'is' : 'are'} still declared in dependencies but no longer in dsh.profile.bundles, so ${dropped.length === 1 ? 'it' : 'they'} will not load — the market did not write that change (#720)`)
+    }
+    return dropped
+  }
+
   async function refuseWorkspaceRoot(target: string, name: string, response: ServerResponse): Promise<boolean> {
     const root = await mismatchedWorkspaceRoot(target, name, region)
     if (root === null) return false
@@ -8569,13 +8589,12 @@ export function mountMarketRoutes(
             // that was running when it happened. Read-only: the list is also how
             // the official plugin page switches a package off (#696), so putting
             // rows back would undo a deliberate removal.
-            const droppedBundles = bundlesDroppedFromProfile(
-              manifestBefore, config.profile, activeProfileDir, new Set([name, ...(removedDeclaration === null ? [] : [removedDeclaration.name])]),
+            const droppedBundles = reportDroppedBundles(
+              'update',
+              name,
+              manifestBefore,
+              new Set([name, ...(removedDeclaration === null ? [] : [removedDeclaration.name])]),
             )
-            if (droppedBundles.length > 0) {
-              logEvent('warn', 'update-bundles-dropped',
-                `${name}: after this update ${droppedBundles.join(', ')} ${droppedBundles.length === 1 ? 'is' : 'are'} still declared in dependencies but no longer in dsh.profile.bundles, so ${droppedBundles.length === 1 ? 'it' : 'they'} will not load — the market did not write that change (#720)`)
-            }
             // #935: the desktop manager's removeBundle writes the bundle row
             // out FIRST and only then checks whether a live fiber still uses
             // the package — so a `bundle-in-use` refusal leaves the row gone
@@ -9640,6 +9659,7 @@ export function mountMarketRoutes(
             }
             pendingRollbacks.clear()
             const beforeInstalled = readInstalled(config.profile, activeProfileDir)
+            const manifestBefore = readProfileManifestSnapshot(config.profile, activeProfileDir)
             // isDisabled comes from the patch layer (#130) — keep it while the
             // lock moves into withMutationLock (#125).
             const activation = {
@@ -9808,6 +9828,7 @@ export function mountMarketRoutes(
                 logEvent('warn', 'uninstall', `${name}: could not clear its minimumReleaseAgeExclude rows — ${error instanceof Error ? error.message : String(error)}`)
               }
             }
+            const droppedBundles = reportDroppedBundles('uninstall', name, manifestBefore, new Set([name]))
             logEvent(ok || cancelled ? 'info' : 'error', 'uninstall',
               `${name} exit=${String(result.exitCode)}${cancelled ? ' CANCELLED' : ''}${ok ? ` live-removed=${String(hot)}` : cancelled ? '' : ` err=${failureDetail(result)}`}`)
             sendJson(response, ok || cancelled ? 200 : result.busy === true ? 409 : 502, {
@@ -9828,6 +9849,7 @@ export function mountMarketRoutes(
               refresh: ok && hot && hadClientPart,
               partial: cancelDiff?.partial,
               changed: cancelDiff?.changed,
+              ...(droppedBundles.length > 0 ? { droppedBundles } : {}),
               // This route had no failure sentence at all, so a recognized pnpm
               // failure during a remove reached the client as the tail of
               // pnpm's stack, like the update route before #848.
@@ -10609,6 +10631,9 @@ export function mountMarketRoutes(
               if (npmName !== null) reinstalled.add(npmName)
               for (const pkg of reinstalled) clearBrokenPlugin(pkg)
             }
+            const installTargets = new Set<string>(addedPackages)
+            if (npmName !== null) installTargets.add(npmName)
+            const droppedBundles = reportDroppedBundles('install', target, manifestBefore, installTargets)
             logEvent(ok || cancelled ? 'info' : 'error', 'install',
               `${target} exit=${String(result.exitCode)}${result.timedOut ? ' TIMEOUT' : ''}${cancelled ? ' CANCELLED' : ''}${ok ? ` hot=${String(hot)}` : cancelled ? '' : ` err=${failureDetail(result)}`}`)
             // On success a skipped build is a notice (#6); after a FAILURE the
@@ -10640,6 +10665,7 @@ export function mountMarketRoutes(
               // (#339). Empty on every healthy operation, so the client only
               // ever sees this when something really is unbootable.
               ...(() => { const orphans = orphanBundles(); return orphans.length > 0 ? { orphanBundles: orphans } : {} })(),
+              ...(droppedBundles.length > 0 ? { droppedBundles } : {}),
               // Only on a failure, and only for a subpath target: a stale
               // catalog entry produces a pnpm error that reads like the
               // user's fault (#346).

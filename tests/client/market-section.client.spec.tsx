@@ -406,6 +406,41 @@ describe('an update that drops rows it never targeted (#1384)', () => {
     // turn the run into an error.
     expect(screen.queryByText(new RegExp(en.updateFail))).toBeNull()
   })
+
+  it('names bystanders dropped during a successful install (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' } },
+      '/dsh-market/install': { ok: true, hot: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    let card: HTMLElement | null = screen.getByText('dsh-loop')
+    while (card !== null && within(card).queryAllByRole('button', { name: en.install }).length === 0) {
+      card = card.parentElement
+    }
+    fireEvent.click(within(card!).getAllByRole('button', { name: en.install })[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: en.confirmInstall }))
+    const note = await screen.findByText(new RegExp(en.installBundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(screen.queryByText(new RegExp(en.installFail))).toBeNull()
+  })
+
+  it('names bystanders dropped during a successful uninstall (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-manual': '0.21.1' } },
+      '/dsh-market/uninstall': { ok: true, hot: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    await screen.findByText('dsh-loop')
+    await openRowMenu('dsh-loop')
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.uninstall }))
+    await screen.findByText(re(en.uninstallConfirmDesc))
+    fireEvent.click(screen.getByRole('button', { name: en.uninstall }))
+    const note = await screen.findByText(new RegExp(en.uninstallBundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+  })
 })
 
 describe('/find-plugin installation source (#1290)', () => {
