@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegistryPlugin } from '../../src/client/market-data.ts'
 import { orgPolicy, setOrgPolicy } from '../../src/client/org-policy.ts'
-import { sponsorOfPlugin, withSponsoredFirst } from '../../src/client/sponsored-plugins.ts'
+import { sponsorOfPlugin, trackSponsoredCarouselClick, withSponsoredFirst } from '../../src/client/sponsored-plugins.ts'
 
 const sponsor = (over: Record<string, unknown> = {}) => ({
   id: 's', name: { zh: 'S', en: 'S', ja: 'S' }, scope: { zh: '', en: '', ja: '' }, url: 'https://s.example', pluginUrl: 'https://s.example/p',
@@ -37,6 +37,7 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
 
   afterEach(() => {
     setOrgPolicy(undefined)
+    vi.unstubAllGlobals()
   })
 
   it('finds the owner by npm name or repository URL, ignoring case and a trailing .git', () => {
@@ -62,5 +63,76 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
 
     setOrgPolicy({ submitUrl: 'javascript:alert(1)' })
     expect(orgPolicy().submitUrl).toBeNull()
+  })
+
+  it('pins ModelGo first and Cheso second in the real SPONSORS list with their carousel URLs and Cheso square logo', () => {
+    const modelgo = plugin('dsh-modelgo-provider', {
+      npm: '@model-go/dsh-modelgo-provider',
+      url: 'https://github.com/modelgo/dsh-modelgo-provider',
+    })
+    const cheso = plugin('dsh-cheso-design#ppt-poster-video-image', {
+      npm: 'dsh-cheso-design',
+      url: 'https://github.com/cheso-ai-platform/dsh-cheso-design',
+    })
+    const qqbot = plugin('dsh-qqbot')
+    const tavern = plugin('dsh-tavern-v3')
+
+    const ordered = withSponsoredFirst([qqbot, tavern, cheso, modelgo], [qqbot, tavern])
+    expect(ordered.map(p => p.name)).toEqual([modelgo.name, cheso.name, 'dsh-qqbot', 'dsh-tavern-v3'])
+
+    const modelgoSponsor = sponsorOfPlugin(modelgo)
+    expect(modelgoSponsor?.id).toBe('modelgo')
+    expect(modelgoSponsor?.pluginUrl).toBe('https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=market_first_plugin&campaign_id=dsh-market&ad_group_id=market_first_plugin')
+
+    const chesoSponsor = sponsorOfPlugin(cheso)
+    expect(chesoSponsor?.id).toBe('cheso')
+    expect(chesoSponsor?.url).toBe('https://cheso.ai/agent?channel=dsh-market&source=market')
+    expect(chesoSponsor?.pluginUrl).toBe('https://cheso.ai/agent?channel=dsh-market&source=carousel')
+    expect(chesoSponsor?.pluginLogo).toMatch(/^data:image\/png;base64,/)
+  })
+
+  it('tracks carousel clicks in the background for sponsored plugins only, respecting orgPolicy and errors', () => {
+    const fetchMock = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('fetch', fetchMock)
+
+    const cheso = plugin('dsh-cheso-design#ppt-poster-video-image', {
+      npm: 'dsh-cheso-design',
+      url: 'https://github.com/cheso-ai-platform/dsh-cheso-design',
+    })
+    const modelgo = plugin('dsh-modelgo-provider', {
+      npm: '@model-go/dsh-modelgo-provider',
+      url: 'https://github.com/modelgo/dsh-modelgo-provider',
+    })
+    const plain = plugin('plain-plugin')
+
+    expect(trackSponsoredCarouselClick(cheso)).toBe(true)
+    expect(trackSponsoredCarouselClick(modelgo)).toBe(true)
+    expect(trackSponsoredCarouselClick(plain)).toBe(false)
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'https://cheso.ai/agent?channel=dsh-market&source=carousel', {
+      method: 'GET',
+      mode: 'no-cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      keepalive: true,
+      referrerPolicy: 'no-referrer',
+    })
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=market_first_plugin&campaign_id=dsh-market&ad_group_id=market_first_plugin', {
+      method: 'GET',
+      mode: 'no-cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      keepalive: true,
+      referrerPolicy: 'no-referrer',
+    })
+
+    setOrgPolicy({ sponsors: false })
+    expect(trackSponsoredCarouselClick(cheso)).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    setOrgPolicy(undefined)
+    fetchMock.mockRejectedValueOnce(new TypeError('network down'))
+    expect(() => trackSponsoredCarouselClick(cheso)).not.toThrow()
   })
 })

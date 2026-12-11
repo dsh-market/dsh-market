@@ -12403,6 +12403,82 @@ describe('recently added Discover row (#780)', () => {
     expect(dialog.getByRole('button', { name: en.confirmInstall })).toBeTruthy()
   })
 
+  it('pins ModelGo and Cheso in Recently added, shows Cheso square logo, and tracks all three carousel clicks without tracking grid cards', async () => {
+    const modelgo = {
+      ...entry('dsh-modelgo-provider', 500, 30),
+      npm: '@model-go/dsh-modelgo-provider',
+      url: 'https://github.com/modelgo/dsh-modelgo-provider',
+      description: { en: 'ModelGo provider desc', zh: 'ModelGo 插件简介' },
+    }
+    const cheso = {
+      ...entry('dsh-cheso-design#ppt-poster-video-image', 400, 30),
+      npm: 'dsh-cheso-design',
+      url: 'https://github.com/cheso-ai-platform/dsh-cheso-design',
+      description: { en: 'Cheso design desc', zh: 'Cheso 创意插件简介' },
+    }
+    const plain = entry('recent-plain', 900, 1)
+    const fetchMock = stubFetch({ '/dsh-market/registry': registry([plain, cheso, modelgo]) })
+    render(<MarketSection {...props()} />)
+
+    const strip = await screen.findByRole('region', { name: en.recentlyAdded })
+    expect(names(strip)).toEqual([modelgo.name, cheso.name, 'recent-plain'])
+
+    const tiles = [...strip.querySelectorAll<HTMLElement>(`.${css.recentTile}`)]
+    const modelgoTile = tiles[0]!
+    const chesoTile = tiles[1]!
+    const chesoImg = chesoTile.querySelector<HTMLImageElement>(`img.${css.recentSponsorLogo}`)
+    expect(chesoImg?.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
+
+    const modelgoTrack = 'https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=market_first_plugin&campaign_id=dsh-market&ad_group_id=market_first_plugin'
+    const chesoTrack = 'https://cheso.ai/agent?channel=dsh-market&source=carousel'
+    const trackHits = (url: string) => fetchMock.mock.calls.filter(call => String(call[0]) === url).length
+
+    const exerciseTile = async (tile: HTMLElement, descText: string, repoLabel: string, expectedTrack: string) => {
+      expect(trackHits(expectedTrack)).toBe(0)
+      // 1a. Click plugin name -> opens detail + tracks
+      fireEvent.click(tile.querySelector<HTMLElement>(`.${css.nmButton}`)!)
+      let dialog = within(await screen.findByRole('dialog'))
+      expect(trackHits(expectedTrack)).toBe(1)
+      fireEvent.click(dialog.getByRole('button', { name: en.cancel }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+      // 1b. Click description -> opens detail + tracks
+      fireEvent.click(within(tile).getByText(descText))
+      dialog = within(await screen.findByRole('dialog'))
+      expect(trackHits(expectedTrack)).toBe(2)
+      fireEvent.click(dialog.getByRole('button', { name: en.cancel }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+      // 2. Click Install button -> opens detail/install dialog + tracks
+      fireEvent.click(within(tile).getByRole('button', { name: en.install }))
+      dialog = within(await screen.findByRole('dialog'))
+      expect(trackHits(expectedTrack)).toBe(3)
+      fireEvent.click(dialog.getByRole('button', { name: en.cancel }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+      // 3. Click GitHub icon -> keeps GitHub href + does not open dialog + tracks
+      const gh = within(tile).getByRole('link', { name: `${repoLabel} — ${en.repoLink}` })
+      expect(gh.getAttribute('href')).toContain('https://github.com/')
+      gh.addEventListener('click', event => event.preventDefault(), { once: true })
+      fireEvent.click(gh)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(trackHits(expectedTrack)).toBe(4)
+    }
+
+    await exerciseTile(modelgoTile, 'ModelGo provider desc', modelgo.name, modelgoTrack)
+    await exerciseTile(chesoTile, 'Cheso design desc', cheso.name, chesoTrack)
+
+    // Clicking the same plugin in the regular Discover grid must NOT fire carousel tracking.
+    const gridCards = [...document.querySelectorAll<HTMLElement>(`.${css.card}`)]
+    const chesoGridCard = gridCards.find(card => card.textContent?.includes('Cheso design desc'))!
+    expect(chesoGridCard).toBeTruthy()
+    fireEvent.click(chesoGridCard.querySelector<HTMLElement>(`.${css.nmButton}`)!)
+    const gridDialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(gridDialog.getByRole('button', { name: en.cancel }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(trackHits(chesoTrack)).toBe(4)
+  })
+
   it('keeps extra recent tiles on a quiet horizontal scroll, capped at eight', async () => {
     const extra = Array.from({ length: 10 }, (_, index) => entry(`recent-extra-${index}`, 800 - index, 1))
     stubFetch({ '/dsh-market/registry': registry([...rows(), ...extra]) })

@@ -42,3 +42,31 @@ export function withSponsoredFirst(
   const pinned = all.filter(plugin => rank(plugin) < order.length && eligible(plugin)).sort((a, b) => rank(a) - rank(b))
   return pinned.length === 0 ? [...recent] : [...pinned, ...recent.filter(plugin => !pinned.includes(plugin))]
 }
+
+/**
+ * Send a background GET request to the sponsor's own carousel tracking URL
+ * when the user interacts with a sponsored plugin card in "Recently added"
+ * (clicking its name/description, Install button, or GitHub icon).
+ * Never navigates away, never throws, and respects org policy and expiry.
+ */
+export function trackSponsoredCarouselClick(
+  plugin: RegistryPlugin,
+  sponsors: readonly Sponsor[] = SPONSORS,
+): boolean {
+  const sponsor = sponsorOfPlugin(plugin, sponsors)
+  if (sponsor === undefined || sponsor.pluginUrl === '') return false
+  if (typeof fetch !== 'function') return false
+  try {
+    void Promise.resolve(fetch(sponsor.pluginUrl, {
+      method: 'GET',
+      mode: 'no-cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      keepalive: true,
+      referrerPolicy: 'no-referrer',
+    })).catch(() => {})
+    return true
+  } catch {
+    return false
+  }
+}

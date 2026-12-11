@@ -42,6 +42,7 @@ import {
 import { CardShot, OwnerAvatar, ThemeCover } from './MarketImages.tsx'
 import { PinnedNote, SourceTag } from './SourceParts.tsx'
 import { orgPolicy } from './org-policy.ts'
+import { sponsorOfPlugin, trackSponsoredCarouselClick } from './sponsored-plugins.ts'
 import { GithubRepoMark } from './MarketLogo.tsx'
 import { CardDesc } from './MarketLayout.tsx'
 import type { MarketStateCtx } from './market-state.tsx'
@@ -563,7 +564,7 @@ export function useMarketRender(c: MarketRenderIn) {
         </label>
       ))
 
-  const installAction = (p: RegistryPlugin) => {
+  const installAction = (p: RegistryPlugin, onInstallClick?: () => void) => {
     const done = doneUrls.includes(p.url) || hotUrls.includes(p.url)
     const already = isInstalled(p, catalogInstalled, repoIdentities, data?.plugins, repoHints)
     const busy = busyUrl === p.url
@@ -596,13 +597,13 @@ export function useMarketRender(c: MarketRenderIn) {
                     size="sm"
                     className={css.installBtn}
                     disabled={busyUrl !== null || !envReady}
-                    onClick={() => setConfirming(p)}
+                    onClick={() => { onInstallClick?.(); setConfirming(p) }}
                   >{t('install')}</Button>
                 )
   }
 
-  const repositoryLink = (p: RegistryPlugin) => linksToGithub(p) && (
-    <a className={css.repoMarkLink} href={p.url} target="_blank" rel="noreferrer" aria-label={`${p.name} — ${t('repoLink')}`} title={t('repoLink')}>
+  const repositoryLink = (p: RegistryPlugin, onClick?: () => void) => linksToGithub(p) && (
+    <a className={css.repoMarkLink} href={p.url} target="_blank" rel="noreferrer" aria-label={`${p.name} — ${t('repoLink')}`} title={t('repoLink')} onClick={onClick}>
       <GithubRepoMark className={css.repoMark} />
     </a>
   )
@@ -611,21 +612,29 @@ export function useMarketRender(c: MarketRenderIn) {
     const desc = (p.description && (p.description[lang] || p.description.en)) || ''
     const record = recordForUrl(records, p.url)
     const blocked = record !== null && (record.state === 'input' || record.state === 'failed')
+    const sponsor = sponsorOfPlugin(p)
+    const trackCarousel = sponsor === undefined ? undefined : () => { trackSponsoredCarouselClick(p) }
+    const openDetail = () => {
+      trackCarousel?.()
+      setConfirming(p)
+    }
     return (
       <div key={p.url} className={blocked ? `${css.recentTile} ${css.cardBlocked}` : css.recentTile}>
         <div className={css.recentTitle}>
-          <OwnerAvatar name={p.name} owner={p.owner || ''} icon={p.icon ?? undefined} trusted={p.source !== undefined} className={css.recentAv} />
+          {sponsor?.pluginLogo !== undefined
+            ? <img className={`${css.av} ${css.recentAv} ${css.recentSponsorLogo}`} src={sponsor.pluginLogo} alt="" />
+            : <OwnerAvatar name={p.name} owner={p.owner || ''} icon={p.icon ?? undefined} trusted={p.source !== undefined} className={css.recentAv} />}
           <div className={`${css.recentName} ${css.nmRow}`}>
             {/* Same as a card: the name opens the detail, the mark opens the source. */}
-            <button type="button" className={`${css.nm} ${css.nmButton}`} title={p.name} onClick={() => setConfirming(p)}>
+            <button type="button" className={`${css.nm} ${css.nmButton}`} title={p.name} onClick={openDetail}>
               {pluginName(p.name, p.npm)}
             </button>
-            {repositoryLink(p)}
+            {repositoryLink(p, trackCarousel)}
           </div>
-          {installAction(p)}
+          {installAction(p, trackCarousel)}
         </div>
         <div className={css.recentBottom}>
-          {desc !== '' && <CardDesc text={desc} t={t} lines={3} className={css.recentDescBox} onOpen={() => setConfirming(p)} />}
+          {desc !== '' && <CardDesc text={desc} t={t} lines={3} className={css.recentDescBox} onOpen={openDetail} />}
           {renderPluginMenu(p, `recent:${p.url}`)}
         </div>
       </div>

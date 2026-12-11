@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { marked } from 'marked'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error -- plain .mjs build script, no types
-import { readmeBlock } from '../scripts/sponsors.mjs'
+import { linkFor, loadSponsors, readmeBlock, sponsorStripHtml } from '../scripts/sponsors.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MAILTO = 'mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship'
@@ -118,4 +118,26 @@ describe('README sponsor sections', () => {
       expect(text).not.toContain(c.removedHeading)
     })
   }
+
+  it('orders Cheso before HuaLongAI with per-place source= links and dark-mode logo', () => {
+    const sponsors = loadSponsors() as Array<{ id: string; urls?: Record<string, string> }>
+    expect(sponsors.map(s => s.id)).toEqual(['modelgo', 'qiniu', 'fenno', 'cheso', 'hualong'])
+    const cheso = sponsors.find(s => s.id === 'cheso')!
+    expect(linkFor(cheso, 'readme')).toBe('https://cheso.ai/agent?channel=dsh-market&source=github-readme')
+    expect(linkFor(cheso, 'site')).toBe('https://cheso.ai/agent?channel=dsh-market&source=website')
+    expect(linkFor(cheso, 'market')).toBe('https://cheso.ai/agent?channel=dsh-market&source=market')
+    expect(linkFor(cheso, 'plugin')).toBe('https://cheso.ai/agent?channel=dsh-market&source=carousel')
+
+    const enReadme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')
+    const zhReadme = fs.readFileSync(path.join(ROOT, 'README.zh.md'), 'utf8')
+    expect(enReadme).toContain('srcset="assets/partners/cheso-dark.png"')
+    expect(enReadme).toContain('New users get 2,000 free AI credits and 90% OFF their first month!')
+    expect(zhReadme).toContain('新用户注册即可免费领取 2,000 AI 积分，首月订阅享 90% OFF！')
+    expect(enReadme.indexOf('Cheso')).toBeGreaterThan(enReadme.indexOf('Fenno.ai'))
+    expect(enReadme.indexOf('Cheso')).toBeLessThan(enReadme.indexOf('HuaLongAI'))
+
+    const strip = sponsorStripHtml(sponsors, 'en') as string
+    expect(strip).toContain('href="https://cheso.ai/agent?channel=dsh-market&source=website"')
+    expect(strip).toContain('src="assets/cheso.png"')
+  })
 })
