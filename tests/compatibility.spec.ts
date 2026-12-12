@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { satisfiesRange } from '../src/check.ts'
 import {
   classifyPeer,
   crossesImplicitCeiling,
@@ -76,10 +78,11 @@ describe('classifyPeer', () => {
 
 describe('crossesImplicitCeiling', () => {
   it('separates a host past the declared line from one merely outside the prerelease tuple', () => {
-    // Past the line: ^0.1.x judged by a 0.2 host is the release-line break.
+    // Past the line: ^0.1.x judged by a 0.2 host (or ^0.2.x by a 0.3 host) is the release-line break.
     expect(crossesImplicitCeiling('0.2.0-rc.2', '^0.1.1-rc.2')).toBe(true)
     expect(crossesImplicitCeiling('0.2.0-rc.1', '^0.1.0-rc.7')).toBe(true)
     expect(crossesImplicitCeiling('0.2.0-rc.2', '~0.1.7')).toBe(true)
+    expect(crossesImplicitCeiling('0.3.0-alpha.1', '^0.2.3-alpha.1')).toBe(true)
     // Still on the declared line — the leftover failure is the prerelease gate.
     expect(crossesImplicitCeiling('0.1.2-alpha.2', '^0.1.1-rc.2')).toBe(false)
     expect(crossesImplicitCeiling('0.1.9', '^0.1.1-rc.2')).toBe(false)
@@ -161,5 +164,21 @@ describe('introducedDuplicateNames (#230)', () => {
       dup('new-clash', ['bundle:b', 'user-patch']),
     ])
     expect(introducedDuplicateNames(before, after).map(entry => entry.name)).toEqual(['new-clash'])
+  })
+})
+
+describe('manifest host compatibility matrix', () => {
+  it('admits every DSH host version tested in CI including 0.3.0-alpha.1', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      peerDependencies?: Record<string, string>
+    }
+    const range = manifest.peerDependencies?.['@deepseek-ai/dsh-settings'] ?? ''
+    const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+    const matrix = ci.match(/^\s+dsh:\s*\[([^\]]+)\]/m)?.[1] ?? ''
+    const versions = [...matrix.matchAll(/'([^']+)'/g)].map(match => match[1])
+    expect(versions).toContain('0.3.0-alpha.1')
+    for (const version of versions) {
+      expect(satisfiesRange(version, range, { includePrerelease: true }), `${version} vs ${range}`).toBe(true)
+    }
   })
 })
