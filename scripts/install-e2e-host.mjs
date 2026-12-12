@@ -56,9 +56,13 @@ const OVERRIDES = {
   // 0.1.2-alpha.2 only, while the newer lines stayed green. Same shape as
   // #684: the old CLIs' caret ranges float onto a plugin set their
   // dsh-app-boot cannot boot. Pin the last 4.0.x for those lines only.
+  // 2026-12-12: cordis-plugin-include 1.2.0 published and removed
+  // `entryListSchema`, breaking 0.1.0-rc.8 and 0.1.2-alpha.2 fresh installs
+  // (`^1.0.6` / `^1.0.7` floated onto 1.2.0). Pin 1.0.10 alongside cordis 4.0.5.
   '@deepseek-ai/cordis': '4.0.5',
   '@deepseek-ai/cordis-plugin-loader': '1.0.2',
   '@deepseek-ai/cordis-plugin-hmr': '1.0.16',
+  '@deepseek-ai/cordis-plugin-include': '1.0.10',
 }
 
 /**
