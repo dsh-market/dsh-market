@@ -1,0 +1,50 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Troubleshooting DSH plugin install and startup errors</h1>
+<p class="lede">When a plugin refuses to install or breaks startup, the raw terminal output from pnpm or Cordis can run hundreds of lines. This troubleshooting handbook maps the most common error messages directly to their real root cause and step-by-step fix.</p>
+
+<h2>Error quick-lookup table</h2>
+<div class="tablewrap"><table>
+<tr><th>Error message or code</th><th>What actually went wrong</th><th>Fastest fix</th></tr>
+<tr><td><code>installation rejected: Plugin X is incompatible with dsh ...</code></td><td>The plugin's <code>engines.dsh</code> or <code>@deepseek-ai/dsh-*</code> peer range excludes your running DSH version.</td><td>Upgrade DSH, or install a release that supports your host version.</td></tr>
+<tr><td><code>ERR_PNPM_IGNORED_BUILDS</code></td><td>pnpm 10+ blocked a package's <code>postinstall</code> / build script by default.</td><td>Review the package, then click <b>Allow build scripts and retry</b> or add it to <code>allowBuilds</code>.</td></tr>
+<tr><td><code>EPERM: operation not permitted, rename</code> (Windows)</td><td>Windows file lock: the running DSH process holds a <code>.node</code> addon or open file inside <code>node_modules</code>.</td><td>Quit DSH completely, run the install/update, or let the market schedule the restart cleanly.</td></tr>
+<tr><td><code>ERR_PNPM_NO_MATCHING_VERSION</code> / 404 tarball</td><td>Either the release is inside pnpm's 24h cooldown or your mirror has not synced yet.</td><td>Check <a href="__GUIDE_release-age-wait__">release-age wait</a> or switch region temporarily to Global.</td></tr>
+<tr><td>Duplicate loader entry id / <code>cannot coexist</code></td><td>Two plugins insert the same Cordis entry ID (common with forks or renamed packages).</td><td>Uninstall or disable the older/conflicting plugin before installing the replacement.</td></tr>
+<tr><td><code>ERR_PNPM_UNEXPECTED_STORE</code> / <code>PUBLIC_HOIST_PATTERN_DIFF</code></td><td>The profile's <code>node_modules</code> was created by a different pnpm store or linker setting.</td><td>Run <code>pnpm install</code> inside the profile directory (or let <code>dsh-market</code> run its hoist recovery).</td></tr>
+<tr><td><code>SyntaxError: The requested module '@deepseek-ai/...' does not provide an export named ...</code></td><td>The plugin imports a removed host helper from an older DSH version.</td><td>Disable or remove the plugin and wait for the author to update for your DSH version.</td></tr>
+<tr><td><code>EADDRINUSE</code> after clicking Restart</td><td>An external supervisor (systemd, pm2, launchd) already restarted <code>dsh web</code> on the same port.</td><td>Stop the duplicate process and set <code>allowRestart: false</code> in <code>dsh-market</code> config.</td></tr>
+</table></div>
+
+<h2>1. Host compatibility rejections (<code>installation rejected</code>)</h2>
+<p>DSH's plugin manager checks compatibility <i>before</i> keeping a new bundle in your profile. If the plugin declares <code>"@deepseek-ai/dsh-settings": "^0.2.2-rc.1"</code> and you just upgraded to DSH <code>0.3.0-alpha.1</code>, DSH rejects the install and automatically restores your previous <code>package.json</code>, <code>pnpm-lock.yaml</code>, and <code>node_modules</code>.</p>
+<p><b>What to do:</b> Do not force an incompatible plugin unless you have checked its source code and know it does not call removed APIs. First check whether a newer release of the plugin already supports your DSH version; if not, check the author's repository or stay on the previous DSH release line until updated.</p>
+
+<h2>2. Windows file-lock errors (<code>EPERM</code> / <code>EBUSY</code>)</h2>
+<p>Unlike macOS and Linux, Windows refuses to rename or delete a file while another process holds an open handle to it. Native addons (<code>.node</code>) loaded by Node.js cannot be unloaded until the process exits.</p>
+<ol>
+  <li>Close any terminal running <code>dsh web</code> or fully exit the Desktop app from the system tray.</li>
+  <li>Check Task Manager to make sure no orphaned <code>node.exe</code> or <code>dsh</code> process is still holding the profile directory.</li>
+  <li>Re-run the install or update. On Desktop, if an update was interrupted mid-way, <code>dsh-market</code> records the pending repair and finishes restoring the plugin automatically on next launch.</li>
+</ol>
+
+<h2>3. Loader ID collisions (two plugins declaring the same entry)</h2>
+<p>Every DSH bundle inserts one or more entries into the Cordis loader tree via <code>cordis.patch.yml</code>. If two packages insert the same <code>id</code> — for example when a plugin was renamed on npm or you install a fork alongside the original — DSH refuses to boot the profile.</p>
+<p><code>dsh-market</code> checks for ID collisions before activating a new install and automatically rolls back the conflicting package while naming the exact installed plugin that owns the colliding ID. Use the market's <b>Replace</b> flow (or uninstall the old package first) so your profile stays bootable.</p>
+
+<h2>4. Build-script &amp; lockfile failures</h2>
+<p>If pnpm pauses with <code>ERR_PNPM_IGNORED_BUILDS</code>, <code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code>, or <code>ERR_PNPM_UNUSED_PATCH</code>, nothing in your profile is corrupted — pnpm is asking for an explicit decision on build scripts or stale patches. Read our dedicated walkthrough: <a href="__GUIDE_pnpm-build-scripts-lockfile__">Fixing build-script errors when installing DSH plugins</a>.</p>
+
+<h2>5. A broken plugin stops DSH from starting at all</h2>
+<p>If <code>dsh web</code> exits immediately on startup after a manual install or edit, recover cleanly from a terminal:</p>
+<pre><code># 1. Inspect the startup error line by line
+dsh web --no-open
+
+# 2. Remove the offending plugin from the profile
+dsh plugin --profile web remove &lt;package-name&gt;
+
+# 3. Verify the profile boots cleanly again
+dsh web</code></pre>
+<p>If the error mentions a missing package inside <code>dsh.profile.bundles</code> or a syntax error in <code>cordis.patch.yml</code>, open <code>~/.dsh/profiles/&lt;profile&gt;/package.json</code> and <code>cordis.patch.yml</code> to remove the stray line, or restore your most recent snapshot from <a href="__GUIDE_backup-and-migrate__">Backup &amp; restore</a>.</p>
+
+<h2>6. Collecting a clean diagnostic log</h2>
+<p>When an error does not match any case above, open <b>Menu → Export log</b> inside <code>dsh-market</code>. The exported report includes your DSH version, profile source, recent operation events, and failure output with GitHub tokens and credentials automatically masked — ready to attach to a bug report without leaking secrets.</p>

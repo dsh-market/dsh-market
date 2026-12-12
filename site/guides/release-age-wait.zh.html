@@ -1,27 +1,39 @@
 <div class="crumb"><a href="__GUIDES__">使用指南</a></div>
 <h1>更新为什么提示「新版等待中」：发布等待期</h1>
-<p class="lede">你看到有新版本，点了更新，市场却让你再等一等，或者给你一个更旧的版本。这不是出错，是 profile 自己设的一段缓冲时间。</p>
+<p class="lede">你明明看到了插件新版本，点更新却提示需要等待，或者先建议你升到一个稍旧的版本。这不是出故障，而是 profile 自带的供应链安全保护策略在起作用。</p>
 
-<h2>等待期是什么</h2>
-<p>DSH 用 pnpm 安装插件，而 pnpm 可以拒绝发布不久的版本。这个设置叫 <code>minimumReleaseAge</code>，单位是分钟。较新的 pnpm 默认是 <b>1440 分钟，也就是一天</b>。</p>
-<p>目的是防供应链风险。有问题的新版本，通常几小时内就会被发现、被撤下。插件拥有和你一样的权限，刚发布一小时的版本直接装进来，风险不小；多等一天，大部分风险就没了。</p>
+<h2>什么是发布等待期（minimumReleaseAge）</h2>
+<p>DeepSeek Harness 使用 <b>pnpm</b> 安装 npm 插件。新版 pnpm 支持 <code>minimumReleaseAge</code> 策略（单位为分钟），默认通常设为 <b>1440 分钟（24 小时）</b>：任何在 npm 上发布还不满 24 小时的版本，都会被 pnpm 暂时拦在门外。</p>
+<p>这么做的原因是供应链安全。社区插件直接运行在你的 DSH 进程里，权限与你本机账号相同。历史上绝大多数 npm 账号被盗或误发坏包事故，都会在发布后几小时内被发现并撤回——多等一天，就能自动避开绝大部分刚发布就翻车的版本。</p>
 
-<h2>你会在市场里看到什么</h2>
+<h2>你在市场里会看到的现象</h2>
 <ul>
-  <li>插件上出现<b>「新版等待中」</b>标记，并说明大约还要几小时。</li>
-  <li>如果有更旧的版本已经过了等待期，市场会让你<b>先更新到那个版本</b>，不会什么都不给。</li>
-  <li>如果暂时读不到发布时间（镜像还没同步），市场会直说，稍后再查，不会瞎猜。</li>
+  <li><b>「新版等待中」标签：</b>在「已安装」页与更新提醒面板里，市场会根据 npm 发布时间算出大约还要等多久，直接标在卡片上。</li>
+  <li><b>优先提供已过等待期的中间版本：</b>假如你现在是 <code>1.2.0</code>，<code>1.4.0</code> 发了三天，<code>1.5.0</code> 刚发两小时。市场不会把你卡死在 <code>1.2.0</code>，而是提示你先「更新到 1.4.0」——即当前已满等待期的最新可用版。</li>
+  <li><b>不猜未同步的发布时间：</b>如果国内镜像源暂时还没拿到新版的发布时间戳，市场会标明时间是估算值或待确认，等下次刷新再核对。</li>
+  <li><b>间接依赖触发的拦截：</b>有时插件本身发了一周，但它的某个底层依赖一小时前刚发补丁，pnpm 同样会拒绝安装。市场会解析报错并直接点出是哪个依赖在等待、预计几点放行。</li>
 </ul>
 
-<h2>dsh web 和桌面端不一样</h2>
-<p><b>dsh web</b> 上，更新时 pnpm 拒绝了太新的版本，市场会对这一条命令关掉等待期重试一次，更新就能完成。<b>桌面端</b>用的是应用自带的插件管理器，它不接受这种覆盖，所以市场会先把更新挂起，等版本够旧再装，并告诉你还剩多久。</p>
+<h2>dsh web 与桌面端的行为差异</h2>
+<div class="tablewrap"><table>
+<tr><th>运行方式</th><th>对刚发布的新版点「更新」</th><th>原因</th></tr>
+<tr><td><b>dsh web</b></td><td>显式更新遇到等待期拦截时，市场可在你确认后单次放行重试（需 CLI 支持）。</td><td>在 <code>dsh web</code> 下，市场直接调用本机 <code>dsh plugin</code> / pnpm。</td></tr>
+<tr><td><b>官方桌面客户端</b></td><td>更新保持等待状态并显示剩余时间，满期后即可一键升级。</td><td>桌面端通过内置 <code>pluginManager</code> 执行安装，严格遵守 <code>pnpm-workspace.yaml</code> 策略，不接受单次跳过参数。</td></tr>
+</table></div>
+<p>全新安装插件时，两边默认都会尊重等待期：如果 pnpm 自动选了一个已成熟的次新版，任务面板会标为已安装并附一条说明，告诉你还有一个更新的版本正在等待期里。</p>
 
-<h2>怎么改</h2>
-<p>设置在 profile 目录的 <code>pnpm-workspace.yaml</code> 里：</p>
-<pre><code>minimumReleaseAge: 1440
+<h2>如何调整等待期或为单个插件放行</h2>
+<p>这项策略写在当前 profile 目录的 <code>pnpm-workspace.yaml</code> 里（例如 <code>~/.dsh/profiles/web/pnpm-workspace.yaml</code>）：</p>
+<pre><code>packages:
+  - .
+minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
-  - some-plugin@2.0.0</code></pre>
-<p>想更严，就把数字调大。想只放行某个版本，把它写进 <code>minimumReleaseAgeExclude</code>；在仍用默认设置的 profile 上安装一个指定版本（<code>name@2.0.0</code>）时，这一行会自动加上。把数字整体改成 <code>0</code>，等于所有插件都不设防，只适合你信得过的一次性命令。</p>
+  - my-trusted-plugin@2.1.0</code></pre>
+<ul>
+  <li><b>只放行某一个具体版本：</b>把 <code>包名@版本号</code> 写进 <code>minimumReleaseAgeExclude</code>。精确指定版本安装时，pnpm 或 CLI 通常会自动补上这一行；之后你升级到更新版本或卸载该插件时，<code>dsh-market</code> 也会帮你清理不再需要的旧白名单条目。</li>
+  <li><b>调得更严格：</b>生产环境可以把 <code>minimumReleaseAge</code> 调大（例如 <code>4320</code> 表示等满 3 天）。</li>
+  <li><b>不建议全局改成 <code>0</code>：</b>改成 <code>0</code> 会对所有插件及全部间接依赖关闭保护；确实急用某个你信任的刚发版本时，只放行那一个版本号更稳妥。</li>
+</ul>
 
-<h2>「没有匹配的版本」不一定是这个原因</h2>
-<p>镜像的同步比 npm 官方源慢。上游已经发布的版本，镜像里可能过一阵才有，pnpm 就会报「没有匹配的版本」。如果不是等待期的问题，换成官方源，或者过一会儿再试，就能解决。</p>
+<h2>「找不到匹配版本」不一定都是等待期</h2>
+<p>国内镜像源（如 <code>registry.npmmirror.com</code>）相对官方 npm 源存在同步延迟。作者刚发包几分钟内，镜像源可能还没有新版本索引或压缩包，pnpm 会报 <code>ERR_PNPM_NO_MATCHING_VERSION</code> 或 404。如果确认已经过了等待期（或已关闭等待期），可以在市场设置里临时切到「全球」源，或者等几分钟镜像同步完成再试。</p>

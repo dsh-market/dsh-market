@@ -1,0 +1,50 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>DSH 插件安装与启动常见报错排查手册</h1>
+<p class="lede">装插件失败或重启起不来时，pnpm 和 Cordis 经常一口气吐出几百行报错堆栈。这份排障手册把最常见的报错信息直接对应到真实原因和最短解决路径。</p>
+
+<h2>高频报错速查表</h2>
+<div class="tablewrap"><table>
+<tr><th>报错信息或错误码</th><th>真实原因</th><th>最快处理办法</th></tr>
+<tr><td><code>installation rejected: Plugin X is incompatible with dsh ...</code></td><td>插件声明的 <code>engines.dsh</code> 或 <code>@deepseek-ai/dsh-*</code> 版本范围不包含你当前的 DSH 版本。</td><td>升级 DSH，或改装支持当前宿主版本的插件发布版。</td></tr>
+<tr><td><code>ERR_PNPM_IGNORED_BUILDS</code></td><td>pnpm 10+ 默认拦截了包的安装期构建脚本（<code>postinstall</code> 等）。</td><td>确认源码可信后点「放行构建脚本并重试」，或写入 <code>allowBuilds</code>。</td></tr>
+<tr><td><code>EPERM: operation not permitted, rename</code>（Windows）</td><td>Windows 文件句柄占用：运行中的 DSH 正占用 <code>node_modules</code> 里的原生模块（<code>.node</code>）或文件。</td><td>彻底退出 DSH 后再执行安装/更新，或按市场提示等待重启完成。</td></tr>
+<tr><td><code>ERR_PNPM_NO_MATCHING_VERSION</code> / 压缩包 404</td><td>新版还在 24 小时发布等待期，或国内镜像源尚未同步完成。</td><td>参考<a href="__GUIDE_release-age-wait__">发布等待期指南</a>，或在市场设置临时切到「全球」源。</td></tr>
+<tr><td>loader 条目 id 冲突 / <code>cannot coexist</code></td><td>两个插件往 Cordis 插入了相同的条目 ID（常见于改名包或 fork 版）。</td><td>先卸载或替换旧包，再安装新包，不要同时保留两份。</td></tr>
+<tr><td><code>ERR_PNPM_UNEXPECTED_STORE</code> / <code>PUBLIC_HOIST_PATTERN_DIFF</code></td><td>profile 的 <code>node_modules</code> 由不同的 pnpm store 或 linker 参数生成。</td><td>在 profile 目录执行一次 <code>pnpm install</code>（市场内置了自动恢复逻辑）。</td></tr>
+<tr><td><code>SyntaxError: The requested module '@deepseek-ai/...' does not provide an export named ...</code></td><td>插件引用了新版 DSH 已删除的旧宿主导出。</td><td>先禁用或卸载该插件，等作者适配当前 DSH 版本后再装回。</td></tr>
+<tr><td>点重启后报 <code>EADDRINUSE</code> 端口冲突</td><td>外部守护进程（systemd / pm2 / launchd）已自动拉起 <code>dsh web</code>，市场又起了第二个。</td><td>关掉重复进程，并在 <code>dsh-market</code> 配置里把 <code>allowRestart</code> 设为 <code>false</code>。</td></tr>
+</table></div>
+
+<h2>1. 宿主版本不兼容被拦截（<code>installation rejected</code>）</h2>
+<p>DSH 插件管理器在写入 profile 前会先校验兼容性。比如插件只声明支持 <code>^0.2.2-rc.1</code>，而你已经升级到 DSH <code>0.3.0-alpha.1</code>，宿主会直接拒绝安装并自动把 <code>package.json</code>、<code>pnpm-lock.yaml</code> 和 <code>node_modules</code> 恢复原样。</p>
+<p><b>怎么处理：</b>除非你看过插件源码并确认它没用已移除的接口，否则不要强行豁免不兼容插件。先看插件是否发布了适配新版 DSH 的更新；若尚未适配，可先停留在之前的 DSH 版本线或去作者仓库反馈。</p>
+
+<h2>2. Windows 文件占用报错（<code>EPERM</code> / <code>EBUSY</code>）</h2>
+<p>与 macOS/Linux 不同，Windows 不允许改名或删除正被进程打开的文件，而 Node.js 一旦加载了原生扩展（<code>.node</code>），在进程退出前无法释放句柄。</p>
+<ol>
+  <li>关闭运行 <code>dsh web</code> 的终端，或从系统托盘彻底退出官方桌面端。</li>
+  <li>打开任务管理器，确认没有残留的 <code>node.exe</code> 或 <code>dsh</code> 进程占着 profile 目录。</li>
+  <li>重新执行安装或更新。在桌面端若更新中途被打断，<code>dsh-market</code> 会记下未完成记录，并在下次启动时自动修复恢复。</li>
+</ol>
+
+<h2>3. Loader 条目 ID 冲突（两个插件抢同一个位置）</h2>
+<p>每个 DSH 插件包通过 <code>cordis.patch.yml</code> 向 Cordis 注册条目 ID。如果两个包注册了相同的 <code>id</code>（例如旧包改了 npm 包名，或者同时装了原版和魔改 fork），下次启动会直接失败。</p>
+<p><code>dsh-market</code> 会在启用前做冲突预检，一旦发现重复 ID 会自动回滚刚装的包，并直接告诉你具体是和哪个已装插件撞车。用市场提供的「替换」流程（或先卸载旧包再装）即可安全切换。</p>
+
+<h2>4. 构建脚本与锁文件拦截</h2>
+<p>遇到 <code>ERR_PNPM_IGNORED_BUILDS</code>、<code>ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED</code> 或 <code>ERR_PNPM_UNUSED_PATCH</code> 时，配置本身并未损坏，只是 pnpm 需要你明确决定是否允许执行构建脚本或清理过期补丁。完整步骤见<a href="__GUIDE_pnpm-build-scripts-lockfile__">构建脚本拦截处理指南</a>。</p>
+
+<h2>5. 插件导致 DSH 完全启动不了怎么救回来</h2>
+<p>如果手动改配置或装完某个插件后 <code>dsh web</code> 启动即退出，打开终端按下面三步即可恢复：</p>
+<pre><code># 1. 在前台查看完整启动报错，定位出错的插件名
+dsh web --no-open
+
+# 2. 从当前 profile 移除问题插件
+dsh plugin --profile web remove &lt;包名&gt;
+
+# 3. 确认恢复正常启动
+dsh web</code></pre>
+<p>如果报错指向 <code>dsh.profile.bundles</code> 里残留了已删除的包名，或 <code>cordis.patch.yml</code> 语法错误，打开 <code>~/.dsh/profiles/&lt;profile&gt;/package.json</code> 与 <code>cordis.patch.yml</code> 删掉对应坏行，或者用之前保存的备份恢复（见<a href="__GUIDE_backup-and-migrate__">备份与恢复指南</a>）。</p>
+
+<h2>6. 导出干净的诊断日志</h2>
+<p>如果遇到手册里没覆盖的新报错，打开 <code>dsh-market</code> 右上角菜单点 <b>导出日志</b>。导出文件包含 DSH 版本、profile 来源、近期操作事件和报错原文，且会自动对 GitHub Token 与密钥脱敏，直接附在 Issue 里就能帮维护者快速定位。</p>

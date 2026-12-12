@@ -64,6 +64,31 @@ export const GUIDES = [
     en: { title: 'Choosing DeepSeek Harness plugins by workflow: coding, memory, models, and UI', desc: 'How to navigate thousands of DSH plugins using real download and install-test signals, grouped by coding, memory, models, themes, automation, and mobile workflows.' },
     zh: { title: '按使用场景选 DSH 插件：编程、记忆、模型接入与界面', desc: '在一万多个 DSH 插件里按真实下载量与安装实测筛选插件，覆盖编程评审、长对话记忆、模型接入、主题界面、自动化与移动端场景。' },
   },
+  {
+    slug: 'best-dsh-plugins',
+    en: { title: 'Best DeepSeek Harness (DSH) plugins: a practical starter stack by role', desc: 'A lean, battle-tested DSH plugin starter stack organized by developer, researcher, multi-model, automation, and visual workspace roles.' },
+    zh: { title: 'DeepSeek Harness（DSH）插件怎么选：按角色整理的精简起步清单', desc: '按编程开发、资料研究、多模型推理、自动化与界面定制五类角色整理的 DSH 起步插件组合与筛选硬指标。' },
+  },
+  {
+    slug: 'fix-dsh-plugin-errors',
+    en: { title: 'Troubleshooting DSH plugin install and startup errors', desc: 'Plain-language fixes for the most common DeepSeek Harness plugin errors: version incompatibility, Windows EPERM locks, loader ID collisions, build scripts, and startup recovery.' },
+    zh: { title: 'DSH 插件安装与启动常见报错排查手册', desc: '针对版本不兼容、Windows 文件占用（EPERM）、loader ID 冲突、构建脚本拦截与启动失败等高频报错的速查与恢复步骤。' },
+  },
+  {
+    slug: 'dsh-plugin-updates-rollback',
+    en: { title: 'Updating DSH plugins safely: release channels, changelogs, and rollbacks', desc: 'How dsh-market checks updates, switches Stable/Beta/Dev channels, queues behind active agents, guards against dropped bundle rows, and rolls back safely.' },
+    zh: { title: '安全更新 DSH 插件：发布通道、更新日志与失败回滚', desc: '讲清楚 dsh-market 的更新兼容检查、Stable/Beta/Dev 通道、活跃会话排队、失败自动回滚与回退旧版方法。' },
+  },
+  {
+    slug: 'dsh-mcp-and-skills-plugins',
+    en: { title: 'Extending DeepSeek Harness with MCP tools, skills, and custom model providers', desc: 'When to use skill packs, MCP tool bridges, or custom LLM provider plugins in DeepSeek Harness — plus how to wire the official plugin_market index.' },
+    zh: { title: '用 MCP 工具、技能包与自定义模型扩展 DeepSeek Harness', desc: '理清技能包、MCP 工具插件与自定义模型接入的适用边界、权限要点，以及如何接入官方 plugin_market 索引源。' },
+  },
+  {
+    slug: 'dsh-themes-and-ui-customization',
+    en: { title: 'Customizing DeepSeek Harness: themes, layouts, and sidebar plugins', desc: 'How mutually exclusive theme switching works in dsh-market, how to combine UI slot plugins without layout clashes, and how to recover from a broken client plugin.' },
+    zh: { title: '定制 DeepSeek Harness 界面：主题、布局与侧边栏插件指南', desc: '说明主题互斥切换原理、界面槽位插件防冲突技巧、卸载后刷新机制，以及页面错位或白屏时的恢复方法。' },
+  },
 ]
 
 export const UI = {

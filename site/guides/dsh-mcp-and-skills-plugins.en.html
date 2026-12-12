@@ -1,0 +1,45 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Extending DeepSeek Harness with MCP tools, skills, and custom model providers</h1>
+<p class="lede">Most users discover DeepSeek Harness plugins because they want one of three things: connect an external tool via MCP, teach the agent repeatable domain skills, or plug in another AI model provider. Here is how each extension type works in DSH and how to configure them cleanly.</p>
+
+<h2>Understanding the three extension layers</h2>
+<p>In DeepSeek Harness, plugins are not all the same kind of thing. Knowing which layer fits your goal helps you pick lighter, safer packages:</p>
+<div class="tablewrap"><table>
+<tr><th>Extension type</th><th>What it adds</th><th>Where it runs</th><th>Typical permissions</th></tr>
+<tr><td><b>Skill packs</b></td><td>Reusable Markdown instructions, checklists, and slash workflows</td><td>Injected into the model's skill catalog on demand</td><td>Minimal — often read-only files, no shell or network needed</td></tr>
+<tr><td><b>Tool / MCP plugins</b></td><td>Executable actions the agent can call (databases, browsers, Git, APIs, MCP servers)</td><td>Node.js host process or local/remote MCP server</td><td>Filesystem, shell commands, or outbound network to the target service</td></tr>
+<tr><td><b>Model provider plugins</b></td><td>Additional LLM backends (OpenAI-compatible gateways, local Ollama/vLLM, custom routers)</td><td>Host LLM registry (<code>ctx.llm</code>)</td><td>Outbound network + API keys / credentials</td></tr>
+</table></div>
+
+<h2>1. Skill packs: the lightest way to teach DSH repeatable procedures</h2>
+<p>A <b>Skill</b> in DeepSeek Harness is a named instruction bundle that the model (or user) can load when a matching task comes up — for example code review checklists, SQL migration rules, release procedures, or document formatting standards.</p>
+<ul>
+  <li><b>Why start with skills:</b> Well-built skill packs register into DSH's <code>skills</code> service without adding heavy runtime code or altering UI slots. They stay out of your context window until needed, keeping token usage low.</li>
+  <li><b>What to check before installing:</b> Open the repository and verify the skill body is readable Markdown. Be cautious with any "skill" package that asks for shell execution or network calls when pure instructions should suffice.</li>
+</ul>
+
+<h2>2. Tool plugins and MCP connectors</h2>
+<p>When instructions alone are not enough and the agent needs to query a database, inspect a browser page, read Jira/Linear tickets, or drive an external API, you want a <b>Tool plugin</b> or an <b>MCP (Model Context Protocol)</b> bridge.</p>
+<p>Before installing a tool or MCP plugin, verify three operational details:</p>
+<ol>
+  <li><b>Local binary requirements:</b> Does it expect Python, Docker, Chrome/Chromium, or a specific CLI already on your <code>PATH</code>? Check the README before installing on a headless Linux server.</li>
+  <li><b>Read-only vs write actions:</b> Look at whether the plugin separates read tools from destructive write tools, and whether it respects DSH's approval prompts before mutating files or calling external APIs.</li>
+  <li><b>Build scripts:</b> Native Node.js bindings (SQLite, image libraries, headless drivers) often carry a <code>postinstall</code> script that pnpm 10+ holds back by default. See <a href="__GUIDE_pnpm-build-scripts-lockfile__">fixing build-script errors</a>.</li>
+</ol>
+<p>Browse verified options in <a href="/categories/tools/">Tools &amp; Capabilities</a> and <a href="/categories/workflow/">Workflow &amp; Automation</a>.</p>
+
+<h2>3. Adding custom model providers and local inference</h2>
+<p>DeepSeek Harness ships with built-in model settings, and community plugins in <a href="/categories/model/">Models &amp; Providers</a> extend it to local inference servers (Ollama, vLLM, LM Studio, llama.cpp), enterprise gateways, and multi-provider routers.</p>
+<ul>
+  <li><b>Verify the endpoint URL:</b> Because every model plugin carries the <i>uses the network</i> and <i>uses your keys</i> permission labels, check the repository to confirm it only talks to the API base URL you configure.</li>
+  <li><b>Keep credentials out of committed YAML:</b> Store API keys through DSH's credential settings or environment variables rather than pasting raw keys into shared <code>cordis.patch.yml</code> backups. When exporting a backup via <code>dsh-market</code>, check <a href="__GUIDE_backup-and-migrate__">our backup guide</a> to see what stays out of exported files.</li>
+  <li><b>Test with one lightweight turn:</b> After installing a provider plugin and selecting it under <b>Settings → Models</b>, run a short test prompt and verify both streaming and tool calling work before using it on a long agent workflow.</li>
+</ul>
+
+<h2>Using the official plugin_market agent tool</h2>
+<p>On DSH 0.2.1+, you can also let your agent search the community catalog directly from chat without leaving your conversation. Add the official Format-1 index source under <b>Plugins → Discover → Index sources</b>:</p>
+<pre><code>https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json</code></pre>
+<p>Once added, both the Discover tab and the built-in <code>plugin_market</code> tool search the same catalog as <code>dsh-market</code>. And if you have <code>dsh-market</code> installed, typing <code>/find-plugin</code> in chat lets your model recommend matching plugins with one-click install cards — always checked against the loaded catalog and never installing arbitrary unverified specifiers.</p>
+
+<h2>Keeping extensions maintainable</h2>
+<p>Keep one clear boundary: install <b>one</b> plugin per capability, check its compatibility status after DSH updates (<a href="__GUIDE_plugin-states__">plugin states guide</a>), and review its permissions before approving any build script (<a href="__GUIDE_plugin-security-audit__">plugin security checklist</a>).</p>

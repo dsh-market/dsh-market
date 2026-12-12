@@ -1,24 +1,57 @@
 <div class="crumb"><a href="__GUIDES__">Guides</a></div>
 <h1>Desktop app or dsh web: where your plugins live</h1>
-<p class="lede">DeepSeek Harness runs two ways, and each keeps its own list of plugins. Most "I installed it but it is not there" problems come from looking in the other one.</p>
+<p class="lede">DeepSeek Harness runs in two different ways, and each keeps its own profile and plugin list. Most "I installed a plugin, restarted, and it disappeared" reports come from installing into one profile and opening the other.</p>
 
-<h2>Two separate lists</h2>
-<p><b>dsh web</b> runs on a machine, usually in a terminal, and you open it in a browser. Its plugins live in a <b>profile</b> on that machine, by default called <code>web</code>. <b>The desktop app</b> is an application with its own profile. A plugin installed into one does not appear in the other.</p>
-
-<h2>How to install in each</h2>
+<h2>Two separate profiles, two separate plugin lists</h2>
+<p>Every DeepSeek Harness installation stores plugins inside a <b>profile</b> directory under your DSH home folder (typically <code>~/.dsh/profiles/&lt;name&gt;/</code> on macOS and Linux, or <code>%USERPROFILE%\.dsh\profiles\&lt;name&gt;\</code> on Windows). Each profile has its own <code>package.json</code>, <code>pnpm-lock.yaml</code>, <code>node_modules/</code>, and <code>cordis.patch.yml</code>.</p>
 <ul>
-  <li><b>dsh web:</b> use the market inside the page, or run <code>dsh plugin --profile web add &lt;name&gt;</code> on the machine that runs dsh.</li>
-  <li><b>Desktop app:</b> the app installs plugins itself. Use <b>Settings → Plugins</b>, or the market inside the app, which hands the work to the app's own plugin manager.</li>
+  <li><b><code>dsh web</code></b> runs from a terminal or background service and serves a browser UI. Unless you pass <code>--profile &lt;name&gt;</code>, it uses the <code>web</code> profile.</li>
+  <li><b>The official Desktop app</b> bundles its own runtime and manages its own <code>desktop</code> profile.</li>
+</ul>
+<p>Because the two profiles do not share <code>package.json</code> or <code>node_modules</code>, installing a plugin into <code>web</code> never makes it appear in Desktop, and installing into Desktop never makes it appear in <code>dsh web</code>. Even if you run both on the same laptop, they are completely independent.</p>
+
+<h2>Side-by-side comparison</h2>
+<div class="tablewrap"><table>
+<tr><th>Behavior</th><th>dsh web (CLI / browser)</th><th>Official Desktop app</th></tr>
+<tr><td>Default profile name</td><td><code>web</code> (or custom via <code>--profile</code>)</td><td><code>desktop</code></td></tr>
+<tr><td>How installs run</td><td><code>dsh-market</code> invokes <code>dsh plugin</code> / pnpm directly</td><td><code>dsh-market</code> delegates to the Desktop app's built-in <code>pluginManager</code></td></tr>
+<tr><td>CLI modification allowed?</td><td>Yes (<code>dsh plugin --profile web add ...</code>)</td><td>Refused while Desktop is running (prevents lock corruption)</td></tr>
+<tr><td>One-click restart from market</td><td>Supported (unless managed by systemd/launchd/pm2)</td><td>Managed by the Desktop window lifecycle; quit and reopen the app</td></tr>
+<tr><td>Release-age wait override</td><td>Market can retry once when you explicitly confirm</td><td>Enforced by Desktop's plugin manager until the release ages out</td></tr>
+<tr><td>Self-updating dsh-market</td><td>Updates and hot-reloads in place via host HMR</td><td>Updates through Desktop's plugin manager or in-place reload</td></tr>
+</table></div>
+
+<h2>How to install plugins in each mode</h2>
+<h3>In dsh web</h3>
+<ol>
+  <li>Install the market once: <code>dsh plugin --profile web add dshmarket</code>.</li>
+  <li>Restart <code>dsh web</code> and open <b>Plugins → Plugin Market</b> (on older hosts before 0.2.1, open <b>Settings → Plugin Market</b>).</li>
+  <li>Click <b>Install</b> on any plugin. Most plugins hot-mount into the running process; a few native or core-hook plugins ask for one restart.</li>
+</ol>
+<p>If you maintain multiple web profiles (for example <code>dsh web --profile work</code> and <code>dsh web --profile test</code>), install <code>dshmarket</code> into each profile where you want the visual market. The market automatically detects which profile launched it and writes only to that profile.</p>
+
+<h3>In the official Desktop app</h3>
+<ol>
+  <li>Open the Desktop app and go to <b>Plugins</b> in the left sidebar.</li>
+  <li>Install <code>dshmarket</code> once from the official Plugins page, then use the <b>Plugin Market</b> tab right inside the Plugins page.</li>
+  <li>All installs, updates, and uninstalls triggered inside the market go through Desktop's own plugin manager so the app's lockfile and bundle list stay synchronized.</li>
+</ol>
+<p>Do not try to force <code>dsh plugin --profile desktop add ...</code> from a terminal while Desktop is open. The CLI refuses that profile by name to prevent two package managers from writing to the same <code>node_modules</code> at once.</p>
+
+<h2>Running dsh web on a remote server, Docker, or WSL</h2>
+<p>When you open <code>dsh web</code> from your laptop browser against a remote Linux server, a Docker container, or a WSL2 distro, the plugin must be installed <b>on the machine running dsh</b>, never on the laptop running Chrome or Safari. The market UI you see in the browser talks to the server's backend routes, so clicking Install inside the market automatically modifies the remote server's profile.</p>
+<p>Watch out for two common remote pitfalls:</p>
+<ul>
+  <li><b>Supervisor restarts:</b> If <code>dsh web</code> is supervised by <code>systemd</code>, <code>launchd</code>, <code>pm2</code>, or Docker restart policy, set <code>allowRestart: false</code> in your market config so the market does not spawn a second process fighting for the same port.</li>
+  <li><b>Multiple instances on one host:</b> Check the port in the browser address bar and confirm which profile directory is shown under the market's <b>Diagnostics / Export log</b> header before debugging a "missing" plugin.</li>
 </ul>
 
-<h2>If dsh web runs on a server</h2>
-<p>The plugin has to be installed on that server, not on the computer whose browser you are using. The market page you see is served by the server, and it manages the server's profile.</p>
+<h2>Moving plugins between Desktop and dsh web</h2>
+<p>If you want the same set of plugins in both Desktop and <code>dsh web</code>, you do not have to reinstall them one by one. Export a backup file from the first profile inside <b>Plugin Market → Backup &amp; restore</b>, then import that file in the second profile. The restore preview lets you inspect every plugin before applying and skips any package that is incompatible with the target host version. See <a href="__GUIDE_backup-and-migrate__">Back up, restore, and move your DSH plugins across machines</a>.</p>
 
-<h2>Why the two behave a little differently</h2>
-<ul>
-  <li>The desktop app's plugin manager has its own rules. For example it will not remove a plugin that a session is using, and it cannot update the market in place, because that would unload the code doing the update.</li>
-  <li>On dsh web the market runs pnpm itself, so it can retry a refused step. See <a href="__GUIDE_release-age-wait__">the release-age wait</a>.</li>
-</ul>
-
-<h2>Checking where something went</h2>
-<p>Open the plugin list in the place you expect it. If it is missing, check the other one, and check that dsh web is the instance you think it is when you run it on more than one machine.</p>
+<h2>Quick checklist when a plugin seems missing</h2>
+<ol>
+  <li>Check whether you installed it in <code>web</code> while looking at Desktop (or vice versa).</li>
+  <li>Check the Installed tab status: a plugin listed as <i>Takes effect after a restart</i> or <i>Disabled</i> is already in the profile, just not active yet. See <a href="__GUIDE_plugin-states__">what each plugin state means</a>.</li>
+  <li>Check whether you started <code>dsh web</code> with a custom <code>--profile</code> flag or a custom <code>DSH_HOME</code> environment variable.</li>
+</ol>

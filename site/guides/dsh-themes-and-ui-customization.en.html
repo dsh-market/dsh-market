@@ -1,0 +1,43 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Customizing DeepSeek Harness: themes, layouts, and sidebar plugins</h1>
+<p class="lede">UI plugins and visual themes are the largest categories in the DeepSeek Harness ecosystem. They can make daily work noticeably calmer and faster — as long as you know how themes switch, how UI slots interact, and how to recover if two layout mods clash.</p>
+
+<h2>Themes vs UI enhancement plugins: an important distinction</h2>
+<p>Although both change what you see in the browser or Desktop window, they work very differently under the hood:</p>
+<div class="tablewrap"><table>
+<tr><th>Aspect</th><th>Themes (<a href="/categories/theme/">Themes &amp; Appearance</a>)</th><th>UI enhancements (<a href="/categories/ui/">UI Enhancements</a>)</th></tr>
+<tr><td>What they modify</td><td>CSS color tokens, typography, contrast, surfaces, and accents</td><td>React components mounted into DSH client slots (sidebar, chat toolbar, right panel, overlays)</td></tr>
+<tr><td>Can you enable several at once?</td><td>No — themes are mutually exclusive (only one active at a time)</td><td>Yes, as long as they do not target the exact same slot behavior</td></tr>
+<tr><td>Switching in dsh-market</td><td>One click in the <b>Themes</b> tab; survives restarts automatically</td><td>Independent on/off switch per plugin in the <b>Installed</b> tab</td></tr>
+<tr><td>Typical permissions</td><td>None (static CSS + client registration)</td><td>Client runtime hooks; occasionally reads/writes local preferences</td></tr>
+</table></div>
+
+<h2>How one-click theme switching works in dsh-market</h2>
+<p>If you install three themes manually via CLI, all three CSS stylesheets can load on top of each other and produce unreadable contrast or broken dark-mode variables. Inside <code>dsh-market</code>, the dedicated <b>Themes</b> tab manages theme exclusivity for you:</p>
+<ol>
+  <li>Install any theme from the <b>Themes</b> tab — it activates immediately and reloads the page straight into the new look.</li>
+  <li>Click <b>Use</b> on another installed theme to switch cleanly; the previous theme is disabled in your profile state so only one theme stylesheet applies.</li>
+  <li>Want to return to DeepSeek Harness's default appearance? Disable the active theme in the <b>Installed</b> tab and refresh once.</li>
+</ol>
+<p><b>Security tip for themes:</b> A legitimate visual theme almost never needs shell execution, environment variable reading, or outbound network access. Always glance at the permission summary — if a theme claims to run commands or call external URLs, inspect its repository first.</p>
+
+<h2>Installing sidebar, layout, and toolbar plugins without conflicts</h2>
+<p>DSH's browser UI is built around named <b>client slots</b> (such as <code>sidebar.panellist</code>, <code>settings.section</code>, <code>plugins.tab</code>, <code>shell.overlay</code>, and chat composer actions). Most UI plugins register cleanly alongside each other, yet two patterns commonly cause trouble:</p>
+<ul>
+  <li><b>Stacking two sidebar or layout overhauls:</b> If two plugins both restyle sidebar widths, drag handles, or header bars, one can clip or hide the other's buttons — especially on narrow windows. Install one layout plugin at a time and test both light and dark mode before adding another.</li>
+  <li><b>Stale browser cache after uninstalling a client plugin:</b> A client-side plugin injects JavaScript into the currently open browser tab. Even after a hot uninstall removes the package on disk, the already-loaded UI code stays in that tab until you press refresh. That is why <code>dsh-market</code> shows a quiet "Refresh page" banner after uninstalling a client plugin.</li>
+</ul>
+
+<h2>Fixing a blank page or broken UI after installing a UI plugin</h2>
+<p>If a newly installed UI plugin throws a React render error or breaks the host layout so you cannot reach the Plugins tab:</p>
+<ol>
+  <li><b>Check the pre-install bundle check:</b> <code>dsh-market</code> already syntax-checks newly installed client bundles and offers a one-click <b>Rollback</b> banner if a bundle fails to parse.</li>
+  <li><b>Recover from the terminal (dsh web):</b> Remove the last UI plugin you added and refresh the browser:
+    <pre><code>dsh plugin --profile web remove &lt;ui-plugin-name&gt;</code></pre>
+  </li>
+  <li><b>Verify across DSH upgrades:</b> UI plugins depend on <code>@deepseek-ai/dsh-client-ui-primitives</code> and host slot names. After upgrading DSH to a new minor line (for example 0.2.x to 0.3.x), open the Installed tab and check whether any UI plugin needs an update for the new host version.</li>
+</ol>
+
+<h2>Managing where dsh-market itself appears</h2>
+<p>On DSH 0.2.1+, <code>dsh-market</code> lives natively as the <b>Plugin Market</b> tab inside the host's <b>Plugins</b> page so it does not crowd your sidebar. If you prefer an extra shortcut directly in the left sidebar or inside the Settings dialog, you can toggle those optional entry points inside the market's own settings card at any time.</p>
+<p>Ready to pick your look? Browse <a href="/categories/theme/">Themes &amp; Appearance</a> or <a href="/categories/ui/">UI Enhancements</a>, and check <a href="__GUIDE_best-dsh-plugins__">our starter stack guide</a> for balanced combinations.</p>

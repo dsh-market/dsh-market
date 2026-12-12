@@ -1,0 +1,52 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Updating DSH plugins safely: release channels, changelogs, and rollbacks</h1>
+<p class="lede">Updating a plugin sounds like one click, yet a careless batch update can interrupt a running agent turn or pull in an incompatible version. Here is how dsh-market handles updates, release channels, agent-busy queues, and safe rollbacks.</p>
+
+<h2>How update checks work</h2>
+<p>When you open the Installed tab (or enable background update checks), <code>dsh-market</code> compares each installed package against its live source:</p>
+<ul>
+  <li><b>npm plugins:</b> Compared against npm metadata (respecting your configured region mirror and <code>minimumReleaseAge</code> cooldown). If the newest version requires a newer DSH host than you run, the market looks for the newest <i>compatible</i> version instead of offering a broken upgrade.</li>
+  <li><b>GitHub plugins:</b> Compared against the latest commit or release asset on the tracked repository. Pinned commit specs (<code>github:owner/repo#sha</code>) stay pinned until you explicitly ask to move them.</li>
+  <li><b>What changed (Changelogs):</b> Before clicking Update, click <b>What changed</b> on any update row to inspect the release notes between your currently installed version and the exact target version that will be installed.</li>
+</ul>
+
+<h2>Choosing a release channel for dsh-market</h2>
+<p><code>dsh-market</code> itself publishes on three npm channels (dist-tags), switchable inside the market's settings card:</p>
+<div class="tablewrap"><table>
+<tr><th>Channel</th><th>Who it is for</th><th>Behavior</th></tr>
+<tr><td><b>Stable</b> (<code>latest</code>)</td><td>Daily workspaces and Desktop users (default)</td><td>Only verified releases after CI passes across all supported DSH host versions.</td></tr>
+<tr><td><b>Beta</b> (<code>beta</code>)</td><td>Early adopters testing upcoming UI or host adaptations</td><td>Receives release candidates before they promote to <code>latest</code>.</td></tr>
+<tr><td><b>Dev</b> (<code>dev</code>)</td><td>Contributors testing bleeding-edge builds</td><td>Frequent snapshot builds; expect faster churn.</td></tr>
+</table></div>
+<p>Switching channels affects <b>only <code>dsh-market</code> itself</b> — it never switches your other installed plugins onto prerelease tags.</p>
+
+<h2>Why an update queues instead of running immediately</h2>
+<p>Changing files inside <code>node_modules/</code> while an AI agent is actively running a tool call or streaming a response can make that session crash mid-turn. When <code>dsh-market</code> detects active agents on the host:</p>
+<ul>
+  <li>On hosts supporting agent drain, the operation enters a <b>waiting / queued</b> state naming the active sessions, and runs automatically as soon as they go idle.</li>
+  <li>You can cancel a queued update at any time from the Tasks panel, or force it immediately if you know the active session does not touch that plugin.</li>
+</ul>
+
+<h2>What happens if an update fails mid-way</h2>
+<p>A failed update should never leave your profile half-deleted. Here is how the safety net works across both hosts:</p>
+<ol>
+  <li><b>Before changing anything:</b> The market captures your exact <code>package.json</code> manifest and <code>pnpm-lock.yaml</code> snapshot.</li>
+  <li><b>On dsh web:</b> If the new version fails to install, fails entry verification, or breaks a trial load, the market restores your manifest and reinstalls the previous version automatically.</li>
+  <li><b>On Desktop:</b> When the host provides <code>updateBundle</code>, Desktop executes check → remove → install → restore atomically. If a hard restart interrupts an update in the middle, the market's startup repair journal finishes putting the previous version back on next launch.</li>
+  <li><b>Bystander bundle check:</b> After every install, update, or uninstall, the market checks whether any unrelated plugin kept its dependency in <code>package.json</code> yet lost its row in <code>dsh.profile.bundles</code>. If so, the Tasks panel opens automatically and names the affected plugins with recovery steps so you never discover missing plugins days later.</li>
+</ol>
+
+<h2>How to roll back a plugin you do not like</h2>
+<p>Even when an update installs cleanly, you may prefer the previous version if a plugin changed its UI or behavior:</p>
+<ul>
+  <li><b>Immediate post-install rollback:</b> If a soft compatibility risk or broken client bundle was detected right after install, the warning banner includes a one-click <b>Rollback</b> button.</li>
+  <li><b>Pin an older npm version:</b> Run <code>dsh plugin --profile web add &lt;name&gt;@&lt;old-version&gt;</code> (or restore a saved snapshot from <b>Backup &amp; restore</b>).</li>
+  <li><b>Exempt a plugin from Update All:</b> Open the plugin's <code>⋯</code> menu on the Installed tab and turn on <b>Skip in Update all</b> so batch updates leave that pinned version alone.</li>
+</ul>
+
+<h2>Best practices for smooth upgrades</h2>
+<ul>
+  <li>Take a quick backup before clicking <b>Update all</b> on a profile with more than 10 plugins. See <a href="__GUIDE_backup-and-migrate__">Backup &amp; restore</a>.</li>
+  <li>Update <code>dsh-market</code> itself before updating a batch of plugins so you have the latest compatibility checks and host fixes.</li>
+  <li>If an update says <i>New version waiting</i>, read <a href="__GUIDE_release-age-wait__">Why an update says "waiting"</a> before overriding the cooldown.</li>
+</ul>

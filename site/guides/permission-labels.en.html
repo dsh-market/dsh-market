@@ -1,37 +1,43 @@
 <div class="crumb"><a href="__GUIDES__">Guides</a></div>
 <h1>What the permission labels on a plugin mean</h1>
-<p class="lede">Plugin pages list what a plugin's code appears to do: read files, use the network, run commands. This page explains each label in plain terms, and what the scan can and cannot tell you.</p>
+<p class="lede">Every scanned plugin page summarizes what the published code appears to do — reading files, connecting to the network, running shell commands, or using keys. Here is what each label means in plain English, which combinations are completely normal, and what a static scan cannot catch.</p>
 
-<h2>How the labels are made</h2>
-<p>The catalog scans each plugin's published code statically, which means it reads the code and looks for the calls that reach files, the network, the shell and so on. It does not run the plugin. So a label says "this code contains a call like that", not "this plugin does that to you".</p>
-<div class="callout"><p><b>"Nothing detected" is not "safe".</b> A static scan misses code that is built at runtime, downloaded later, or hidden in a dependency it did not follow. Use the labels to know what to look at, not as a verdict.</p></div>
+<h2>How the labels are produced</h2>
+<p>The catalog runs a <b>static code scan</b> over each plugin's published files (on npm or GitHub). "Static" means the scanner reads the source and compiled JavaScript to look for APIs and imports — such as <code>node:fs</code>, <code>child_process</code>, <code>fetch</code>, <code>process.env</code>, or DSH host service hooks — without ever executing the plugin.</p>
+<p>Because the scanner inspects code rather than runtime behavior, a label strictly means: <i>"this package contains code that can make this kind of call."</i> It does not mean the plugin is malicious, nor does it prove the code path executes on every turn.</p>
 
-<h2>The labels</h2>
+<div class="callout"><p><b>"Nothing detected" is never a safety certificate.</b> Static analysis cannot see code generated dynamically at runtime, scripts downloaded from a remote URL after startup, obfuscated strings, or behavior hidden inside a transitive dependency the scanner did not expand. Treat the labels as a map of where to look first — not a pass/fail security grade.</p></div>
+
+<h2>Every permission label explained</h2>
 <div class="tablewrap"><table>
-<tr><th>Label</th><th>What it means for you</th></tr>
-<tr><td>reads files on this machine</td><td>It can open files your account can open. Normal for anything that works with projects or settings.</td></tr>
-<tr><td>writes files on this machine</td><td>It can create or change files. Normal for plugins that save notes, caches or configuration.</td></tr>
-<tr><td>reads your environment variables</td><td>It can see variables such as proxy settings or API keys set in your shell.</td></tr>
-<tr><td>uses the network</td><td>It can connect to other computers. Normal for anything that calls an AI model or checks for updates.</td></tr>
-<tr><td>uses your keys</td><td>It reads API keys or tokens. Expected for a plugin that calls a model on your behalf.</td></tr>
-<tr><td>runs commands</td><td>It can start other programs through the shell. Powerful, and normal for developer tools.</td></tr>
-<tr><td>calls an AI model</td><td>It sends text to a model, so that text leaves your machine to wherever the model runs.</td></tr>
-<tr><td>starts tasks on its own</td><td>It can launch sub-agents that work without you approving each step.</td></tr>
-<tr><td>runs code assembled at runtime</td><td>It executes code that is built while running. Harder to review, because the code you read is not all the code that runs.</td></tr>
-<tr><td>uses DSH internal packages</td><td>It reaches into DSH's own packages, which ties it to particular DSH versions.</td></tr>
+<tr><th>Label</th><th>What it means for your machine</th><th>Common legitimate uses</th></tr>
+<tr><td><b>Reads files on this machine</b></td><td>Code calls filesystem read APIs with your OS user permissions.</td><td>Reading project files, configs, prompts, or local session logs.</td></tr>
+<tr><td><b>Writes files on this machine</b></td><td>Code can create, modify, or delete files your account can write to.</td><td>Saving notes, caches, exports, themes, or local memory databases.</td></tr>
+<tr><td><b>Reads environment variables</b></td><td>Code inspects <code>process.env</code>, including shell proxy settings or API keys.</td><td>Honoring <code>HTTP_PROXY</code>, custom data paths, or provider API keys.</td></tr>
+<tr><td><b>Uses the network</b></td><td>Code opens outbound HTTP/HTTPS/WebSocket connections.</td><td>Calling AI APIs, fetching web pages, syncing backups, or checking updates.</td></tr>
+<tr><td><b>Uses your keys</b></td><td>Code accesses DSH's credential store or reads API tokens.</td><td>Model connectors, search APIs, or notification bots (Slack, Telegram, Feishu).</td></tr>
+<tr><td><b>Runs commands</b></td><td>Code invokes <code>child_process</code> to spawn external programs or shell commands.</td><td>Git tools, test runners, local CLI bridges, or package managers.</td></tr>
+<tr><td><b>Calls an AI model</b></td><td>Code invokes DSH's LLM service, sending prompt text to your configured provider.</td><td>AI search, summarizers, commit writers, and workflow assistants.</td></tr>
+<tr><td><b>Starts tasks on its own</b></td><td>Code spawns sub-agents or background jobs without asking on each step.</td><td>Multi-agent planners, scheduled monitors, and parallel reviewers.</td></tr>
+<tr><td><b>Runs code assembled at runtime</b></td><td>Code uses <code>eval</code>, <code>new Function</code>, or dynamic module execution.</td><td>Sandboxed scripting, template compilers, or dynamic expression tools — review carefully.</td></tr>
+<tr><td><b>Uses DSH internal packages</b></td><td>Code imports internal <code>@deepseek-ai/dsh-*</code> runtime modules.</td><td>Deep UI integrations; more likely to need updates across DSH minor releases.</td></tr>
 </table></div>
 
-<h2>The ones worth a closer look</h2>
-<ul>
-  <li><b>Runs a script at install time.</b> The package carries a script that runs the moment it is installed, before you open the plugin. Read it first, or install a pinned commit.</li>
-  <li><b>Connects to a fixed IP address</b>, or <b>over unencrypted http</b>. Sometimes harmless (a schema URL), sometimes not. The label names the address so you can judge.</li>
-  <li><b>Changes DSH's own components.</b> The plugin overrides or disables something DSH ships. Legitimate for deep integrations, but it changes behaviour you did not install it to change.</li>
-</ul>
-<p>The common combination "uses the network and your keys" is what any model plugin does. It is information, not an alarm.</p>
+<h2>Why "uses the network + uses your keys" is usually normal</h2>
+<p>Across the catalog, the single most frequent pair of labels is <b>Uses the network</b> combined with <b>Uses your keys</b>. Any plugin that calls an AI model, queries a search API, or posts a notification to Slack or Feishu needs both. That is why <code>dsh-market</code> presents these as neutral facts on the detail page rather than red warning banners — crying wolf on normal plugins trains everyone to ignore real risks.</p>
 
-<h2>Practical habits</h2>
+<h2>Signals that actually warrant a closer look</h2>
 <ul>
-  <li>Prefer plugins whose label list matches what they claim to do. A theme that runs commands is worth a question.</li>
-  <li>Pin a version or commit for anything you rely on, and update on purpose rather than automatically.</li>
-  <li>Open the source link on the plugin page. It takes a minute and is the one thing a label cannot replace.</li>
+  <li><b>Runs a script at install time (<code>preinstall</code> / <code>postinstall</code>):</b> Install scripts run during <code>pnpm add</code> before you ever open the plugin. pnpm 10+ blocks them by default; inspect the script before approving it. See <a href="__GUIDE_pnpm-build-scripts-lockfile__">fixing build-script errors</a>.</li>
+  <li><b>Connects to a literal IP address or plain HTTP:</b> Occasionally benign (a local LAN service or an old XML schema URL), occasionally a red flag. The detail card shows the exact host or IP so you can judge.</li>
+  <li><b>Overrides or disables DSH built-in components:</b> Some deep UI or routing plugins patch built-in Cordis entries. Fine if that is why you installed the plugin, worth questioning if an unrelated utility does it.</li>
+  <li><b>Label mismatch with the plugin's purpose:</b> A color theme should not spawn shell commands or read your environment variables. A local Markdown formatter does not need outbound network calls.</li>
 </ul>
+
+<h2>A 2-minute habit before clicking Install</h2>
+<ol>
+  <li>Compare the capability labels against what the plugin claims to do.</li>
+  <li>Click through to the GitHub repository and skim <code>package.json</code> (especially <code>scripts</code> and <code>dependencies</code>).</li>
+  <li>For plugins you rely on every day, prefer npm releases with a visible version history or pin a GitHub commit hash (<code>github:owner/repo#sha</code>).</li>
+</ol>
+<p>For a full walkthrough of inspecting a package's files, read <a href="__GUIDE_plugin-security-audit__">How to review a DSH plugin before installing it</a>.</p>

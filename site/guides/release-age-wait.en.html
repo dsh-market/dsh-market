@@ -1,27 +1,39 @@
 <div class="crumb"><a href="__GUIDES__">Guides</a></div>
 <h1>Why an update says "waiting": the release-age wait</h1>
-<p class="lede">You see a new version, press Update, and the market tells you to wait or offers an older version instead. Nothing is broken. This is a deliberate delay, and it is the profile's own setting.</p>
+<p class="lede">You see a newly published version of a plugin, click Update, and the market tells you to wait — or offers a slightly older version instead. Nothing is broken: this is an intentional supply-chain safety delay controlled by your profile's pnpm configuration.</p>
 
-<h2>What the wait is</h2>
-<p>DSH installs plugins with pnpm, and pnpm can refuse any version that was published less than a set time ago. The setting is <code>minimumReleaseAge</code>, counted in minutes. Recent pnpm versions default to <b>1440 minutes, one day</b>.</p>
-<p>The reason is supply-chain safety. A malicious or broken release is usually noticed and pulled within hours. A plugin runs with your permissions, so letting a one-hour-old release in is a risk that waiting a day mostly removes.</p>
+<h2>What the release-age wait is</h2>
+<p>DeepSeek Harness installs npm plugins through <b>pnpm</b>. Newer versions of pnpm support a cooldown policy called <code>minimumReleaseAge</code>, measured in minutes. When a profile sets <code>minimumReleaseAge: 1440</code> (the modern default — 24 hours), pnpm refuses to resolve any npm package release published less than 24 hours ago.</p>
+<p>Why wait a day? Community plugins execute inside your DSH process with your own user permissions. In real-world npm supply-chain incidents, compromised credentials or accidental broken publishes are usually discovered and unpublished within the first few hours. A 24-hour cooldown catches most bad releases automatically before they ever touch your machine.</p>
 
-<h2>What you will see in the market</h2>
+<h2>What you will see in dsh-market</h2>
 <ul>
-  <li>A <b>"New version waiting"</b> tag on the plugin, with roughly how many hours are left.</li>
-  <li>If an older release is already past the wait, the market offers <b>that one</b> ("update to 1.4.2 first") rather than leaving you with nothing.</li>
-  <li>If the release time cannot be read yet (a mirror has not synced), the market says so and checks again later instead of guessing.</li>
+  <li><b>"New version waiting" badge:</b> On the Installed tab and in Update notifications, the market calculates the remaining cooldown from npm's publish timestamp and tells you roughly when the release becomes eligible.</li>
+  <li><b>Step-wise older release offer:</b> Suppose you are on <code>1.2.0</code>, version <code>1.4.0</code> was published 3 days ago, and <code>1.5.0</code> was published 2 hours ago. Instead of leaving you stuck on <code>1.2.0</code>, the market offers <b>Update to 1.4.0 first</b> — the newest release that already passes your cooldown policy.</li>
+  <li><b>Mirror lag transparency:</b> If your registry mirror has not published the release timestamp yet, the market says the time is estimated or pending rather than guessing a wrong countdown.</li>
+  <li><b>Transitive dependency blockers:</b> Sometimes a plugin itself is a week old, yet installing it fails because one of its <i>dependencies</i> published a patch release an hour ago. The market parses pnpm's refusal output and names the exact blocking dependency and its ready time.</li>
 </ul>
 
-<h2>dsh web and the desktop app behave differently</h2>
-<p>On <b>dsh web</b>, when pnpm refuses a too-young release during an update, the market retries once with the wait switched off for that single command, so the update goes through. On the <b>desktop app</b>, the plugin manager is the app's own and takes no such override, so the market holds the update until the release is old enough and tells you how long is left.</p>
+<h2>Why dsh web and the Desktop app behave differently</h2>
+<div class="tablewrap"><table>
+<tr><th>Environment</th><th>When you click Update on a young release</th><th>Why</th></tr>
+<tr><td><b>dsh web</b></td><td>On an explicit update, the market can retry once with the cooldown relaxed for that single command (when supported by your CLI).</td><td>On <code>dsh web</code>, the market invokes <code>dsh plugin</code> / pnpm directly under your explicit click.</td></tr>
+<tr><td><b>Official Desktop app</b></td><td>The update is held until the cooldown expires, and the card shows the remaining hours.</td><td>Desktop routes installs through its built-in <code>pluginManager</code>, which enforces the profile's <code>pnpm-workspace.yaml</code> strictly with no per-call bypass.</td></tr>
+</table></div>
+<p>During a fresh install (rather than an explicit pinned update), both modes respect your profile's cooldown by default: if pnpm picks a mature older release, the Tasks panel marks the row as installed with a quiet note naming the newer release that is still waiting.</p>
 
-<h2>Changing it</h2>
-<p>The setting lives in the profile directory, in <code>pnpm-workspace.yaml</code>:</p>
-<pre><code>minimumReleaseAge: 1440
+<h2>How to adjust or exempt one package</h2>
+<p>Your profile's cooldown policy lives in <code>pnpm-workspace.yaml</code> inside the active profile directory (for example <code>~/.dsh/profiles/web/pnpm-workspace.yaml</code>):</p>
+<pre><code>packages:
+  - .
+minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
-  - some-plugin@2.0.0</code></pre>
-<p>Raise the number to be stricter. To let one specific version through, list it under <code>minimumReleaseAgeExclude</code>; installing an exact version (<code>name@2.0.0</code>) on a profile that still uses the default adds that line for you. Setting the number to <code>0</code> for everything removes the protection for every plugin, so do it only for a one-off command you trust.</p>
+  - my-trusted-plugin@2.1.0</code></pre>
+<ul>
+  <li><b>Allow one specific release:</b> Add <code>&lt;package&gt;@&lt;version&gt;</code> under <code>minimumReleaseAgeExclude</code>. When you install an exact version, pnpm or the CLI often writes this exact entry automatically; <code>dsh-market</code> also cleans up obsolete exclude rows when you later update past or uninstall that package.</li>
+  <li><b>Tighten the policy:</b> Increase <code>minimumReleaseAge</code> (for example <code>4320</code> for 3 days) if you prefer extra caution on production machines.</li>
+  <li><b>Avoid setting <code>0</code> globally:</b> Setting <code>minimumReleaseAge: 0</code> disables the protection for every plugin and transitive dependency in the profile. Only bypass it for a specific trusted release when you know why you need it today.</li>
+</ul>
 
-<h2>"No matching version" is not always this</h2>
-<p>Mirrors sync later than the official npm registry. A release that exists upstream can be missing from your mirror for a while, and pnpm reports that as "no matching version". If the wait is not the cause, trying the official registry, or trying again later, is the fix.</p>
+<h2>"No matching version" is not always the cooldown</h2>
+<p>Regional mirrors such as <code>registry.npmmirror.com</code> sync asynchronously behind <code>registry.npmjs.org</code>. If a plugin author published 10 minutes ago, the mirror may return <code>ERR_PNPM_NO_MATCHING_VERSION</code> or HTTP 404 for the tarball even when cooldown is disabled. If the market's cooldown timer has already passed (or is off), switch your region to Global temporarily in market settings or wait a few minutes for the mirror to sync.</p>

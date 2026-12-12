@@ -1,19 +1,50 @@
 <div class="crumb"><a href="__GUIDES__">Guides</a></div>
 <h1>"The plugin market stopped running": what happened and what to do</h1>
-<p class="lede">The market page shows that it stopped, usually right after an install, update or uninstall. It is not a crash of your plugins. This page says what it is and the order to try things in.</p>
+<p class="lede">Right after installing, updating, or uninstalling a plugin, the market tab may show a banner saying it stopped running. Your plugins did not crash and your chat history is safe. This guide explains why it happens, what to do in order, and how to confirm whether your operation finished.</p>
 
-<h2>What happened</h2>
-<p>The market is itself a plugin. When DSH reloads its plugins, which it does around installs and updates, it can unload the market along with the rest. The page you are looking at is still on screen, but the part behind it that answers requests is gone for a moment. The page notices when its requests start returning "not found" and tells you so.</p>
+<h2>Why this happens</h2>
+<p><code>dsh-market</code> is itself a regular DSH plugin mounted inside the same Cordis runtime as every other plugin in your profile. When you install, update, or remove a package, two things happen on the host:</p>
+<ul>
+  <li>pnpm rewrites files inside <code>node_modules/</code> and updates <code>package.json</code>.</li>
+  <li>On DSH 0.2.1+, the host's profile HMR watcher detects the filesystem change and reloads affected loader entries — which can briefly unload and re-mount <code>dsh-market</code>'s HTTP routes.</li>
+</ul>
+<p>While the backend routes are unloading or restarting, the browser tab is still open on screen. When its next background status check hits an unloaded route and receives HTTP 404 or a connection reset, the page refuses to pretend everything is fine and shows the "stopped running" state instead.</p>
 
 <h2>What to do, in order</h2>
 <ol>
-  <li><b>Wait about a minute.</b> Recent versions ask the market for its status every few seconds and reconnect on their own as soon as it answers. The message turns back into the normal list.</li>
-  <li><b>If a Reconnect button appears,</b> the page has stopped trying after about ninety seconds. Press it.</li>
-  <li><b>If it still does not come back,</b> quit DSH completely and open it again. For the desktop app, quit from the app menu rather than only closing the window.</li>
+  <li><b>Wait 30–60 seconds first.</b> Modern versions of <code>dsh-market</code> poll the host automatically every few seconds and reconnect the moment the backend routes finish re-mounting. When it comes back, the banner disappears on its own and your catalog returns.</li>
+  <li><b>Click the Reconnect button if polling timed out.</b> After roughly 90 seconds, the page stops automatic polling to avoid hammering a dead server and shows a manual <b>Reconnect</b> button. Click it once after the host settles.</li>
+  <li><b>Reload the browser tab.</b> If the market itself was just updated to a newer version, the browser may still be running the old client JavaScript bundle while the server is already running the new one. A normal browser refresh (<code>Cmd+R</code> / <code>Ctrl+R</code>) loads the matching client bundle.</li>
+  <li><b>Restart DSH completely.</b> If the backend still does not answer, quit DSH cleanly and start it again:
+    <ul>
+      <li><b>Desktop app:</b> Quit from the application menu (<code>Cmd+Q</code> on macOS, or Exit from the system tray on Windows) rather than just closing the window.</li>
+      <li><b>dsh web:</b> Stop the process in your terminal (or restart your <code>systemd</code> / <code>launchd</code> / <code>pm2</code> service) and start it again.</li>
+    </ul>
+  </li>
 </ol>
 
-<h2>What about the thing you were doing</h2>
-<p>The operation may already have finished. The market could not report the result because it was unloaded when the answer was due. Once it is back, open <b>Installed</b> and look: the plugin is either there at the new version or it is not. Nothing is replayed automatically, so you will not get a second install you did not ask for.</p>
+<h2>Did my install or update actually finish?</h2>
+<p>Very often, yes. When the host reloads plugins at the tail end of an install or update, the package write already succeeded — only the HTTP response got cut off because the old market instance was disposed before it could send JSON back.</p>
+<p>Once the market reconnects:</p>
+<ul>
+  <li>Open the <b>Installed</b> tab and check the plugin's version number and activation status.</li>
+  <li>Open the <b>Tasks</b> panel (top-right menu → Tasks) to inspect any settled operation record or warning.</li>
+  <li><b>Nothing is automatically replayed:</b> <code>dsh-market</code> will never blindly re-run an interrupted install behind your back, so you will not get duplicate side effects. If the plugin is still on the old version, simply click Update or Install again.</li>
+</ul>
 
-<h2>If it keeps happening</h2>
-<p>Update the market to the latest version; recent releases fixed several causes of this. If it still happens, open an issue on the <a href="https://github.com/dsh-market/dsh-market/issues" rel="noopener">GitHub repository</a> and attach the exported log (the market has an Export log button at the top). The part of the log called "events this session" is the useful one.</p>
+<h2>Special cases that cause repeated disconnects</h2>
+<div class="tablewrap"><table>
+<tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr>
+<tr><td>Happens right after updating <code>dsh-market</code> itself</td><td>The browser still holds the pre-update client bundle after host HMR swapped the server</td><td>Refresh the page once; the new bundle loads immediately</td></tr>
+<tr><td>Never reconnects on a Linux server</td><td>A supervisor (systemd/pm2/Docker) restarted <code>dsh web</code> on a different port or stopped it on error</td><td>Check supervisor logs (<code>journalctl</code> / <code>pm2 logs</code>) and set <code>allowRestart: false</code></td></tr>
+<tr><td>Happens every time you install a specific plugin</td><td>The plugin broke the profile's startup graph or collided on a Cordis loader entry ID</td><td>Check the host terminal log; remove or disable the offending plugin via <code>dsh plugin remove &lt;name&gt;</code></td></tr>
+<tr><td>Only happens on Desktop after an update</td><td>Desktop is replaying its plugin set in the background; large profiles can take 10–20 seconds</td><td>Wait until the replay settles, then click Reconnect</td></tr>
+</table></div>
+
+<h2>When to file an issue (and what to attach)</h2>
+<p>First update <code>dsh-market</code> to the latest release — recent versions added in-process self-reload, safer route disposal during reloads, and automatic host-replay waiting. If the problem still reproduces on the current version, open an issue on <a href="https://github.com/dsh-market/dsh-market/issues" rel="noopener">GitHub</a> and attach:</p>
+<ul>
+  <li>The file from <b>Menu → Export log</b> (especially the <code>events this session</code> section; tokens are masked automatically).</li>
+  <li>Your DSH version (<code>dsh --version</code>) and whether you use Desktop or <code>dsh web</code>.</li>
+  <li>Which plugin you were installing or updating when the disconnect occurred.</li>
+</ul>

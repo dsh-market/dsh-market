@@ -1,0 +1,45 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>用 MCP 工具、技能包与自定义模型扩展 DeepSeek Harness</h1>
+<p class="lede">大多数人寻找 DSH 插件，都是为了这三件事之一：通过 MCP 接入外部工具、给智能体装配可复用的领域技能（Skills），或者接入其他 AI 模型与本地推理服务。本文讲清楚这三类扩展的区别和配置要点。</p>
+
+<h2>先分清三类扩展，别把简单需求做重</h2>
+<p>DeepSeek Harness 里的插件并不是同一层东西。按需选对层级，profile 会更轻、也更安全：</p>
+<div class="tablewrap"><table>
+<tr><th>扩展类型</th><th>解决什么问题</th><th>运行位置</th><th>常见权限特征</th></tr>
+<tr><td><b>技能包（Skills）</b></td><td>可复用的 Markdown 指令、检查清单与斜杠流程</td><td>按需加载进模型的技能目录</td><td>最轻——通常只读文件，无需 shell 或联网</td></tr>
+<tr><td><b>工具 / MCP 插件</b></td><td>赋予智能体动手能力（查库、控浏览器、Git、外部 API、MCP 服务）</td><td>宿主 Node.js 进程或本地/远端 MCP 服务</td><td>文件读写、执行命令或连接目标外部服务</td></tr>
+<tr><td><b>模型接入插件</b></td><td>接入更多模型后端（OpenAI 兼容网关、本机 Ollama / vLLM、多路由）</td><td>宿主模型服务（<code>ctx.llm</code>）</td><td>联网 + 读取 API 密钥（属于正常行为）</td></tr>
+</table></div>
+
+<h2>1. 技能包（Skills）：最轻量、最省 token 的扩展方式</h2>
+<p>DSH 里的 <b>Skill</b> 是一组命名好的流程说明，模型或用户在遇到对应场景时才按需加载——例如代码评审规范、SQL 变更检查清单、发版流程或文档排版模板。</p>
+<ul>
+  <li><b>为什么优先考虑技能包：</b>规范的技能包只向宿主的 <code>skills</code> 服务注册条目，不改页面槽位、不常驻后台进程，未触发时几乎不占上下文窗口。</li>
+  <li><b>安装前看一眼源码：</b>点进 GitHub 仓库确认指令内容是清晰可读的 Markdown。如果一个纯提示词技能包却要求执行 shell 命令或对外联网，值得提高警惕。</li>
+</ul>
+
+<h2>2. 工具插件与 MCP 桥接</h2>
+<p>当光靠文字指令不够、需要智能体真正查数据库、读网页、操作工单或调用外部接口时，就需要 <b>工具插件</b> 或 <b>MCP（Model Context Protocol）</b> 桥接。</p>
+<p>安装这类插件前，先核对三件实际的事：</p>
+<ol>
+  <li><b>本机环境依赖：</b>是否要求机器上已装好 Python、Docker、Chrome/Chromium 或特定命令行工具？如果在无界面的 Linux 服务器上跑 <code>dsh web</code>，提前确认依赖能跑通。</li>
+  <li><b>读写边界：</b>看清插件有没有区分只读查询与写入操作，以及执行危险修改前是否走 DSH 的审批确认。</li>
+  <li><b>构建脚本放行：</b>带原生绑定（如 SQLite、图像处理、无头驱动）的工具包常含 <code>postinstall</code> 脚本，pnpm 10+ 默认会先拦下。详见<a href="__GUIDE_pnpm-build-scripts-lockfile__">构建脚本拦截处理指南</a>。</li>
+</ol>
+<p>可以直接去<a href="/zh/categories/tools/">工具能力</a>和<a href="/zh/categories/workflow/">工作流与自动化</a>分类按下载量和实测结果挑选。</p>
+
+<h2>3. 接入自定义模型与本地显卡推理</h2>
+<p>除了 DSH 默认支持的模型设置，社区在<a href="/zh/categories/model/">模型接入</a>分类里提供了大量适配本机推理（Ollama、vLLM、LM Studio、llama.cpp）、企业中转网关和多账号路由的插件。</p>
+<ul>
+  <li><b>核对请求地址：</b>模型插件几乎必然带「会联网」与「会用密钥」标签，填入 API Key 前请确认它只向你配置的目标接口发请求。</li>
+  <li><b>密钥别写死进公开备份：</b>优先用 DSH 自带的密钥设置或环境变量，不要把明文密钥贴进待分享的 <code>cordis.patch.yml</code>。导出配置前可查看<a href="__GUIDE_backup-and-migrate__">备份与迁移指南</a>了解哪些字段不会被导出。</li>
+  <li><b>先跑一轮短测试：</b>装好模型插件并在 <b>设置 → 模型</b> 里选中后，先发一句短消息测试流式输出和工具调用是否正常，再投入长任务。</li>
+</ul>
+
+<h2>让智能体自己通过 <code>plugin_market</code> 检索插件</h2>
+<p>在 DSH 0.2.1 及以上版本中，你可以在 <b>插件 → 发现（Discover）→ 索引源（Index sources）</b> 添加官方 Format 1 索引地址：</p>
+<pre><code>https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json</code></pre>
+<p>配置完成后，官方发现页和内置的 <code>plugin_market</code> 工具就能直接检索与 <code>dsh-market</code> 同一套目录。同时，装了 <code>dsh-market</code> 后在聊天里输入 <code>/find-plugin</code>，就能让模型按你的描述挑出匹配插件并附上受目录校验保护的一键安装卡片。</p>
+
+<h2>保持扩展整洁的底线</h2>
+<p>记住「一个能力只留一个主力插件」：宿主升级后去「已安装」核对一次状态（见<a href="__GUIDE_plugin-states__">插件状态说明</a>），放行任何构建脚本前先花两分钟过一遍源码（见<a href="__GUIDE_plugin-security-audit__">安装前安全检查清单</a>）。</p>

@@ -1,0 +1,46 @@
+<div class="crumb"><a href="__GUIDES__">使用指南</a></div>
+<h1>DeepSeek Harness（DSH）插件怎么选：按角色整理的精简起步清单</h1>
+<p class="lede">目录里已经有一万多个社区插件，第一天一口气装几十个最容易把侧边栏挤乱、拖慢启动，甚至引起冲突。本文按常见使用角色整理一套克制、好维护的起步组合，并说明选插件最该看哪几个硬指标。</p>
+
+<h2>先记住一个原则：4 插件起步法</h2>
+<p>同一个 DSH profile 里的所有启用插件，都会挂载进同一个 Cordis 运行时。装太多功能重叠的界面或智能体插件，不仅会拖慢启动、增加 loader 条目 ID 冲突的概率，出问题时也很难判断是谁改了行为。最稳的做法是<b>先挑 3 到 5 个能立刻解决痛点的核心插件</b>，跑顺一天后再按需叠加。</p>
+
+<h2>点安装前先看这 4 个硬指标</h2>
+<p>不用靠猜，<code>dsh-market</code> 和本站<a href="__REPORT__">生态报告</a>已经把关键事实直接摆出来了：</p>
+<ol>
+  <li><b>真实宿主安装实测：</b>优先看是否通过干净 DSH 环境的真实安装测试（见<a href="__TESTED__">安装实测</a>），能直接验证包结构和入口文件没残缺。</li>
+  <li><b>宿主版本兼容：</b>留意卡片上的兼容性标签。DSH 会在启动时严格校验 <code>engines.dsh</code> 和 <code>@deepseek-ai/dsh-*</code> 范围，选适配当前版本的插件可以避开「装上却不加载」。</li>
+  <li><b>权限与功能匹配：</b>展开静态扫描标签，核对它的行为是否符合定位。详见<a href="__GUIDE_permission-labels__">插件页上的权限标签是什么意思</a>。</li>
+  <li><b>近期维护状态：</b>点开 GitHub 看最近一次提交和 Issue 反馈，尤其是 DSH 刚升到新次版本线（例如 0.2.x → 0.3.x）时。</li>
+</ol>
+
+<h2>按使用角色整理的起步组合</h2>
+<div class="tablewrap"><table>
+<tr><th>你的主要场景</th><th>优先逛的分类</th><th>建议先装</th><th>避免同时叠加</th></tr>
+<tr><td><b>编程开发与调试</b></td><td><a href="/zh/categories/dev/">开发与运行时</a>、<a href="/zh/categories/tools/">工具能力</a>、<a href="/zh/categories/memory/">记忆</a></td><td>1 个插件市场（<code>dsh-market</code>）、1 个 Git/Diff 助手、1 个项目记忆插件</td><td>多套互相抢占的 shell/沙盒覆写插件或重复的代码搜索工具</td></tr>
+<tr><td><b>资料研究与内容写作</b></td><td><a href="/zh/categories/memory/">记忆</a>、<a href="/zh/categories/session/">会话与消息</a>、<a href="/zh/categories/tools/">工具能力</a></td><td>1 个会话导出/全文检索、1 个网页阅读工具、1 个长期笔记记忆</td><td>会在普通写作里反复拉起子智能体的重型循环插件（浪费 token）</td></tr>
+<tr><td><b>多模型 / 本地推理用户</b></td><td><a href="/zh/categories/model/">模型接入</a>、<a href="/zh/categories/session/">会话与消息</a>、<a href="/zh/categories/ui/">界面增强</a></td><td>1 个 OpenAI 兼容或本地 Ollama/vLLM 接入插件、1 个用量/费用统计</td><td>同时启用两个覆写同一默认模型选择器的插件</td></tr>
+<tr><td><b>长任务与无人值守自动化</b></td><td><a href="/zh/categories/workflow/">工作流与自动化</a>、<a href="/zh/categories/tools/">工具能力</a></td><td>1 个消息通知桥接（飞书/企微/Telegram/Webhook）、1 个定时任务插件</td><td>未审阅的安装期脚本或未锁 commit 的浮动 GitHub 源</td></tr>
+<tr><td><b>清爽界面与视觉定制</b></td><td><a href="/zh/categories/theme/">主题外观</a>、<a href="/zh/categories/ui/">界面增强</a></td><td>1 套视觉主题（市场内互斥切换）、1 个侧边栏或布局辅助插件</td><td>叠加多个同时修改同一侧边栏槽位的 CSS/布局插件</td></tr>
+</table></div>
+
+<h2>第一层：底座（所有用户通用）</h2>
+<p>新环境先装一个可视化插件市场，省去手改 <code>cordis.patch.yml</code> 和在终端背包名的麻烦：</p>
+<pre><code>dsh plugin --profile web add dshmarket</code></pre>
+<p>重启后打开 <b>插件 → 插件市场</b>，就能直接获得版本兼容过滤、安装前权限摘要、主题一键互斥切换，以及整套配置备份与恢复。</p>
+
+<h2>第二层：一个痛点配一个插件</h2>
+<ul>
+  <li><b>跨会话记住上下文：</b>如果每次开新对话都要重新交代仓库结构和偏好，到<a href="/zh/categories/memory/">记忆</a>分类挑一个。先决定你偏好可直接手改的纯 Markdown 文件，还是本地 SQLite / 向量检索。</li>
+  <li><b>找回历史对话：</b>对话超过几十条后，去<a href="/zh/categories/session/">会话与消息</a>挑一个全文检索、分支管理或 Markdown 导出插件。</li>
+  <li><b>接入更多模型或本机显卡：</b>去<a href="/zh/categories/model/">模型接入</a>配 OpenAI 兼容中转或本机 Ollama / vLLM。这类插件出现「会联网 + 会用密钥」是完全正常的。</li>
+  <li><b>换一套顺眼的配色：</b>去<a href="/zh/categories/theme/">主题外观</a>挑主题。在 <code>dsh-market</code> 里主题是互斥切换的，装几套轮流试用也不会留下冲突样式。</li>
+</ul>
+
+<h2>第三层：长期保持 profile 干净的三个习惯</h2>
+<ol>
+  <li><b>善用已安装分组：</b>在「已安装」页按分类整理，把主题、模型和工具分开，排查问题一目了然。</li>
+  <li><b>怀疑出问题时先禁用再卸载：</b>先在市场里关掉开关验证现象是否消失，既能定位元凶，又不会白白删掉配置。</li>
+  <li><b>大升级前留一份快照：</b>升 DSH 新版本或试用实验性工作流插件前，先在市场里点一次备份导出。详见<a href="__GUIDE_backup-and-migrate__">备份、恢复与迁移你的 DSH 插件配置</a>。</li>
+</ol>
+<p>如果想按更细的场景对比筛选方法，继续看<a href="__GUIDE_choosing-plugins-by-workflow__">按使用场景选 DSH 插件</a>或实时<a href="__REPORT__">生态数据报告</a>。</p>

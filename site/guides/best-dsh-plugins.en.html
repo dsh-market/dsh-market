@@ -1,0 +1,47 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>Best DeepSeek Harness (DSH) plugins: a practical starter stack by role</h1>
+<p class="lede">With over ten thousand community packages in the catalog, installing too many plugins on day one is the fastest way to clutter your sidebar or slow down startup. This guide gives you a lean, battle-tested starter stack tailored to how you actually use DeepSeek Harness.</p>
+
+<h2>Start small: the 4-plugin rule</h2>
+<p>Every DSH profile loads all active bundle plugins into the same Cordis runtime. Installing twenty overlapping UI or agent-loop plugins increases boot time, raises the odds of two plugins registering the same loader entry ID, and makes it harder to tell which plugin changed a behavior. A reliable habit is to start with <b>three to five focused plugins</b> that solve real friction in your daily work, verify they run cleanly for a day, and only then add more.</p>
+
+<h2>How to evaluate any plugin before adding it</h2>
+<p>Before clicking Install, look at four concrete signals exposed directly inside <code>dsh-market</code> and on our <a href="__REPORT__">Ecosystem report</a>:</p>
+<ol>
+  <li><b>Real-host install test:</b> Check whether the plugin passed a clean install on a real DSH host (<a href="__TESTED__">Install tests</a>). A passing test confirms its <code>package.json</code>, bundle patch, and module entry actually load.</li>
+  <li><b>DSH version compatibility:</b> Look at the compatibility chip. DSH enforces semver ranges on <code>engines.dsh</code> and <code>@deepseek-ai/dsh-*</code> peer dependencies; picking a plugin built for your current release line avoids silent boot skips.</li>
+  <li><b>Permission fit:</b> Open the capability summary and confirm its calls match its job. See <a href="__GUIDE_permission-labels__">what the permission labels mean</a>.</li>
+  <li><b>Active maintenance:</b> Check the GitHub repository's recent commits and issue tracker — especially if DSH just moved to a new minor line (such as 0.2.x to 0.3.x).</li>
+</ol>
+
+<h2>Recommended starter stacks by workflow</h2>
+<div class="tablewrap"><table>
+<tr><th>Your primary role</th><th>Core categories to pick from</th><th>What to install first</th><th>What to avoid stacking</th></tr>
+<tr><td><b>Software engineering &amp; debugging</b></td><td><a href="/categories/dev/">Development &amp; Runtime</a>, <a href="/categories/tools/">Tools &amp; Capabilities</a>, <a href="/categories/memory/">Memory</a></td><td>1 plugin manager (<code>dsh-market</code>), 1 diff/git helper, 1 project memory plugin</td><td>Multiple competing shell/sandbox overrides or duplicate code-search tools</td></tr>
+<tr><td><b>Research, writing &amp; knowledge work</b></td><td><a href="/categories/memory/">Memory</a>, <a href="/categories/session/">Sessions &amp; Messages</a>, <a href="/categories/tools/">Tools &amp; Capabilities</a></td><td>1 transcript exporter/searcher, 1 web/browser reader, 1 long-term note memory</td><td>Heavy multi-agent loops that multiply token spend on simple writing tasks</td></tr>
+<tr><td><b>Multi-model power users</b></td><td><a href="/categories/model/">Models &amp; Providers</a>, <a href="/categories/session/">Sessions &amp; Messages</a>, <a href="/categories/ui/">UI Enhancements</a></td><td>1 OpenAI-compatible or local Ollama/vLLM connector, 1 token/cost tracker</td><td>Two plugins trying to override the same default model selector</td></tr>
+<tr><td><b>Long-running / unattended automation</b></td><td><a href="/categories/workflow/">Workflow &amp; Automation</a>, <a href="/categories/tools/">Tools &amp; Capabilities</a></td><td>1 notification bridge (Feishu/Slack/Telegram/webhook), 1 scheduler/pipeline</td><td>Unreviewed install-time scripts or unpinned floating GitHub specs</td></tr>
+<tr><td><b>Clean daily workspace &amp; visual polish</b></td><td><a href="/categories/theme/">Themes &amp; Appearance</a>, <a href="/categories/ui/">UI Enhancements</a></td><td>1 visual theme (switched mutually exclusively), 1 sidebar or layout helper</td><td>Stacking multiple CSS/layout mods that target the same sidebar slot</td></tr>
+</table></div>
+
+<h2>Layer 1: Foundation (every user)</h2>
+<p>Start every fresh profile with one visual manager so you do not have to hand-edit <code>cordis.patch.yml</code> or hunt for package names in a terminal:</p>
+<pre><code>dsh plugin --profile web add dshmarket</code></pre>
+<p>Once <code>dsh-market</code> is running inside <b>Plugins → Plugin Market</b>, you get one-click install, automatic compatibility filtering for your running DSH version, pre-install permission summaries, one-click theme switching, and full profile backups.</p>
+
+<h2>Layer 2: Pick one capability per pain point</h2>
+<ul>
+  <li><b>Cross-session continuity:</b> If you constantly re-explain repository layout, coding standards, or writing tone, pick one plugin from <a href="/categories/memory/">Memory</a>. Decide first whether you want plain Markdown files you can read and edit yourself, or a local SQLite/vector store.</li>
+  <li><b>Finding past answers:</b> Once you pass a few dozen conversations, browse <a href="/categories/session/">Sessions &amp; Messages</a> for full-text search, conversation branching, or clean Markdown/HTML export.</li>
+  <li><b>Extra AI models or local GPUs:</b> Browse <a href="/categories/model/">Models &amp; Providers</a> to wire OpenAI-compatible gateways, local Ollama/vLLM servers, or multi-account routing. Remember that network + key labels are normal here.</li>
+  <li><b>Visual comfort:</b> Pick one color scheme from <a href="/categories/theme/">Themes &amp; Appearance</a>. Because themes are mutually exclusive inside <code>dsh-market</code>, you can try several and switch with one click without leaving conflicting styles behind.</li>
+</ul>
+
+<h2>Layer 3: Keeping a healthy profile over time</h2>
+<p>Even great plugins accumulate clutter if you never prune:</p>
+<ol>
+  <li><b>Group your Installed tab:</b> Use the market's built-in category grouping so themes, models, and tools stay organized.</li>
+  <li><b>Disable before uninstalling when testing:</b> If a feature feels off, toggle the plugin off first. If the issue vanishes, you found the culprit without losing its settings.</li>
+  <li><b>Export a snapshot before big upgrades:</b> Before moving to a new DSH minor release or trying an experimental agent loop, save a one-click backup file. See <a href="__GUIDE_backup-and-migrate__">Back up, restore, and move your DSH plugins</a>.</li>
+</ol>
+<p>Need help narrowing down a specific niche? Read <a href="__GUIDE_choosing-plugins-by-workflow__">Choosing DeepSeek Harness plugins by workflow</a> or browse the live numbers in our <a href="__REPORT__">Ecosystem report</a>.</p>

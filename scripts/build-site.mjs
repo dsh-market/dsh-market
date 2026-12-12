@@ -121,18 +121,19 @@ const TESTED = loadTested()
 const categoryPath = (loc, id) => `${loc.urlPath}categories/${id}/`
 const CATEGORY_IDS = Object.keys(registry.categories ?? {}).filter((id) => plugins.filter((p) => p.category === id).length >= MIN_PER_CATEGORY)
 const CATEGORY_ID_SET = new Set(CATEGORY_IDS)
+// Flagship high-volume categories kept indexed with full editorial guides.
+// Remaining niche categories stay live (200 OK) for visitors with noindex, follow
+// and no ad script so the sitemap stays focused on original content rather than
+// templated outbound-link tables.
+const INDEXED_CATEGORY_IDS = new Set(['ui', 'tools', 'session', 'workflow', 'dev', 'model', 'memory', 'theme'])
 
 // ── landing-page catalog ────────────────────────────────────────────────────
-// The front door used to be a 1.4 KB marketing page while /browse/ carried the
-// whole index; 83% of visits landed on the thin one. This puts a real slice of
-// the catalog on it — categories, what people actually install, what shipped
-// recently — and leaves /browse/ as the complete flat index it already is.
-//
-// Only a slice: rendering all 1,700 entries here would just be a second copy
-// of /browse/ at half a megabyte.
-const POPULAR_N = 48
-const SHOTS_N = 12
-const FRESH_N = 24
+// Curated preview of the catalog alongside our original guides and reports,
+// keeping outbound card links balanced while /browse/ stays available as the
+// complete flat index.
+const POPULAR_N = 12
+const SHOTS_N = 6
+const FRESH_N = 12
 // Our own listing tops the download chart. Ranking ourselves first on our own
 // site reads as self-promotion rather than data, so it sits out both grids.
 const SELF_URL = 'https://github.com/dsh-market/dsh-market'
@@ -191,6 +192,13 @@ function homeCatalog(loc) {
       .map((c) => `<a href="${CATEGORY_ID_SET.has(c.id) ? categoryPath(loc, c.id) : `${loc.browsePath}#${c.id}`}">${esc(c.name)}<small>${c.n}</small></a>`)
       .join('')}</nav>`,
   ]
+  // Original guides, ecosystem report, and real-host install tests lead the page
+  // ahead of the curated catalog previews.
+  const ui = UI[loc.code]
+  out.push(homeSection('guides', ui.navGuides, ui.guidesLede, 'cards',
+    [...GUIDES.map((g) => `    <li class="pcard"><a class="pname" href="${guidePath(loc, g.slug)}">${esc(g[loc.code].title)}</a><p>${esc(g[loc.code].desc)}</p></li>`),
+      `    <li class="pcard"><a class="pname" href="${reportPath(loc)}">${esc(ui.reportTitle.replace(/ — dsh-market$/, ''))}</a><p>${esc(ui.reportDesc)}</p></li>`,
+      ...(TESTED ? [`    <li class="pcard"><a class="pname" href="${testedPath(loc)}">${esc(TESTED_UI[loc.code].h1)}</a><p>${esc(TESTED_UI[loc.code].desc)}</p></li>`] : [])]))
   // Every section is conditional on having rows. `downloads` and `screenshots`
   // are newer catalog fields, and a snapshot that predates either one (or a
   // catalog that stops publishing them) should drop the section rather than
@@ -201,12 +209,6 @@ function homeCatalog(loc) {
   // mix inside the grid above.
   if (shots.length) out.push(homeSection('shots', s.HOME_SHOTS, s.HOME_SHOTS_LEAD, 'shots', shots.map((p) => shotCard(p, loc))))
   if (fresh.length) out.push(homeSection('fresh', s.HOME_NEW, s.HOME_NEW_LEAD, 'cards', fresh.map((p) => textCard(p, loc))))
-  // The pages this site writes itself, as opposed to the catalog it indexes.
-  const ui = UI[loc.code]
-  out.push(homeSection('guides', ui.navGuides, ui.guidesLede, 'cards',
-    [...GUIDES.map((g) => `    <li class="pcard"><a class="pname" href="${guidePath(loc, g.slug)}">${esc(g[loc.code].title)}</a><p>${esc(g[loc.code].desc)}</p></li>`),
-      `    <li class="pcard"><a class="pname" href="${reportPath(loc)}">${esc(ui.reportTitle.replace(/ — dsh-market$/, ''))}</a><p>${esc(ui.reportDesc)}</p></li>`,
-      ...(TESTED ? [`    <li class="pcard"><a class="pname" href="${testedPath(loc)}">${esc(TESTED_UI[loc.code].h1)}</a><p>${esc(TESTED_UI[loc.code].desc)}</p></li>`] : [])]))
   out.push(`<p class="allmore"><a href="${loc.browsePath}">${esc(s.HOME_ALL.replace('{N}', num(plugins.length)))}</a></p>`)
   return out.join('\n')
 }
@@ -273,11 +275,16 @@ for (const loc of LOCALES) {
 // HTML, the way index and privacy are.
 for (const loc of LOCALES) {
   if (!fs.existsSync(loc.install)) { console.error(`${loc.install} is missing`); process.exit(1) }
+  const ui = UI[loc.code]
   const url = ORIGIN + loc.installPath
   let page = fs.readFileSync(loc.install, 'utf8')
     .replaceAll('__URL__', () => url)
     .replaceAll('__HREFLANGS__', () => hreflangs((l) => l.installPath))
     .replaceAll('__BROWSE__', () => loc.browsePath)
+    .replaceAll('__GUIDES__', () => guidesPath(loc))
+    .replaceAll('__REPORT__', () => reportPath(loc))
+    .replaceAll('__NAV_GUIDES__', () => esc(ui.navGuides))
+    .replaceAll('__NAV_REPORT__', () => esc(ui.navReport))
     .replaceAll('__HOME__', () => loc.urlPath)
     .replaceAll('__ABOUT__', () => loc.aboutPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
@@ -323,7 +330,7 @@ ${c.items.map((p) => `    <li><a href="${pluginPath(loc, p.slug)}"><span class="
 // The original-content pages (see scripts/site-content.mjs). Guides are
 // hand-written per locale; the report is computed from the catalog snapshot.
 
-function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article', extraLd = [] }) {
+function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article', extraLd = [], noindex = false, ads = true }) {
   const ui = UI[loc.code]
   const url = ORIGIN + urlPath
   const resolved = body
@@ -344,11 +351,13 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
     .replaceAll('__TITLE__', () => esc(title))
     .replaceAll('__DESC__', () => esc(desc))
     .replaceAll('__URL__', () => url)
+    .replaceAll('__ROBOTS__\n', () => (noindex ? '<meta name="robots" content="noindex, follow">\n' : ''))
     .replaceAll('__HREFLANGS__', () => hreflangs(pathFor))
     .replaceAll('__OG_IMAGE__', () => `${ORIGIN}/assets/demo-${loc.code}.png`)
     .replaceAll('__LD__', () => ld)
     .replaceAll('__HOME__', () => loc.urlPath)
     .replaceAll('__BROWSE__', () => loc.browsePath)
+    .replaceAll('__INSTALL__', () => loc.installPath)
     .replaceAll('__GUIDES__', () => guidesPath(loc))
     .replaceAll('__REPORT__', () => reportPath(loc))
     .replaceAll('__TESTED__', () => testedPath(loc))
@@ -357,7 +366,7 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
     .replaceAll('__ABOUT__', () => loc.aboutPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, pathFor))
-    .replaceAll(AD_HEAD_TOKEN, () => adHead())
+    .replaceAll(AD_HEAD_TOKEN, () => (ads && !noindex ? adHead() : ''))
     .replaceAll('__BODY__', () => resolved)
   write(urlPath, applyStrings(page, loc))
 }
@@ -393,6 +402,7 @@ for (const loc of LOCALES) {
   articlePage(loc, {
     title: ui.aboutTitle, desc: ui.aboutDesc, urlPath: loc.aboutPath, pathFor: (l) => l.aboutPath,
     type: 'AboutPage',
+    ads: false,
     body: fs.readFileSync(loc.about, 'utf8'),
   })
   for (const id of CATEGORY_IDS) {
@@ -400,8 +410,11 @@ for (const loc of LOCALES) {
     const name = catName(id, loc)
     const n = plugins.filter((p) => p.category === id).length
     const cUrl = ORIGIN + categoryPath(loc, id)
+    const indexed = INDEXED_CATEGORY_IDS.has(id)
     articlePage(loc, {
       title: cu.title(name), desc: cu.desc(name, n), urlPath: categoryPath(loc, id), pathFor: (l) => categoryPath(l, id), type: 'CollectionPage',
+      noindex: !indexed,
+      ads: indexed,
       body: categoryBody(loc, { id, plugins, registry, catName, esc, pluginPath, tested: TESTED, capNames: CAP_NAMES[loc.code] }),
       extraLd: [
         categoryItemListLd(loc, { id, plugins, catName, pluginPath, url: cUrl }),
@@ -426,25 +439,9 @@ for (const loc of LOCALES) {
 }
 
 // ── plugin redirects ────────────────────────────────────────────────────────
-// This site used to render its own copy of every plugin page: the same catalog
-// content as awesome-dsh-plugin.com, canonicalised to it. The result was 2,954
-// URLs parked as "alternate page with proper canonical" and 212 MB of
-// duplicated third-party text in the deploy — the profile of a mirror, not of
-// a market. The list owns the plugin pages; this site sends people there and
-// keeps the old /p/ URLs working, because posts and issues link to them.
-const redirectMaster = fs.readFileSync('site/plugin-redirect.html', 'utf8')
-for (const loc of LOCALES) {
-  for (const p of plugins) {
-    const target = pluginPath(loc, p.slug)
-    const page = redirectMaster
-      .replaceAll('__LANG__', () => loc.htmlLang)
-      .replaceAll('__TITLE__', () => esc(`${p.displayName} — ${loc.strings.REDIRECT_TITLE}`))
-      .replaceAll('__TARGET__', () => esc(target))
-      .replaceAll('__TARGET_JS__', () => ldSafe(JSON.stringify(target)))
-      .replaceAll('__LEAD__', () => esc(loc.strings.REDIRECT_LEAD))
-    write(`${loc.urlPath}p/${p.slug}/`, page)
-  }
-}
+// Legacy /p/* and /zh/p/* URLs are now served via Cloudflare HTTP 301 Redirect
+// Rules directly to https://awesome-dsh-plugin.com, so we no longer emit
+// 30,000+ HTTP-200 meta-refresh HTML stub files into docs/.
 
 // ── sitemap ─────────────────────────────────────────────────────────────────
 // lastmod is the date the underlying data last changed, not the date this file
@@ -461,11 +458,11 @@ const urlEntry = (pathFor, lastmod, freq) => LOCALES.map((l) => `  <url>
 ${alt(pathFor)}
   </url>`).join('\n')
 
-// Plugin URLs and /browse/ are absent on purpose. /p/ stubs are redirects and
-// /browse/ is a raw 15,000-link catalog dump, both carrying noindex — a sitemap
-// should list only the original content and editorial category pages this site
-// wants indexed.
+// Only original editorial guides, data reports, install docs, about/privacy,
+// and flagship categories belong in the sitemap. /browse/ and long-tail
+// categories carry noindex; /p/* redirects via HTTP 301 at Cloudflare.
 const updated = registry.updated ?? new Date().toISOString().slice(0, 10)
+const indexedCategories = CATEGORY_IDS.filter((id) => INDEXED_CATEGORY_IDS.has(id))
 fs.writeFileSync(`${OUT}/sitemap.xml`, `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urlEntry((l) => l.urlPath, updated, 'weekly')}
@@ -474,7 +471,7 @@ ${urlEntry(guidesPath, updated, 'monthly')}
 ${GUIDES.map((g) => urlEntry((l) => guidePath(l, g.slug), updated, 'monthly')).join('\n')}
 ${urlEntry(reportPath, updated, 'daily')}
 ${TESTED ? urlEntry(testedPath, updated, 'monthly') : ''}
-${CATEGORY_IDS.map((id) => urlEntry((l) => categoryPath(l, id), updated, 'weekly')).join('\n')}
+${indexedCategories.map((id) => urlEntry((l) => categoryPath(l, id), updated, 'weekly')).join('\n')}
 ${urlEntry((l) => l.aboutPath, updated, 'yearly')}
 ${urlEntry((l) => l.privacyPath, updated, 'yearly')}
 </urlset>
@@ -512,4 +509,4 @@ if (fs.existsSync(INDEX_FILE)) {
 // Real pages only: the stubs are redirects, not content, and counting them as
 // pages is how the deploy looked four times larger than it is.
 const pages = LOCALES.length * (5 + 2 + GUIDES.length + (TESTED ? 1 : 0) + CATEGORY_IDS.length) // index, browse, install, about, privacy, guides index, report, guides, tested, categories
-console.log(`site built: ${pages} pages, ${plugins.length} redirect stubs × ${LOCALES.length} locales`)
+console.log(`site built: ${pages} pages (${indexedCategories.length * LOCALES.length} indexed category pages, 0 redirect stubs — /p/* handled via Cloudflare 301)`)

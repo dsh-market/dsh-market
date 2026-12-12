@@ -1,24 +1,57 @@
 <div class="crumb"><a href="__GUIDES__">使用指南</a></div>
 <h1>桌面端还是 dsh web：你的插件装在哪里</h1>
-<p class="lede">DeepSeek Harness 有两种用法，各自有一份自己的插件列表。多数「装了却找不到」的问题，是看错了地方。</p>
+<p class="lede">DeepSeek Harness 有两种常见运行方式，各自维护一套独立的配置目录（profile）和插件列表。绝大多数「明明装上了、重启后却不见了」的问题，都是装进了其中一边，却在另一边查看。</p>
 
-<h2>两份互相独立的列表</h2>
-<p><b>dsh web</b> 跑在一台机器上，通常在终端里启动，再用浏览器打开。它的插件装在这台机器上的一个 <b>profile</b> 里，默认叫 <code>web</code>。<b>桌面端</b>是一个应用，有它自己的 profile。装在一边的插件，不会出现在另一边。</p>
-
-<h2>各自怎么安装</h2>
+<h2>两套完全独立的插件列表</h2>
+<p>DeepSeek Harness 把所有插件保存在 DSH 主目录下的 <b>profile</b> 文件夹里（macOS / Linux 默认在 <code>~/.dsh/profiles/&lt;名称&gt;/</code>，Windows 默认在 <code>%USERPROFILE%\.dsh\profiles\&lt;名称&gt;\</code>）。每个 profile 都有自己的 <code>package.json</code>、<code>pnpm-lock.yaml</code>、<code>node_modules/</code> 和 <code>cordis.patch.yml</code>。</p>
 <ul>
-  <li><b>dsh web：</b>在页面里用插件市场，或者在运行 dsh 的那台机器上执行 <code>dsh plugin --profile web add &lt;名字&gt;</code>。</li>
-  <li><b>桌面端：</b>应用自己安装插件。用<b>设置 → 插件</b>，或者用应用里的市场，它会把活交给应用自带的插件管理器。</li>
+  <li><b><code>dsh web</code></b> 在终端或后台服务里启动，通过浏览器打开。不加 <code>--profile</code> 参数时，默认使用名为 <code>web</code> 的 profile。</li>
+  <li><b>官方桌面客户端（Desktop）</b>自带运行环境，维护自己独立的 <code>desktop</code> profile。</li>
+</ul>
+<p>两者不共用 <code>package.json</code>，也不共用 <code>node_modules</code>。哪怕在同一台电脑上同时装了桌面端和命令行版，往 <code>web</code> 里装的插件不会出现在桌面端，往桌面端装的插件也不会出现在 <code>dsh web</code>。</p>
+
+<h2>两种运行方式的差异对照</h2>
+<div class="tablewrap"><table>
+<tr><th>行为</th><th>dsh web（命令行 / 浏览器）</th><th>官方桌面客户端（Desktop）</th></tr>
+<tr><td>默认 profile 名</td><td><code>web</code>（可用 <code>--profile</code> 指定其他名称）</td><td><code>desktop</code></td></tr>
+<tr><td>安装执行通道</td><td>由市场直接调用 <code>dsh plugin</code> / pnpm</td><td>由市场委托给桌面端内置的 <code>pluginManager</code></td></tr>
+<tr><td>能否用终端命令改配置</td><td>可以（<code>dsh plugin --profile web add ...</code>）</td><td>桌面端运行时终端会直接拒绝，避免锁文件损坏</td></tr>
+<tr><td>市场内一键重启</td><td>支持（受 systemd / launchd / pm2 托管时除外）</td><td>由桌面端窗口生命周期管理，需彻底退出再重开</td></tr>
+<tr><td>发布等待期放行</td><td>确认后市场可单次跳过等待期重试</td><td>由桌面端插件管理器强制执行，需等满等待期</td></tr>
+<tr><td>市场自我更新</td><td>更新后通过宿主 HMR 热替换生效</td><td>通过桌面端管理器更新并就地重载</td></tr>
+</table></div>
+
+<h2>各自正确的安装方式</h2>
+<h3>在 dsh web 里安装</h3>
+<ol>
+  <li>先安装一次市场：<code>dsh plugin --profile web add dshmarket</code>。</li>
+  <li>重启 <code>dsh web</code>，在左侧进入 <b>插件 → 插件市场</b> 页签（0.2.1 以前的旧宿主在 <b>设置 → 插件市场</b>）。</li>
+  <li>直接点「安装」。大多数插件支持热加载，装完即可用；少数含原生模块或改动宿主启动链的插件会提示重启一次。</li>
+</ol>
+<p>如果你同时维护多个 web profile（比如 <code>dsh web --profile work</code> 和 <code>dsh web --profile test</code>），需要在每个想使用可视化市场的 profile 里各装一次 <code>dshmarket</code>。市场会自动识别当前启动它的 profile，不会误改别的配置。</p>
+
+<h3>在官方桌面端里安装</h3>
+<ol>
+  <li>打开桌面端，点左侧栏的 <b>插件</b>。</li>
+  <li>先在官方插件页装好 <code>dshmarket</code>，之后即可在插件页的 <b>插件市场</b> 页签里逛目录、一键装卸。</li>
+  <li>市场里的安装、更新与卸载都会转交给桌面端自带的插件管理器，确保锁文件和 <code>dsh.profile.bundles</code> 保持一致。</li>
+</ol>
+<p>不要在桌面端开着的时候去终端敲 <code>dsh plugin --profile desktop add ...</code>——CLI 会按名字直接拒绝操作，避免两个进程同时改写同一个 <code>node_modules</code>。</p>
+
+<h2>如果 dsh web 跑在远程服务器、Docker 或 WSL 里</h2>
+<p>当你用笔记本浏览器打开远程服务器、Docker 容器或 WSL2 里运行的 <code>dsh web</code> 时，插件必须装在<b>运行 dsh 的那台机器</b>上，而不是开浏览器的电脑上。网页里的市场前端会直接请求远端服务接口，所以点安装改的就是远端服务器的 profile。</p>
+<p>远程部署最常见的两个坑：</p>
+<ul>
+  <li><b>进程守护冲突：</b>如果 <code>dsh web</code> 由 <code>systemd</code>、<code>launchd</code>、<code>pm2</code> 或 Docker 重启策略托管，记得把市场的 <code>allowRestart</code> 设为 <code>false</code>，让守护进程负责重启，避免市场再拉起一个影子进程抢端口。</li>
+  <li><b>同机多实例：</b>如果同一台机器开了多个端口，先核对浏览器地址栏端口，再点市场顶部「导出日志」确认当前管理的 profile 路径。</li>
 </ul>
 
-<h2>如果 dsh web 跑在服务器上</h2>
-<p>插件要装在那台服务器上，不是装在你打开浏览器的这台电脑上。你看到的市场页面是服务器提供的，它管理的是服务器上的 profile。</p>
+<h2>在桌面端与 dsh web 之间同步插件</h2>
+<p>想把一边的插件整套搬到另一边，不用手动重装：在原环境的 <b>插件市场 → 备份与恢复</b> 里导出备份文件，切到另一个环境导入即可。恢复前会自动预览并校验兼容性，遇到不兼容当前宿主版本的插件会提前提示。详细步骤见<a href="__GUIDE_backup-and-migrate__">备份、恢复与迁移你的 DSH 插件配置</a>。</p>
 
-<h2>为什么两边的表现略有不同</h2>
-<ul>
-  <li>桌面端的插件管理器有自己的规则。比如，有会话正在用某个插件时，它不让移除；它也不能原地更新市场自己，因为那会把正在做更新的代码一起卸掉。</li>
-  <li>dsh web 上，市场自己运行 pnpm，所以被拒绝的步骤可以重试。见<a href="__GUIDE_release-age-wait__">发布等待期</a>。</li>
-</ul>
-
-<h2>确认装到了哪里</h2>
-<p>在你预期的那一边打开插件列表。找不到，就去另一边看看；如果你在不止一台机器上跑 dsh web，也要确认你打开的是你以为的那一台。</p>
+<h2>找不到已装插件时的三步排查</h2>
+<ol>
+  <li>确认刚才是不是装进了 <code>web</code>，现在却在桌面端里找（或反过来）。</li>
+  <li>切到「已安装」页看状态：显示「重启后生效」或「已禁用」说明插件已在硬盘上，只是还没启用。详见<a href="__GUIDE_plugin-states__">「已安装，未生效」是什么意思</a>。</li>
+  <li>检查启动命令是否带了自定义 <code>--profile</code> 参数，或设置了自定义 <code>DSH_HOME</code> 环境变量。</li>
+</ol>

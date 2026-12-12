@@ -1,22 +1,54 @@
 <div class="crumb"><a href="__GUIDES__">Guides</a></div>
 <h1>"Installed, not in effect": what each plugin state means</h1>
-<p class="lede">The Installed tab shows a short status next to every plugin. Most of the time it says it is working. This page explains the others, and what to do about each.</p>
+<p class="lede">The Installed tab shows a status badge beside every package in your profile. Most of the time it says "In effect", but DSH profiles also contain libraries, preset-loaded packages, restart-only native plugins, and disabled entries. Here is what every status means and what to do next.</p>
 
-<h2>The states</h2>
+<h2>Quick reference table</h2>
+<div class="tablewrap"><table>
+<tr><th>Status badge</th><th>Is it broken?</th><th>What to do</th></tr>
+<tr><td><b>In effect</b></td><td>No</td><td>Nothing — the plugin is mounted and running in this session.</td></tr>
+<tr><td><b>Takes effect after a restart</b></td><td>No</td><td>Restart <code>dsh web</code> or quit and reopen the Desktop app once.</td></tr>
+<tr><td><b>Loaded by your configuration</b></td><td>No</td><td>Nothing — an Agent preset or custom patch mounts it per session.</td></tr>
+<tr><td><b>Dependency library</b></td><td>No</td><td>Nothing — it is a shared library required by another plugin, not a standalone feature.</td></tr>
+<tr><td><b>Disabled</b></td><td>No</td><td>Flip its switch back on whenever you want it active again.</td></tr>
+<tr><td><b>Not compatible with this dsh</b></td><td>Host version mismatch</td><td>Upgrade DSH or switch to a plugin version that supports your current host.</td></tr>
+<tr><td><b>Installed, not in effect</b></td><td>Usually missing bundle row</td><td>Check whether it is switched off, missing from <code>dsh.profile.bundles</code>, or not a DSH bundle.</td></tr>
+<tr><td><b>Failed verification</b></td><td>Yes (incomplete files)</td><td>Reinstall from the market, or approve blocked build scripts if prompted.</td></tr>
+<tr><td><b>Did not load at startup</b></td><td>Yes (runtime error)</td><td>Disable it temporarily and inspect the host log for the exact startup error.</td></tr>
+</table></div>
+
+<h2>Detailed breakdown of every state</h2>
+
 <h3>In effect</h3>
-<p>The plugin is loaded in the running DSH. Nothing to do.</p>
-<h3>Installed, takes effect after a restart</h3>
-<p>The files are in the profile, but the running DSH loaded its plugins before they arrived. Restart dsh web or the desktop app. Many plugins avoid this by loading on the fly, which is why some installs need no restart and others do.</p>
-<h3>Installed, not compatible with this dsh</h3>
-<p>The plugin declares a DSH version range and yours is outside it. The market checks this before it installs, and shows the range it found. Update DSH, or look for a plugin release that supports your version; the market can suggest the newest compatible release for an update.</p>
-<h3>Installed, not in effect</h3>
-<p>The package is on disk, but nothing loads it. The common reasons are that it is a <b>library</b> another plugin depends on (shown as "dependency library"), or that it is a plain dependency that declares nothing for DSH to load. A package that an Agent preset in your own configuration mounts shows "loaded by your configuration" instead, because presets load per session rather than at startup.</p>
-<p>If you expected it to do something, check that it is a plugin and not just a library, and whether it is switched off in the profile.</p>
-<h3>Installed, failed verification</h3>
-<p>The files are there, but the package is incomplete or has no loadable entry, often because an install was interrupted or a build step did not run. Reinstalling from the market usually fixes it.</p>
-<h3>Did not load at startup</h3>
-<p>DSH tried to load it and it failed. The host log names the error. A plugin that fails this way can be switched off from the market while you look into it.</p>
-<h3>Disabled</h3>
-<p>You, or another manager, switched it off. It stays installed and can be switched on again.</p>
+<p>The plugin's files are on disk, its bundle row is active, and at least one live Cordis fiber is running inside the current host process (either loaded at boot or hot-mounted by the market). No action needed.</p>
 
-<div class="callout"><p><b>Why the market does not just say "broken".</b> Several of these states are normal. A library is supposed to have no behaviour of its own, and a preset-loaded package is working although nothing in the startup list shows it. Where the market cannot tell which case you are in, it says what it knows rather than claiming a fault.</p></div>
+<h3>Installed, takes effect after a restart</h3>
+<p>The package installed cleanly, but the running host could not hot-mount it into the live process. Common reasons include:</p>
+<ul>
+  <li>The plugin ships a native C++/Rust addon (<code>.node</code>) or hooks into startup-only host services.</li>
+  <li>The plugin modifies client UI bundles that require the web app's boot graph to recompose.</li>
+  <li>The plugin was updated in place while an older copy of its ESM modules was already cached in Node.js memory.</li>
+</ul>
+<p>Restart <code>dsh web</code> (or fully quit and reopen the Desktop app). After restart, the badge switches to <b>In effect</b>.</p>
+
+<h3>Installed, not compatible with this dsh</h3>
+<p>DSH's boot loader (<code>evaluatePluginCompatibility</code> in <code>@deepseek-ai/dsh-app-boot</code>) checks every bundle's <code>engines.dsh</code> or <code>@deepseek-ai/dsh-*</code> peer dependency range against the running DSH version and skips any bundle outside the range. Restarting will not make an incompatible plugin load.</p>
+<p>You have two clean options: upgrade your DSH host to a version inside the plugin's range, or use the market's update dialog to install the newest older release that explicitly supports your current DSH version.</p>
+
+<h3>Installed, not in effect</h3>
+<p>The package is declared in your profile's <code>package.json</code> and present in <code>node_modules/</code>, yet the host loader has no active entry for it. Check three things in order:</p>
+<ol>
+  <li><b>Is it a shared library?</b> Packages without a <code>dsh.bundle.patch</code> or DSH plugin export are shown as <b>Dependency library</b>; they exist to be imported by other plugins.</li>
+  <li><b>Is it loaded by a preset?</b> Packages mounted only inside a specific Agent preset show <b>Loaded by your configuration</b> because they start on demand per session rather than globally at boot.</li>
+  <li><b>Did its <code>dsh.profile.bundles</code> row disappear?</b> If a plugin used to work and suddenly reads "not in effect" after an update or uninstall of another plugin, check your profile's <code>package.json</code> under <code>dsh.profile.bundles</code>. Re-adding the package name there (or uninstalling and reinstalling it) restores startup loading.</li>
+</ol>
+
+<h3>Installed, failed verification</h3>
+<p>The package directory exists, but its declared <code>main</code> / <code>exports</code> entry file is missing or its client bundle failed syntax verification. This typically happens when a GitHub-hosted plugin expects a TypeScript build step that pnpm's default <code>allowBuilds</code> policy blocked, or when a network hiccup truncated an install. Reinstalling from the market (and approving its build script if prompted) normally resolves it. See <a href="__GUIDE_pnpm-build-scripts-lockfile__">fixing build-script errors</a>.</p>
+
+<h3>Did not load at startup</h3>
+<p>DSH attempted to mount the plugin at boot, and the plugin threw an exception during module evaluation or <code>apply(ctx)</code> — for example a missing named export after a major DSH update, or a malformed user config block in <code>cordis.patch.yml</code>. Toggle the plugin off in the market to keep your profile healthy while checking the host terminal log or exporting a diagnostic log.</p>
+
+<h3>Disabled</h3>
+<p>You (or DSH's own Plugins page) switched this plugin off. Its files remain installed so re-enabling is instant without hitting the network.</p>
+
+<div class="callout"><p><b>Why the market avoids a blanket "broken" label.</b> Libraries, preset-scoped plugins, and restart-pending installs all look "unloaded" to a naive check. Reporting the specific reason lets you tell a harmless normal state apart from a real failure that needs action.</p></div>
