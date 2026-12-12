@@ -14300,7 +14300,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						return;
 					}
 					if (body.cancelled === true) {
-						setRecords((list) => drop(list, recordId));
+						if (lostRows.length > 0) {
+							setRecords((list) => patch(list, recordId, {
+								state: "warned",
+								reason: t("installBundleRowsLostNote").replace("{0}", lostRows.join(", "))
+							}));
+							setOperationsOpen(true);
+						} else setRecords((list) => drop(list, recordId));
 						refreshInstalled();
 						if (body.partial === true) setInstallError(t("partialNote"));
 						return;
@@ -15032,8 +15038,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						setOperationsOpen(true);
 						return;
 					}
+					const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row) => String(row)).filter((row) => row !== "") : [];
 					if (body.cancelled === true) {
-						setRecords((list) => drop(list, updateRecordId));
+						if (lostRows.length > 0) {
+							setRecords((list) => patch(list, updateRecordId, {
+								state: "warned",
+								reason: t("bundleRowsLostNote").replace("{0}", lostRows.join(", "))
+							}));
+							setOperationsOpen(true);
+						} else setRecords((list) => drop(list, updateRecordId));
 						refreshInstalled();
 						if (body.partial === true) setInstallError(t("partialNote"));
 						return;
@@ -15072,7 +15085,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					}
 					if (status === 200 && body.ok) {
 						const unverified = body.versionUnverified !== null && typeof body.versionUnverified === "object" ? body.versionUnverified : null;
-						const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row) => String(row)).filter((row) => row !== "") : [];
 						const successNotes = [lostRows.length > 0 ? t("bundleRowsLostNote").replace("{0}", lostRows.join(", ")) : null, unverified === null ? null : typeof unverified.installed === "string" && unverified.installed !== "" ? t("versionUnverifiedNote").replace("{0}", unverified.installed) : t("versionUnverifiedNoteUnknown")].filter((note) => note !== null);
 						setRecords((list) => patch(list, updateRecordId, successNotes.length === 0 ? { state: "done" } : {
 							state: "warned",
@@ -15761,7 +15773,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						else clearPendingRefresh(name);
 						refreshInstalled();
 					} else {
-						if (lostRows.length > 0 && body.reconciled === true) {
+						if (lostRows.length > 0 && (body.reconciled === true || body.cancelled === true)) {
 							setRecords((list) => patch(list, uninstallRecordId, {
 								state: "warned",
 								reason: t("uninstallBundleRowsLostNote").replace("{0}", lostRows.join(", "))

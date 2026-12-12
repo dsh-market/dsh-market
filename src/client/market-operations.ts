@@ -321,8 +321,17 @@ export function useMarketOperations(c: MarketOperationsIn) {
           setOperationsOpen(true)
           return
         }
+        const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row: unknown) => String(row)).filter((row: string) => row !== '') : []
         if (body.cancelled === true) {
-          setRecords(list => drop(list, updateRecordId))
+          if (lostRows.length > 0) {
+            setRecords(list => patchRecord(list, updateRecordId, {
+              state: 'warned',
+              reason: t('bundleRowsLostNote').replace('{0}', lostRows.join(', ')),
+            }))
+            setOperationsOpen(true)
+          } else {
+            setRecords(list => drop(list, updateRecordId))
+          }
           refreshInstalled()
           if (body.partial === true) setInstallError(t('partialNote'))
           return
@@ -382,7 +391,6 @@ export function useMarketOperations(c: MarketOperationsIn) {
           // success and the first sign of trouble was a plugin missing after
           // the next start. Said on the row, not as a failure banner: the
           // update did land, and every plugin still works this session.
-          const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row: unknown) => String(row)).filter((row: string) => row !== '') : []
           const successNotes = [
             lostRows.length > 0 ? t('bundleRowsLostNote').replace('{0}', lostRows.join(', ')) : null,
             unverified === null
@@ -1098,7 +1106,7 @@ export function useMarketOperations(c: MarketOperationsIn) {
           } else clearPendingRefresh(name)
           refreshInstalled()
         } else {
-          if (lostRows.length > 0 && body.reconciled === true) {
+          if (lostRows.length > 0 && (body.reconciled === true || body.cancelled === true)) {
             setRecords(list => patchRecord(list, uninstallRecordId, {
               state: 'warned',
               reason: t('uninstallBundleRowsLostNote').replace('{0}', lostRows.join(', ')),

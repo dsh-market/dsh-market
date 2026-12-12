@@ -441,6 +441,58 @@ describe('an update that drops rows it never targeted (#1384)', () => {
     const note = await screen.findByText(new RegExp(en.uninstallBundleRowsLostNote.split('{0}')[0]!.trim()))
     expect(note.textContent).toContain('dsh-manual')
   })
+
+  it('names bystanders dropped when an update is cancelled (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/updates': { updates: { 'dsh-loop': {
+        kind: 'npm', current: '1.0.0', latest: '1.2.0', updateAvailable: true,
+      } } },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' } },
+      '/dsh-market/update': { ok: false, cancelled: true, partial: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    fireEvent.click(await screen.findByRole('button', { name: `${en.update} v1.2.0` }))
+    const note = await screen.findByText(new RegExp(en.bundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(await screen.findByText(en.partialNote)).toBeTruthy()
+  })
+
+  it('names bystanders dropped when an install is cancelled (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-manual': '0.21.1' } },
+      '/dsh-market/install': { ok: false, cancelled: true, partial: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    let card: HTMLElement | null = screen.getByText('dsh-loop')
+    while (card !== null && within(card).queryAllByRole('button', { name: en.install }).length === 0) {
+      card = card.parentElement
+    }
+    fireEvent.click(within(card!).getAllByRole('button', { name: en.install })[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: en.confirmInstall }))
+    const note = await screen.findByText(new RegExp(en.installBundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(await screen.findByText(en.partialNote)).toBeTruthy()
+  })
+
+  it('names bystanders dropped when an uninstall is cancelled (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' } },
+      '/dsh-market/uninstall': { ok: false, cancelled: true, partial: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    await screen.findByText('dsh-loop')
+    await openRowMenu('dsh-loop')
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.uninstall }))
+    await screen.findByText(re(en.uninstallConfirmDesc))
+    fireEvent.click(screen.getByRole('button', { name: en.uninstall }))
+    const note = await screen.findByText(new RegExp(en.uninstallBundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(await screen.findByText(en.partialNote)).toBeTruthy()
+  })
 })
 
 describe('/find-plugin installation source (#1290)', () => {
