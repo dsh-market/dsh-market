@@ -1118,7 +1118,7 @@ export async function checkUpdates(
         result[name] = {
           kind: 'github', version, current, latest,
           updateAvailable: byVersion ?? (current !== null && latest !== null && current !== latest),
-          ...(latest === null && byVersion === null ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
+          ...(byVersion === null && (latest === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
           ...(byVersion === false && current !== null && latest !== null && current !== latest
             ? { unreleasedCommit: latest } : {}),
         }
@@ -1145,7 +1145,7 @@ export async function checkUpdates(
         result[name] = {
           kind: 'github', version, current, latest,
           updateAvailable: byVersion ?? (current !== null && latest !== null && current !== latest),
-          ...(latest === null && byVersion === null ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
+          ...(byVersion === null && (latest === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
           ...(byVersion === false && current !== null && latest !== null && current !== latest
             ? { unreleasedCommit: latest } : {}),
         }

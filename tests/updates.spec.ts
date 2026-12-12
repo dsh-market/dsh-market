@@ -557,11 +557,18 @@ describe('checkUpdates — github pins', () => {
     expect(result.themer).toMatchObject({ current: OLD, latest: HEAD, updateAvailable: true })
   })
 
-  it('claims no update when the pin is unknown — an unknown is not a difference', async () => {
-    // No lockfile entry: `current` is null. Reporting an update here would
-    // offer a reinstall the user cannot evaluate.
+  it('claims no update and marks checkFailed when neither version nor pin can be compared (#1396)', async () => {
+    // No lockfile entry (`current` is null) and no readable remote version
+    // (`byVersion` is null): reporting an update would offer an unverifiable
+    // reinstall, while omitting `checkFailed` would falsely render "Up to date".
     const result = await checkUpdates('web', true, profileWith('github:owner/themer', null))
-    expect(result.themer).toMatchObject({ current: null, latest: HEAD, updateAvailable: false })
+    expect(result.themer).toMatchObject({
+      current: null,
+      latest: HEAD,
+      updateAvailable: false,
+      checkFailed: true,
+      checkError: 'unavailable',
+    })
   })
 
   it('claims no update when the API answers without a usable sha', async () => {
