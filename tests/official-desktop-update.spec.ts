@@ -712,6 +712,57 @@ describe('every way the in-place update can fail says what happened and what to 
     }
   })
 
+  it('a removal the host calls failed after pnpm already dropped the plugin is a missing plugin, not untouched', async () => {
+    // Seen on dsh 0.3.0-rc.1 with a hoisted profile: pnpm removed the
+    // dependency, pruned a nested dependency another bundle still imported,
+    // and the host's reload then failed — `the host answered at step
+    // remove/remove: failed (operation-error) — ... did not activate ...
+    // Cannot find module '.../axios/node_modules/https-proxy-agent/...'`.
+    // The market called that untouched and settled the record, so nothing put
+    // the plugin back on the next start.
+    const dir = profile()
+    const service = host({
+      update: vi.fn(async () => {
+        // What pnpm left behind: neither declared nor on disk.
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }))
+        rmSync(join(dir, 'node_modules', 'example'), { recursive: true, force: true })
+        return updated({
+          step: 'remove',
+          result: {
+            application: 'failed',
+            changed: false,
+            stage: 'remove',
+            target: 'example',
+            error: { code: 'operation-error', diagnostic: 'dsh: warning: 1 entry did not activate' },
+          },
+        })
+      }),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      expect(result.exitCode).not.toBe(0)
+      expect(result.repairOnRestart).toBe(true)
+      expect(result.wroteNothing).toBe(false)
+      expect(result.stderr).toContain('这个插件现在是缺的')
+      expect(service.installBundle).not.toHaveBeenCalled()
+      expect(journalOf(dir).list()).toMatchObject([{ name: 'example', to: '1.0.0', spec: 'example@1.0.0' }])
+      expect(exportLogs({})).toContain('no longer installed and declared')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('a removal that failed and left the plugin installed stays untouched, with no repair record', async () => {
+    const { result, dir } = await failWith(updated({
+      step: 'remove',
+      result: failed({ stage: 'remove', error: { code: 'operation-error' } }),
+    }))
+    expect(result.repairOnRestart).toBeUndefined()
+    expect(result.wroteNothing).toBe(true)
+    expect(journalOf(dir).list()).toEqual([])
+  })
+
   it('a call that throws before it changed anything is not left as a pending update', async () => {
     const dir = profile()
     const service = host({ update: vi.fn(async () => { throw Object.assign(new Error('unavailable'), { code: 'PLUGIN_MANAGER_UNAVAILABLE' }) }) })

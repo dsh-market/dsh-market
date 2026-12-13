@@ -612,6 +612,20 @@ function diagnosticNote(error: unknown): string {
 }
 
 /**
+ * Whether the build the update started from is still installed AND declared
+ * (in `dependencies` and, for a bundle, `dsh.profile.bundles`). A version in
+ * `node_modules` alone is not enough (#928 / #949).
+ */
+function stillComposed(context: UpdateContext, plan: InPlaceUpdate): boolean {
+  return readInstalledVersion(context.profile, plan.name, context.profileDirectory) === plan.from
+    && isPackageComposed(context.profile, context.profileDirectory, plan.name)
+}
+
+function missingNote(from: string): string {
+  return `旧版本也没能装回，这个插件现在是缺的。重新打开 DSH 后市场会自动装回 ${from}；也可以现在从「设置 → 插件」重新安装它。 / The old version could not be put back either, so the plugin is missing right now. Reopen DSH and the market will reinstall ${from}, or reinstall it from Settings → Plugins now.`
+}
+
+/**
  * Update one bundle with the host's `updateBundle`: one call that checks the
  * target, swaps the versions and, when the new one does not install, puts the
  * old one back by itself.
@@ -717,7 +731,20 @@ async function updateInPlace(
     return { ...asManaged(last), untouched: true }
   }
   if (outcome.step === 'remove') {
-    // The removal itself failed or was cancelled, so nothing was unloaded.
+    // A failed removal usually means nothing was unloaded — but not always.
+    // pnpm can drop the dependency from the profile and then fail while the
+    // host reloads the bundles that are left (a bystander that shared a
+    // hoisted dependency fails to import), and the host reports that as a
+    // failed `remove`. The disk, not the step name, says whether the old build
+    // is still there (#928 / #1354): if it is gone, keep the record, aimed at
+    // the old version, exactly as a failed restore does.
+    if (context !== undefined && !stillComposed(context, plan)) {
+      if (record !== undefined) {
+        context.journal.begin({ profile: context.profile, name: plan.name, from: plan.from, to: plan.from, spec: `${plan.name}@${plan.from}` })
+      }
+      logEvent('warn', 'update-in-place', `${plan.name}: the host's removal failed, but ${plan.from} is no longer installed and declared; kept for repair on the next start`)
+      return { ...asManaged(last), repairOnRestart: true, note: missingNote(plan.from) }
+    }
     settle()
     if (last.application === 'failed' && managementCode(last.error) === 'bundle-in-use' && restartPending()) {
       return { ...asManaged(last), needsRestart: true, untouched: true }
@@ -746,8 +773,7 @@ async function updateInPlace(
     // its repair record is cleared.
     if (outcome.restore.stage === 'enable'
       && context !== undefined
-      && readInstalledVersion(context.profile, plan.name, context.profileDirectory) === plan.from
-      && isPackageComposed(context.profile, context.profileDirectory, plan.name)) {
+      && stillComposed(context, plan)) {
       settle()
       return {
         ...asManaged(last),
@@ -765,7 +791,7 @@ async function updateInPlace(
     return {
       ...asManaged(last),
       repairOnRestart: true,
-      note: `旧版本也没能装回，这个插件现在是缺的。重新打开 DSH 后市场会自动装回 ${plan.from}；也可以现在从「设置 → 插件」重新安装它。 / The old version could not be put back either, so the plugin is missing right now. Reopen DSH and the market will reinstall ${plan.from}, or reinstall it from Settings → Plugins now.`,
+      note: missingNote(plan.from),
     }
   }
   // No restore ran: a host without HMR installs over the running version and
