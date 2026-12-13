@@ -30,6 +30,7 @@
 
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { parsePatchFile, parsePatchText } from './check.ts'
 import { readUserPatchState } from './patch.ts'
 import { createProfileSnapshot, DEFAULT_MAX_SNAPSHOTS, type SnapshotCaptureResult } from './snapshot.ts'
 
@@ -57,30 +58,79 @@ export interface HostRecoveryView {
   /** The live patch's file name, for the wording. */
   patchName: string
   currentBytes: number
+  /** Integer epoch ms of the live patch's mtime (0 when missing/unreadable), for persistent dismissal (#1401). */
+  currentMtimeMs: number
   currentRowIds: string[]
   /** Newest first, and only backups that carry rows — a stub is not a restore point. */
   backups: HostRecoveryBackup[]
   /** Row ids the newest backup carries and the live patch no longer does. */
   lostRowIds: string[]
   /**
-   * True only for the wipe shape: a backup with rows exists, the live patch is
-   * the smaller file, and rows it used to have are gone. Everything the UI
-   * says hangs off this, so it stays conservative.
+   * True only for the wipe shape: the live patch is an empty shell (missing,
+   * comment-only, or an empty YAML array `[]`) and a `.bak-<epoch ms>` sibling
+   * still holds rows that are now gone (#1401). Note that `sanitizeProfile`'s
+   * default `[]` stub with its 3-line header comment is 217 bytes, so a real
+   * wipe of a small 1-3 entry patch can be larger in bytes than the backup —
+   * emptiness of the live patch, not byte size, is the unambiguous wipe signal.
    */
   offerRestore: boolean
 }
 
-/** Row ids a patch file declares, in any of the three shapes the market writes. */
+/** Row ids a patch file declares — toggle/insert rows and config-only entries (#1401). */
 function patchRowIds(patchPath: string): string[] {
   const state = readUserPatchState(patchPath)
-  return [...new Set([...state.inserts, ...state.disables, ...state.forced])]
+  const ids = new Set<string>([...state.inserts, ...state.disables, ...state.forced])
+  const parsed = parsePatchFile(patchPath)
+  if (parsed !== null) {
+    for (const entry of parsed) {
+      if (entry === null || typeof entry !== 'object') continue
+      const record = entry as Record<string, unknown>
+      if (typeof record.id === 'string' && record.id.trim() !== '') ids.add(record.id.trim())
+      if (Array.isArray(record.insert)) {
+        for (const item of record.insert) {
+          if (item !== null && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string') {
+            const insertedId = ((item as Record<string, unknown>).id as string).trim()
+            if (insertedId !== '') ids.add(insertedId)
+          }
+        }
+      }
+    }
+  }
+  return [...ids]
 }
 
-function sizeOf(path: string): number {
+/**
+ * Whether the live patch is the empty shell `sanitizeProfile` leaves behind
+ * (missing after a crash between rename and stub write, blank/comment-only,
+ * or an empty YAML list `[]`).
+ *
+ * Any live patch that carries real entries — including a normal config-only
+ * patch with no `disabled:` or `insert:` rows (#1401) — or non-comment content
+ * that does not parse as an empty list is NOT an empty shell.
+ */
+function isEmptyPatchShell(patchPath: string): boolean {
+  if (!existsSync(patchPath)) return true
+  let text: string
   try {
-    return statSync(path).size
+    text = readFileSync(patchPath, 'utf8')
   } catch {
-    return 0
+    return false
+  }
+  const hasCode = text.split(/\r?\n/u).some(line => {
+    const trimmed = line.trim()
+    return trimmed !== '' && !trimmed.startsWith('#')
+  })
+  if (!hasCode) return true
+  const parsed = parsePatchText(text)
+  return parsed !== null && parsed.length === 0
+}
+
+function statInfoOf(path: string): { bytes: number; mtimeMs: number } {
+  try {
+    const info = statSync(path)
+    return { bytes: info.size, mtimeMs: Math.trunc(info.mtimeMs) }
+  } catch {
+    return { bytes: 0, mtimeMs: 0 }
   }
 }
 
@@ -91,8 +141,9 @@ function sizeOf(path: string): number {
 export function readHostRecoveryView(patchPath: string): HostRecoveryView {
   const patchName = basename(patchPath)
   const directory = dirname(patchPath)
-  const currentBytes = sizeOf(patchPath)
+  const { bytes: currentBytes, mtimeMs: currentMtimeMs } = statInfoOf(patchPath)
   const currentRowIds = patchRowIds(patchPath)
+  const liveIsEmptyShell = isEmptyPatchShell(patchPath)
 
   let names: string[] = []
   try {
@@ -108,7 +159,7 @@ export function readHostRecoveryView(patchPath: string): HostRecoveryView {
     // A file with no rows holds no configuration; listing it as a restore
     // point would only invite the user to restore nothing.
     if (rowIds.length === 0) continue
-    backups.push({ name, stamp: Number(match[2]), bytes: sizeOf(path), rowIds })
+    backups.push({ name, stamp: Number(match[2]), bytes: statInfoOf(path).bytes, rowIds })
   }
   backups.sort((left, right) => (right.stamp ?? 0) - (left.stamp ?? 0))
 
@@ -119,10 +170,11 @@ export function readHostRecoveryView(patchPath: string): HostRecoveryView {
   return {
     patchName,
     currentBytes,
+    currentMtimeMs,
     currentRowIds,
     backups,
     lostRowIds,
-    offerRestore: newest !== undefined && lostRowIds.length > 0 && currentBytes < newest.bytes,
+    offerRestore: liveIsEmptyShell && newest !== undefined && lostRowIds.length > 0,
   }
 }
 

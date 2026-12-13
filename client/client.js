@@ -20013,6 +20013,19 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* confirmation here would be asking the user to judge something they cannot
 		* see — the two patches side by side.
 		*/
+		const DISMISS_STORAGE_KEY = "dshm-host-recovery-dismissed";
+		function dismissTokenOf(view) {
+			const newest = view.backups[0];
+			if (newest === void 0) return null;
+			return `${newest.name}:${view.currentMtimeMs}`;
+		}
+		function readDismissedToken() {
+			try {
+				return localStorage.getItem(DISMISS_STORAGE_KEY);
+			} catch {
+				return null;
+			}
+		}
 		function hostRecoveryOf(value) {
 			if (value === null || typeof value !== "object") return null;
 			const view = value;
@@ -20032,6 +20045,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return {
 				patchName: typeof view.patchName === "string" ? view.patchName : "cordis.patch.yml",
 				currentBytes: typeof view.currentBytes === "number" ? view.currentBytes : 0,
+				currentMtimeMs: typeof view.currentMtimeMs === "number" ? view.currentMtimeMs : 0,
 				backups,
 				lostRowIds: view.lostRowIds.filter((id) => typeof id === "string"),
 				offerRestore: view.offerRestore
@@ -20049,20 +20063,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const [busy, setBusy] = (0, react.useState)(false);
 			const [done, setDone] = (0, react.useState)(null);
 			const [error, setError] = (0, react.useState)(null);
-			const [dismissed, setDismissed] = (0, react.useState)(false);
-			(0, react.useEffect)(() => {
-				try {
-					setDismissed(sessionStorage.getItem("dshm-host-recovery-dismissed") === String(bootId ?? ""));
-				} catch {}
-			}, [bootId]);
+			const [dismissedToken, setDismissedToken] = (0, react.useState)(readDismissedToken);
+			const token = view === null ? null : dismissTokenOf(view);
 			const dismiss = (0, react.useCallback)(() => {
-				setDismissed(true);
+				if (token === null) return;
+				setDismissedToken(token);
 				try {
-					sessionStorage.setItem("dshm-host-recovery-dismissed", String(bootId ?? ""));
+					localStorage.setItem(DISMISS_STORAGE_KEY, token);
 				} catch {}
-			}, [bootId]);
+			}, [token]);
 			(0, react.useEffect)(() => {
 				let live = true;
+				setDismissedToken(readDismissedToken());
 				fetch(api("/dsh-market/host-recovery"), { cache: "no-store" }).then((res) => res.json()).then((body) => {
 					if (live) setView(hostRecoveryOf(body));
 				}).catch(() => {});
@@ -20087,7 +20099,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					else setError(body?.error ?? "");
 				}).catch(() => setError("network")).finally(() => setBusy(false));
 			}, [busy, view]);
-			if (dismissed) return null;
 			if (done !== null) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: Market_module_css_default.banner,
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -20101,6 +20112,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				})]
 			});
 			if (view === null || !view.offerRestore) return null;
+			if (token !== null && dismissedToken === token) return null;
 			const newest = view.backups[0];
 			const when = newest?.stamp != null ? new Date(newest.stamp).toLocaleString() : "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {

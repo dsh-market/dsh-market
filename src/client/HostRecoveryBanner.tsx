@@ -25,9 +25,26 @@ import type { Translate } from './market-data.ts'
 export interface HostRecoveryView {
   patchName: string
   currentBytes: number
+  currentMtimeMs: number
   backups: { name: string; stamp: number | null; bytes: number; rowIds: string[] }[]
   lostRowIds: string[]
   offerRestore: boolean
+}
+
+const DISMISS_STORAGE_KEY = 'dshm-host-recovery-dismissed'
+
+function dismissTokenOf(view: HostRecoveryView): string | null {
+  const newest = view.backups[0]
+  if (newest === undefined) return null
+  return `${newest.name}:${view.currentMtimeMs}`
+}
+
+function readDismissedToken(): string | null {
+  try {
+    return localStorage.getItem(DISMISS_STORAGE_KEY)
+  } catch {
+    return null
+  }
 }
 
 export function hostRecoveryOf(value: unknown): HostRecoveryView | null {
@@ -49,6 +66,7 @@ export function hostRecoveryOf(value: unknown): HostRecoveryView | null {
   return {
     patchName: typeof view.patchName === 'string' ? view.patchName : 'cordis.patch.yml',
     currentBytes: typeof view.currentBytes === 'number' ? view.currentBytes : 0,
+    currentMtimeMs: typeof view.currentMtimeMs === 'number' ? view.currentMtimeMs : 0,
     backups,
     lostRowIds: view.lostRowIds.filter((id): id is string => typeof id === 'string'),
     offerRestore: view.offerRestore,
@@ -64,7 +82,7 @@ export function formatBytes(bytes: number): string {
 
 interface HostRecoveryBannerProps {
   t: Translate
-  /** The running host; a new boot is a new question, so a dismissal is per boot. */
+  /** The running host; used to refresh recovery state on reconnect/restart. */
   bootId: string | null
 }
 
@@ -74,20 +92,21 @@ export function HostRecoveryBanner(props: HostRecoveryBannerProps): ReactElement
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Per boot, like the restart notice: dismissal is not destruction (the
-  // backup stays where it is), but re-asking every single boot about a choice
-  // already made is the nagging this project's own rules warn about.
-  const [dismissed, setDismissed] = useState(false)
-  useEffect(() => {
-    try { setDismissed(sessionStorage.getItem('dshm-host-recovery-dismissed') === String(bootId ?? '')) } catch { /* storage unavailable */ }
-  }, [bootId])
+  // Persistent dismissal keyed by newest backup name + live patch mtime (#1401):
+  // once the user dismisses a recovery offer, restarts must not nag them again
+  // for the same backup, while a subsequent wipe (new backup name or mtime)
+  // produces a different token and surfaces normally.
+  const [dismissedToken, setDismissedToken] = useState<string | null>(readDismissedToken)
+  const token = view === null ? null : dismissTokenOf(view)
   const dismiss = useCallback(() => {
-    setDismissed(true)
-    try { sessionStorage.setItem('dshm-host-recovery-dismissed', String(bootId ?? '')) } catch { /* storage unavailable */ }
-  }, [bootId])
+    if (token === null) return
+    setDismissedToken(token)
+    try { localStorage.setItem(DISMISS_STORAGE_KEY, token) } catch { /* storage unavailable */ }
+  }, [token])
 
   useEffect(() => {
     let live = true
+    setDismissedToken(readDismissedToken())
     fetch(api('/dsh-market/host-recovery'), { cache: 'no-store' })
       .then(res => res.json())
       .then(body => { if (live) setView(hostRecoveryOf(body)) })
@@ -114,7 +133,6 @@ export function HostRecoveryBanner(props: HostRecoveryBannerProps): ReactElement
       .finally(() => setBusy(false))
   }, [busy, view])
 
-  if (dismissed) return null
   if (done !== null) {
     return (
       <div className={css.banner}>
@@ -124,6 +142,7 @@ export function HostRecoveryBanner(props: HostRecoveryBannerProps): ReactElement
     )
   }
   if (view === null || !view.offerRestore) return null
+  if (token !== null && dismissedToken === token) return null
 
   const newest = view.backups[0]
   const when = newest?.stamp != null ? new Date(newest.stamp).toLocaleString() : ''

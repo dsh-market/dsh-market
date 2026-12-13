@@ -33,6 +33,7 @@ const tpl = (key: string): string => TEMPLATES[key] ?? key
 const VIEW = {
   patchName: 'cordis.patch.yml',
   currentBytes: 18,
+  currentMtimeMs: 1_792_065_600_000,
   backups: [{ name: 'cordis.patch.yml.bak-1792065596554', stamp: 1_792_065_596_554, bytes: 22_679, rowIds: ['llm-pi-ai', 'llm-deepseek'] }],
   lostRowIds: ['llm-pi-ai', 'llm-deepseek'],
   offerRestore: true,
@@ -42,6 +43,8 @@ let calls: Array<{ url: string; method: string; body: unknown }> = []
 let respond: (url: string) => { ok: boolean; body: unknown }
 
 beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
   calls = []
   respond = url => (url.includes('/host-recovery/restore')
     ? { ok: true, body: { ok: true, restored: { name: VIEW.backups[0].name, bytes: 22_679, rows: 2 } } }
@@ -119,15 +122,39 @@ describe('HostRecoveryBanner', () => {
     await waitFor(() => expect(screen.getByText(/refused to write without a snapshot/)).toBeTruthy())
   })
 
-  it('stays dismissed for this boot only', async () => {
-    const { unmount } = render(h(HostRecoveryBanner, { t, bootId: 'boot-1' }))
+  it('stays dismissed across restarts for the same backup and reappears for a newer wipe (#1401)', async () => {
+    const first = render(h(HostRecoveryBanner, { t, bootId: 'boot-1' }))
     await waitFor(() => expect(screen.getByText('hostRecoveryTitle')).toBeTruthy())
     fireEvent.click(screen.getByText('dismiss'))
     expect(screen.queryByText('hostRecoveryTitle')).toBeNull()
-    unmount()
-    // A new boot asks again: the backup is still there, and the loss is still
-    // there, unless the user restored it.
-    render(h(HostRecoveryBanner, { t, bootId: 'boot-2' }))
+    first.unmount()
+
+    // Restarting the host with the same backup and live patch mtime must keep
+    // the banner dismissed instead of nagging on every boot.
+    const second = render(h(HostRecoveryBanner, { t, bootId: 'boot-2' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(screen.queryByText('hostRecoveryTitle')).toBeNull()
+    second.unmount()
+
+    // A subsequent wipe produces a newer backup name and surfaces again.
+    respond = () => ({
+      ok: true,
+      body: {
+        ...VIEW,
+        currentMtimeMs: VIEW.currentMtimeMs + 60_000,
+        backups: [{ ...VIEW.backups[0], name: 'cordis.patch.yml.bak-1792065699999', stamp: 1_792_065_699_999 }],
+      },
+    })
+    const third = render(h(HostRecoveryBanner, { t, bootId: 'boot-3' }))
+    await waitFor(() => expect(screen.getByText('hostRecoveryTitle')).toBeTruthy())
+    third.unmount()
+
+    // Even if the backup name is unchanged, a new live patch mtime surfaces again.
+    respond = () => ({
+      ok: true,
+      body: { ...VIEW, currentMtimeMs: VIEW.currentMtimeMs + 120_000 },
+    })
+    render(h(HostRecoveryBanner, { t, bootId: 'boot-4' }))
     await waitFor(() => expect(screen.getByText('hostRecoveryTitle')).toBeTruthy())
   })
 })

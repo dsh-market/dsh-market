@@ -116,7 +116,95 @@ describe('readHostRecoveryView', () => {
 
   it('survives a profile the market cannot read', () => {
     const view = readHostRecoveryView(join(tmpdir(), 'dsh-market-no-such-profile', 'cordis.patch.yml'))
-    expect(view).toMatchObject({ offerRestore: false, backups: [], currentBytes: 0 })
+    expect(view).toMatchObject({ offerRestore: false, backups: [], currentBytes: 0, currentMtimeMs: 0 })
+  })
+
+  it('does not false-alarm on a normal config-only patch beside a larger older backup (#1401)', () => {
+    const liveConfigOnly = [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    provider: deepseek',
+      '- id: agent-default-model',
+      '  config:',
+      '    model: deepseek-chat',
+      '- id: sandbox',
+      '  config:',
+      '    enabled: true',
+      '',
+    ].join('\n')
+    const olderLargerBackup = `${liveConfigOnly}- id: opencode2dsh\n  disabled: true\n`
+    const dir = profile({ patch: liveConfigOnly, backup: olderLargerBackup })
+    const view = readHostRecoveryView(patchPathOf(dir))
+    expect(view.currentBytes).toBeLessThan(view.backups[0].bytes)
+    expect(view.currentRowIds).toEqual(['llm-pi-ai', 'agent-default-model', 'sandbox'])
+    expect(view.lostRowIds).toEqual(['opencode2dsh'])
+    expect(view.offerRestore).toBe(false)
+    expect(view.currentMtimeMs).toBeGreaterThan(0)
+  })
+
+  it('does not false-alarm when a non-empty patch merely removed one toggle row (#1401)', () => {
+    const live = '- id: alpha\n  disabled: true\n'
+    const backup = '- id: alpha\n  disabled: true\n- id: beta\n  disabled: true\n'
+    const dir = profile({ patch: live, backup })
+    const view = readHostRecoveryView(patchPathOf(dir))
+    expect(view.lostRowIds).toEqual(['beta'])
+    expect(view.offerRestore).toBe(false)
+  })
+
+  it('offers restore when the live patch is sanitizeProfile’s empty [] stub (#1401)', () => {
+    const emptyListStub = [
+      '# Your patch layer for this dsh profile, applied after every bundle layer:',
+      '# a top-level YAML array of loader patch entries (id-targeted config',
+      '# overrides, disables, and insert lists; `!!js` expressions allowed).',
+      '[]',
+      '',
+    ].join('\n')
+    const backup = [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    provider: deepseek',
+      '    endpoint: https://api.deepseek.com/v1',
+      '- id: agent-default-model',
+      '  config:',
+      '    model: deepseek-chat',
+      '    temperature: 0.2',
+      '- id: opencode2dsh',
+      '  disabled: true',
+      '',
+    ].join('\n')
+    const dir = profile({ patch: emptyListStub, backup })
+    const view = readHostRecoveryView(patchPathOf(dir))
+    expect(view.currentRowIds).toEqual([])
+    expect(view.offerRestore).toBe(true)
+    expect(view.lostRowIds).toEqual(['opencode2dsh', 'llm-pi-ai', 'agent-default-model'])
+  })
+
+  it('offers restore for a config-only backup wiped to an empty [] stub (#1401)', () => {
+    const emptyListStub = '[]\n'
+    const configOnlyBackup = [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    provider: deepseek',
+      '- id: agent-default-model',
+      '  config:',
+      '    model: deepseek-chat',
+      '',
+    ].join('\n')
+    const dir = profile({ patch: emptyListStub, backup: configOnlyBackup })
+    const view = readHostRecoveryView(patchPathOf(dir))
+    expect(view.offerRestore).toBe(true)
+    expect(view.lostRowIds).toEqual(['llm-pi-ai', 'agent-default-model'])
+  })
+
+  it('offers restore when the live patch is missing beside a backup, and ignores non-list content (#1401)', () => {
+    const missingDir = profile({ patch: null })
+    const missingView = readHostRecoveryView(patchPathOf(missingDir))
+    expect(missingView.offerRestore).toBe(true)
+    expect(missingView.currentMtimeMs).toBe(0)
+
+    const nonListDir = profile({ patch: 'not_a_list: true\n' })
+    const nonListView = readHostRecoveryView(patchPathOf(nonListDir))
+    expect(nonListView.offerRestore).toBe(false)
   })
 })
 
