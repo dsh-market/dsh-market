@@ -572,6 +572,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateNow: "立即更新",
 			updateFail: "更新失败",
 			upToDate: "已是最新",
+			updateCheckFailedTag: "无法检测更新",
 			updateHeldTag: "新版等待中",
 			updateHeldTarget: "最新版 {0} 刚发布，还要约 {1} 小时。先更新到 {2}。",
 			updateHeldTargetUnknown: "最新版 {0} 的发布时间暂不确定，还需等待。先更新到 {2}。",
@@ -1626,6 +1627,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateNow: "Update now",
 			updateFail: "Update failed",
 			upToDate: "Up to date",
+			updateCheckFailedTag: "Can’t check updates",
 			updateHeldTag: "new version waiting",
 			updateHeldTarget: "Latest {0} was just released; about {1} hours to wait. Update to {2} for now.",
 			updateHeldTargetUnknown: "The release time of latest {0} is unknown, so it still needs to wait. Update to {2} for now.",
@@ -2680,6 +2682,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateNow: "今すぐ更新",
 			updateFail: "更新に失敗しました",
 			upToDate: "最新です",
+			updateCheckFailedTag: "更新確認不可",
 			updateHeldTag: "新しいバージョンは保留中",
 			updateHeldTarget: "最新版 {0} は公開されたばかりで、あと約 {1} 時間待つ必要があります。まずは {2} に更新してください。",
 			updateHeldTargetUnknown: "最新版 {0} の公開時刻が不明なため、まだ待つ必要があります。まずは {2} に更新してください。",
@@ -23997,7 +24000,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 													disabled: updatingName !== null || removingName !== null || busyUrl !== null,
 													onClick: () => doUpdate(name, false, false, status.newerPrerelease),
 													children: t("install")
-												})] }) : updateCheck.failed === null || updateCheck.failed.has(name) ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												})] }) : updateCheck.failed === null || updateCheck.failed.size > 0 && updateCheck.failed.size >= Object.keys(updateCheck.updates).length ? null : updateCheck.failed.has(name) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: Market_module_css_default.metaTag,
+													title: t("updateCheckFailed"),
+													children: t("updateCheckFailedTag")
+												}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 													className: Market_module_css_default.metaTag,
 													title: t("upToDate"),
 													children: t("upToDate")

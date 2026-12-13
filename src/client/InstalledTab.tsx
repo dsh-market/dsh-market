@@ -957,9 +957,12 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                                         >{t('install')}</Button>
                                       </>
                                     )
-                                  : updateCheck.failed === null || updateCheck.failed.has(name)
+                                  : updateCheck.failed === null
+                                    || (updateCheck.failed.size > 0 && updateCheck.failed.size >= Object.keys(updateCheck.updates).length)
                                     ? null
-                                    : <span className={css.metaTag} title={t('upToDate')}>{t('upToDate')}</span>}
+                                    : updateCheck.failed.has(name)
+                                      ? <span className={css.metaTag} title={t('updateCheckFailed')}>{t('updateCheckFailedTag')}</span>
+                                      : <span className={css.metaTag} title={t('upToDate')}>{t('upToDate')}</span>}
                     {removingName === name && <span className={css.metaTag}>{t('uninstalling')}</span>}
                     </span>
                     </span>

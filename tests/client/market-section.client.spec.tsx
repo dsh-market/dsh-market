@@ -1733,6 +1733,7 @@ describe('MarketSection (jsdom)', () => {
     await openInstalled()
     expect(await screen.findByRole('button', { name: 'Update all (1)' })).toBeTruthy()
     expect(screen.queryByText('Could not check for updates')).toBeNull()
+    expect(screen.getByText(en.updateCheckFailedTag)).toBeTruthy()
   })
 
   it('keeps an unknown saved update pending and restores it only once after retry (#1200)', async () => {
