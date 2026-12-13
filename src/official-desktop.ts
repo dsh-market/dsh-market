@@ -25,7 +25,7 @@ import {
   type RepairReport,
 } from './pending-updates.ts'
 import { githubRefOfTarget, githubShortcut, NPM_NAME_RE } from './sources.ts'
-import { profileDir, readInstalledManifest, readInstalledVersion, readProfileManifestSnapshot } from './profile.ts'
+import { profileDir, readInstalledManifest, readInstalledVersion, readManifestDeps, readProfileManifestSnapshot } from './profile.ts'
 import { withIdleProfileAsync } from './pending-checkout-links.ts'
 import { defaultHostRuntimeFacts, hostPeerGate } from './verify.ts'
 import { activeRegion, DEFAULT_NPM_REGISTRY, routesFor } from './regions.ts'
@@ -621,6 +621,20 @@ function stillComposed(context: UpdateContext, plan: InPlaceUpdate): boolean {
     && isPackageComposed(context.profile, context.profileDirectory, plan.name)
 }
 
+/**
+ * Whether the build the update started from is still on disk AND declared in
+ * `dependencies` — `stillComposed` without the `dsh.profile.bundles` row.
+ * The desktop host's `removeBundle` writes that row out before it checks
+ * `bundle-in-use` (#935) and before `pnpm remove` runs (#1323), so a removal
+ * that fails at either point leaves the package installed with only the row
+ * gone, and the update route puts the row back right after. A missing row is
+ * not a missing plugin there; a missing build or dependency is (#1397).
+ */
+function stillInstalledAndDeclared(context: UpdateContext, plan: InPlaceUpdate): boolean {
+  return readInstalledVersion(context.profile, plan.name, context.profileDirectory) === plan.from
+    && Object.hasOwn(readManifestDeps(context.profile, context.profileDirectory), plan.name)
+}
+
 function missingNote(from: string): string {
   return `旧版本也没能装回，这个插件现在是缺的。重新打开 DSH 后市场会自动装回 ${from}；也可以现在从「设置 → 插件」重新安装它。 / The old version could not be put back either, so the plugin is missing right now. Reopen DSH and the market will reinstall ${from}, or reinstall it from Settings → Plugins now.`
 }
@@ -737,8 +751,11 @@ async function updateInPlace(
     // hoisted dependency fails to import), and the host reports that as a
     // failed `remove`. The disk, not the step name, says whether the old build
     // is still there (#928 / #1354): if it is gone, keep the record, aimed at
-    // the old version, exactly as a failed restore does.
-    if (context !== undefined && !stillComposed(context, plan)) {
+    // the old version, exactly as a failed restore does. Only the build and
+    // the dependency count here, not the bundle row: the host drops that row
+    // first, so a `bundle-in-use` refusal or a failed `pnpm remove` leaves it
+    // missing on a package that never left (#935 / #1323).
+    if (context !== undefined && !stillInstalledAndDeclared(context, plan)) {
       if (record !== undefined) {
         context.journal.begin({ profile: context.profile, name: plan.name, from: plan.from, to: plan.from, spec: `${plan.name}@${plan.from}` })
       }

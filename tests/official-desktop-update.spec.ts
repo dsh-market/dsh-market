@@ -763,6 +763,62 @@ describe('every way the in-place update can fail says what happened and what to 
     expect(journalOf(dir).list()).toEqual([])
   })
 
+  // The desktop host's removeBundle writes the `dsh.profile.bundles` row out
+  // before it checks `bundle-in-use` (#935) and before `pnpm remove` runs
+  // (#1323). Either failure leaves the package installed and declared with
+  // only that row gone — not the missing plugin of #1397.
+  const dropBundleRow = (dir: string) =>
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { example: '1.0.0' }, dsh: { profile: { bundles: [] } } }))
+
+  it('a bundle-in-use refusal after the host dropped only the bundle row still asks for a restart, with no repair record', async () => {
+    const dir = profile()
+    const service = host()
+    service.updateBundle
+      .mockResolvedValueOnce(updated({ result: { application: 'restart-required', changed: true, stage: 'enable', target: 'example', packageResult: { exitCode: 0, output: 'done' } } }))
+      .mockImplementationOnce(async () => {
+        dropBundleRow(dir)
+        return updated({ step: 'remove', result: { application: 'failed', changed: false, stage: 'remove', target: 'example', error: { code: 'bundle-in-use' } } })
+      })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      await runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      const second = await runtime.runPlugin('desktop', ['add', 'example@3.0.0'])
+      expect(second.needsRestart).toBe(true)
+      expect(second.wroteNothing).toBe(true)
+      expect(second.repairOnRestart).toBeUndefined()
+      expect(second.stderr).toContain('重启后再点')
+      expect(second.stderr).not.toContain('这个插件现在是缺的')
+      expect(journalOf(dir).list()).toEqual([])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('a pnpm remove that failed after the host dropped only the bundle row stays untouched and keeps its reason', async () => {
+    const dir = profile()
+    const service = host({
+      update: vi.fn(async () => {
+        dropBundleRow(dir)
+        return updated({
+          step: 'remove',
+          result: failed({ stage: 'remove', error: { code: 'operation-error', diagnostic: 'ERR_PNPM_FETCH_FAIL could not reach the registry' } }),
+        })
+      }),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      expect(result.exitCode).not.toBe(0)
+      expect(result.repairOnRestart).toBeUndefined()
+      expect(result.wroteNothing).toBe(true)
+      expect(result.stderr).toContain('ERR_PNPM_FETCH_FAIL')
+      expect(result.stderr).not.toContain('这个插件现在是缺的')
+      expect(journalOf(dir).list()).toEqual([])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('a call that throws before it changed anything is not left as a pending update', async () => {
     const dir = profile()
     const service = host({ update: vi.fn(async () => { throw Object.assign(new Error('unavailable'), { code: 'PLUGIN_MANAGER_UNAVAILABLE' }) }) })
