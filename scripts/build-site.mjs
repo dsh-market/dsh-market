@@ -19,6 +19,7 @@ const sponsors = loadSponsors()
 import path from 'node:path'
 import LOCALES from '../site/locales.mjs'
 import { GUIDES, UI, CAP_NAMES, guideBody, reportBody } from './site-content.mjs'
+import { GUIDE_FAQS, faqJsonLd, faqSectionHtml, hostCompatTableHtml, shareBarHtml } from './site-geo.mjs'
 import { CAT_UI, MIN_PER_CATEGORY, categoryBody, categoryItemListLd } from './site-category.mjs'
 import { TESTED_UI, loadTested, testedBody } from './site-tested.mjs'
 
@@ -380,23 +381,36 @@ for (const loc of LOCALES) {
   })
   for (const g of GUIDES) {
     const gUrl = ORIGIN + guidePath(loc, g.slug)
+    const faqs = GUIDE_FAQS[g.slug]?.[loc.code] ?? []
+    const faqLd = faqJsonLd(faqs)
+    const compatHtml = g.slug === 'desktop-vs-web' ? hostCompatTableHtml(loc, esc) : ''
+    const body = guideBody(g.slug, loc)
+      + compatHtml
+      + faqSectionHtml(loc, faqs, esc)
+      + shareBarHtml(loc, gUrl, 'Copy shareable guide link', '复制本指南分享链接', esc)
     articlePage(loc, {
       title: `${g[loc.code].title} — dsh-market`, desc: g[loc.code].desc,
-      urlPath: guidePath(loc, g.slug), pathFor: (l) => guidePath(l, g.slug), body: guideBody(g.slug, loc),
-      extraLd: [{
-        '@context': 'https://schema.org',
-        '@type': 'BreadcrumbList',
-        itemListElement: [
-          { '@type': 'ListItem', position: 1, name: ui.home, item: `${ORIGIN}${loc.urlPath}` },
-          { '@type': 'ListItem', position: 2, name: ui.navGuides, item: `${ORIGIN}${guidesPath(loc)}` },
-          { '@type': 'ListItem', position: 3, name: g[loc.code].title, item: gUrl },
-        ],
-      }],
+      urlPath: guidePath(loc, g.slug), pathFor: (l) => guidePath(l, g.slug), body,
+      extraLd: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: ui.home, item: `${ORIGIN}${loc.urlPath}` },
+            { '@type': 'ListItem', position: 2, name: ui.navGuides, item: `${ORIGIN}${guidesPath(loc)}` },
+            { '@type': 'ListItem', position: 3, name: g[loc.code].title, item: gUrl },
+          ],
+        },
+        ...(faqLd ? [faqLd] : []),
+      ],
     })
   }
+  const rUrl = ORIGIN + reportPath(loc)
   articlePage(loc, {
     title: ui.reportTitle, desc: ui.reportDesc, urlPath: reportPath(loc), pathFor: reportPath,
-    body: reportBody(loc, { plugins, registry, catName, esc, pluginPath, catalog: CATALOG, categoryPath }),
+    body: reportBody(loc, { plugins, registry, catName, esc, pluginPath, catalog: CATALOG, categoryPath })
+      + hostCompatTableHtml(loc, esc)
+      + shareBarHtml(loc, rUrl, 'Copy shareable report link', '复制生态报告分享链接', esc),
   })
   if (!fs.existsSync(loc.about)) { console.error(`${loc.about} is missing`); process.exit(1) }
   articlePage(loc, {
