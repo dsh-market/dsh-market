@@ -21,6 +21,13 @@ describe('pluginName', () => {
     expect(pluginName('repo#', undefined)).toBe('repo')
   })
 
+  it('reads a container directory as the repository, not a title', () => {
+    // `package` and `packages` hold the real package the way `plugin` does; a
+    // card titled after the folder would be the internal shape leaking out.
+    expect(pluginName('dsh-adg-compact#package')).toBe('dsh-adg-compact')
+    expect(pluginName('adgc#packages')).toBe('adgc')
+  })
+
   it('uses a trimmed mapping without changing ordinary catalog titles', () => {
     expect(pluginName('repo#plugin', '  real-package  ')).toBe('real-package')
     expect(pluginName('dsh-loop', '@author/dsh-loop')).toBe('dsh-loop')
