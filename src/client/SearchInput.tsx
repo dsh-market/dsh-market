@@ -122,6 +122,7 @@ export function SearchInput({ value, onCommit, className, placeholder, resetToke
       }}
       onKeyDown={event => {
         if (event.key === 'Enter' && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+          if (aiOn && event.repeat) return
           if (aiOn) ai!.submit(event.currentTarget.value)
           else commit(event.currentTarget.value)
         }
