@@ -133,6 +133,8 @@ it('in AI mode typing never filters, Enter asks the model, and switching back ap
   type('a plugin that remembers what I said'); tick(); fireEvent.blur(input()); tick()
   expect(commit).not.toHaveBeenCalled()
   fireEvent.keyDown(input(), { key: 'Enter' })
+  fireEvent.keyDown(input(), { key: 'Enter', repeat: true })
+  expect(submit).toHaveBeenCalledTimes(1)
   expect(submit).toHaveBeenCalledWith('a plugin that remembers what I said')
   expect(commit).not.toHaveBeenCalled()
   // The switch is labelled and reports its state; turning it off filters by what is typed.

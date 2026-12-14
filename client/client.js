@@ -21129,6 +21129,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						},
 						onKeyDown: (event) => {
 							if (event.key === "Enter" && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+								if (aiOn && event.repeat) return;
 								if (aiOn) ai.submit(event.currentTarget.value);
 								else commit(event.currentTarget.value);
 							}
@@ -21750,7 +21751,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}, []);
 			const submit = (0, react.useCallback)((raw) => {
 				const query = raw.trim();
-				if (query === "") return;
+				if (query === "" || state.phase === "running" && state.query === query) return;
 				const mine = ++seq.current;
 				setState({
 					phase: "running",
@@ -21781,7 +21782,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						message: error instanceof Error ? error.message : String(error)
 					});
 				});
-			}, []);
+			}, [state]);
 			const toggle = (0, react.useCallback)(() => {
 				setOn((prev) => {
 					const next = !prev;

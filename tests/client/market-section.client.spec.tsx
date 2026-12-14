@@ -15126,6 +15126,33 @@ describe('AI search reset', () => {
     expect(screen.getByText(en.aiSearchHint)).toBeTruthy()
     expect(fetchCalls.filter(call => call.path === '/dsh-market/ai-search')).toHaveLength(1)
   })
+  it('deduplicates only the current pending AI query and lets users retry', async () => {
+    const original = stubFetch()
+    let finish: (value: Response) => void = () => {}
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    const ask = vi.fn(() => Promise.resolve(new Response('{}', { status: 500 }))).mockReturnValueOnce(pending)
+    vi.stubGlobal('fetch', vi.fn((input: unknown, init?: RequestInit) =>
+      String(input).includes('/dsh-market/ai-search') ? ask() : original(input, init)))
+    render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    const search = (value: string) => {
+      fireEvent.change(input, { target: { value } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    search('loops')
+    search(' loops ')
+    expect(ask).toHaveBeenCalledTimes(1)
+    search('notifications')
+    expect(ask).toHaveBeenCalledTimes(2)
+    await screen.findByText(en.aiSearchRetry)
+    await act(async () => finish(new Response('{}', { status: 500 })))
+    fireEvent.click(screen.getByText(en.aiSearchRetry))
+    await screen.findByText(en.aiSearchRetry)
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+
   it('ignores an in-flight AI pick after the user clears the input', async () => {
     const pick = { name: 'dsh-loop', url: REGISTRY.plugins[0]!.url, why: 'Fixture', description: 'Fixture', categories: ['tools'] }
     const original = stubFetch()

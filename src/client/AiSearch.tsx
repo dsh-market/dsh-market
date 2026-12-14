@@ -36,7 +36,7 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
 
   const submit = useCallback((raw: string) => {
     const query = raw.trim()
-    if (query === '') return
+    if (query === '' || (state.phase === 'running' && state.query === query)) return
     const mine = ++seq.current
     setState({ phase: 'running', query })
     fetch(api('/dsh-market/ai-search'), {
@@ -53,7 +53,7 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
       .catch((error: unknown) => {
         if (mine === seq.current) setState({ phase: 'error', query, code: 'model-failed', message: error instanceof Error ? error.message : String(error) })
       })
-  }, [])
+  }, [state])
 
   const toggle = useCallback(() => {
     setOn(prev => {
