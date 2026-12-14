@@ -1103,6 +1103,26 @@ export function forgetInstalled(profileDir: string, name: string): void {
 }
 
 /**
+ * The plugin is declared and loadable again, so the record of the failure
+ * that made the market drop its declaration is spent (#663, #1164, #1417).
+ *
+ * Reads fresh state from disk and passes `brokenPlugins` explicitly (even
+ * when `undefined`) so `writeMarketState` clears the last entry rather than
+ * preserving it from `onDisk`.
+ *
+ * @returns true when an entry for `name` existed and was removed.
+ */
+export function clearBrokenPluginState(profileDir: string, name: string): boolean {
+  const fresh = readMarketState(profileDir)
+  if (fresh.brokenPlugins?.[name] === undefined) return false
+  const next = { ...fresh.brokenPlugins }
+  delete next[name]
+  const brokenPlugins = Object.keys(next).length > 0 ? next : undefined
+  writeMarketState(profileDir, { ...fresh, brokenPlugins })
+  return true
+}
+
+/**
  * Forget every hot mount. Called when the market's routes unload.
  *
  * The trees these tables point at hang off the market's own instance, so

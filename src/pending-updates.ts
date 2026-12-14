@@ -24,6 +24,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { clearBrokenPluginState } from './hot.ts'
 import { logEvent } from './log.ts'
 import { readInstalledManifest, readInstalledVersion, readManifestDeps, readProfileBundles } from './profile.ts'
 import { compareVersions } from './updates.ts'
@@ -496,12 +497,18 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
         }
         journal.finish(entry.id)
         report.reinstalled.push(entry.name)
+        if (clearBrokenPluginState(options.profileDirectory, entry.name)) {
+          logEvent('info', 'update-reinstalled', `${entry.name}: restored by startup repair — the removed-declaration notice for it is cleared (#1417)`)
+        }
         logEvent('warn', 'update-repair',
           `${entry.name}: the interrupted update had already written ${after}; recorded as finished`)
         continue
       }
       journal.finish(entry.id)
       report.reinstalled.push(entry.name)
+      if (clearBrokenPluginState(options.profileDirectory, entry.name)) {
+        logEvent('info', 'update-reinstalled', `${entry.name}: restored by startup repair — the removed-declaration notice for it is cleared (#1417)`)
+      }
       logEvent('warn', 'update-repair',
         `${entry.name}: the previous update was interrupted after removing it; reinstalled ${spec} on this start`)
     } catch (error) {

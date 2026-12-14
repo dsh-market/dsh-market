@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
+import { readMarketState, writeMarketState } from '../src/hot.ts'
 import { withIdleProfile, withIdleProfileAsync } from '../src/pending-checkout-links.ts'
 import {
   DeadlineExceeded,
@@ -543,6 +544,85 @@ describe('repairing an update a previous start interrupted', () => {
     for (let i = 0; i < MAX_AUTO_REPAIR_ATTEMPTS; i++) journal.bump(fresh.id)
     expect(journal.dismissAbandoned(input.profile, old.name, old.id)).toBe(false)
     expect(journal.list().map(entry => entry.id)).toEqual([fresh.id])
+  })
+
+  it('clears a stale brokenPlugins entry when startup repair reinstalls a missing package (#1417)', async () => {
+    const dir = profile()
+    writeMarketState(dir, {
+      disabled: new Set(),
+      groups: {},
+      groupOrder: [],
+      brokenPlugins: {
+        example: { spec: '^1.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+        other: { spec: '^2.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+      },
+    })
+    const journal = PendingUpdateJournal.forProfile(dir)
+    journal.begin({ profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' })
+    const service = manager(async () => {
+      declare(dir, 'example', '^2.0.0')
+      install(dir, 'example', '2.0.0')
+      bundle(dir, 'example')
+      return { application: 'applied' }
+    })
+    const log = join(dir, '.dsh-market', 'log.ndjson')
+    configurePersistentLog(log)
+    try {
+      const report = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+      expect(report.reinstalled).toEqual(['example'])
+      expect(readMarketState(dir).brokenPlugins).toEqual({
+        other: { spec: '^2.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+      })
+      expect(readPersistentLog(log).join('\n')).toContain('update-reinstalled')
+    } finally {
+      configurePersistentLog(null)
+    }
+  })
+
+  it('clears a stale brokenPlugins entry when startup repair restores a missing bundle registration (#1417)', async () => {
+    const dir = profile()
+    // Package is declared and on disk, so alreadyPresent is true, but it is
+    // missing from dsh.profile.bundles and hits the second reinstall branch.
+    declare(dir, 'example', '^2.0.0')
+    install(dir, 'example', '2.0.0', { bundle: { entries: ['dist/index.js'] } })
+    writeMarketState(dir, {
+      disabled: new Set(),
+      groups: {},
+      groupOrder: [],
+      brokenPlugins: {
+        example: { spec: '^1.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+      },
+    })
+    const journal = PendingUpdateJournal.forProfile(dir)
+    journal.begin({ profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' })
+    const service = manager(async () => {
+      bundle(dir, 'example')
+      return { application: 'applied' }
+    })
+
+    const report = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    expect(report.reinstalled).toEqual(['example'])
+    expect(readMarketState(dir).brokenPlugins).toBeUndefined()
+  })
+
+  it('keeps brokenPlugins intact when startup repair fails (#1417)', async () => {
+    const dir = profile()
+    writeMarketState(dir, {
+      disabled: new Set(),
+      groups: {},
+      groupOrder: [],
+      brokenPlugins: {
+        example: { spec: '^1.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+      },
+    })
+    const journal = PendingUpdateJournal.forProfile(dir)
+    journal.begin({ profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' })
+    const service = manager(async () => ({ application: 'failed' }))
+
+    const report = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    expect(report.reinstalled).toEqual([])
+    expect(report.failed).toHaveLength(1)
+    expect(readMarketState(dir).brokenPlugins?.example?.reason).toBe('incomplete-build-locked')
   })
 })
 

@@ -647,6 +647,7 @@ const hot = vi.hoisted(() => ({
   favorites: [] as string[],
   blocked: [] as string[],
   updateExempt: [] as string[],
+  brokenPlugins: undefined as Record<string, { spec: string; reason: string; at: string }> | undefined,
   /** Stands in for the buildEnv line of state.json; undefined = composition. */
   buildEnv: undefined as Record<string, string> | undefined,
   /** The live source the routes installed, so a test can read what a spawn would. */
@@ -682,6 +683,7 @@ vi.mock('../src/hot.ts', async (importOriginal) => ({
     ...(hot.pluginsTab === false ? { pluginsTab: false } : {}),
     notes: hot.notes, favorites: hot.favorites, blocked: hot.blocked,
     updateExempt: hot.updateExempt,
+    ...(hot.brokenPlugins === undefined ? {} : { brokenPlugins: hot.brokenPlugins }),
     buildEnv: hot.buildEnv,
   }),
   // Carries `channel` because the real one does. A stand-in that silently
@@ -697,6 +699,7 @@ vi.mock('../src/hot.ts', async (importOriginal) => ({
     pluginsTab?: boolean
     notes?: Record<string, string>; favorites?: string[]; blocked?: string[]
     updateExempt?: string[]
+    brokenPlugins?: Record<string, { spec: string; reason: string; at: string }>
     buildEnv?: Record<string, string>
   }) => {
     hot.failStateWrite?.()
@@ -717,10 +720,18 @@ vi.mock('../src/hot.ts', async (importOriginal) => ({
     if (Object.prototype.hasOwnProperty.call(state, 'region')) hot.region = state.region
     if (Object.prototype.hasOwnProperty.call(state, 'regionAuto')) hot.regionAuto = state.regionAuto
     if (Object.prototype.hasOwnProperty.call(state, 'githubProxy')) hot.githubProxy = state.githubProxy
+    if (Object.prototype.hasOwnProperty.call(state, 'brokenPlugins')) hot.brokenPlugins = state.brokenPlugins
     if (state.notes !== undefined) hot.notes = state.notes
     if (state.favorites !== undefined) hot.favorites = state.favorites
     if (state.blocked !== undefined) hot.blocked = state.blocked
     if (state.updateExempt !== undefined) hot.updateExempt = state.updateExempt
+  },
+  clearBrokenPluginState: (_dir: string, name: string) => {
+    if (hot.brokenPlugins?.[name] === undefined) return false
+    const next = { ...hot.brokenPlugins }
+    delete next[name]
+    hot.brokenPlugins = Object.keys(next).length > 0 ? next : undefined
+    return true
   },
   listHotMounts: () => [...hot.mounts],
   // Nothing in this fake tree can fail a child; the real tree is covered by hot-activation.spec.ts.
@@ -1048,6 +1059,7 @@ beforeEach(() => {
   hot.favorites = []
   hot.blocked = []
   hot.updateExempt = []
+  hot.brokenPlugins = undefined
   hot.buildEnv = undefined
   hot.buildEnvSource = undefined
   regionProbe.pending = null

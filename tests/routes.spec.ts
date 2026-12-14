@@ -20,9 +20,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dump } from 'js-yaml'
-import { mountMarketRoutes, type MarketConfig, type MarketHost } from '../src/routes.ts'
+import { mountMarketRoutes, routeErrorLogDetail, type MarketConfig, type MarketHost } from '../src/routes.ts'
 import { sameOrigin, setRequestGateSource } from '../src/http.ts'
-import { readMarketState, writeMarketState } from '../src/hot.ts'
+import { clearBrokenPluginState, readMarketState, writeMarketState } from '../src/hot.ts'
 import { configurePersistentLog, logEvent, readPersistentLog } from '../src/log.ts'
 import * as orderApi from '../src/order.ts'
 import * as registryApi from '../src/registry.ts'
@@ -2287,5 +2287,68 @@ describe('post-read admission & body timeout across special routes (#1345)', () 
     await run
     expect(captured().status).toBe(408)
     expect(captured().json()).toEqual({ ok: false, error: 'request body timed out' })
+  })
+})
+
+describe('brokenPlugins sync and route error diagnostics (#1417, #1418)', () => {
+  it('reflects brokenPlugins cleared out-of-band and prevents settings writes from resurrecting them (#1417)', async () => {
+    writeProfile([])
+    writeMarketState(dir, {
+      disabled: new Set(),
+      groups: {},
+      groupOrder: [],
+      brokenPlugins: {
+        'repaired-pkg': { spec: '^1.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+        'still-broken': { spec: '^2.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+      },
+    })
+    const mounted = mount().routes
+
+    // Boot snapshot starts with both entries.
+    const before = await hit(mounted, '/dsh-market/installed', { method: 'GET', url: '/dsh-market/installed' })
+    expect(before.status).toBe(200)
+    expect(Object.keys((before.json() as { brokenPlugins: Record<string, unknown> }).brokenPlugins).sort())
+      .toEqual(['repaired-pkg', 'still-broken'])
+
+    // Background startup repair clears one entry directly on disk after boot.
+    expect(clearBrokenPluginState(dir, 'repaired-pkg')).toBe(true)
+
+    // Next /installed refresh reflects disk immediately.
+    const afterClear = await hit(mounted, '/dsh-market/installed', { method: 'GET', url: '/dsh-market/installed' })
+    expect(afterClear.status).toBe(200)
+    expect(Object.keys((afterClear.json() as { brokenPlugins: Record<string, unknown> }).brokenPlugins))
+      .toEqual(['still-broken'])
+
+    // Subsequent whole-state settings writes must not resurrect the cleared entry.
+    const channelRes = await hit(mounted, '/dsh-market/channel', post('/dsh-market/channel', { channel: 'beta' }))
+    expect(channelRes.status).toBe(200)
+    const entryRes = await hit(mounted, '/dsh-market/entry-visibility', post('/dsh-market/entry-visibility', { pluginsTab: false }))
+    expect(entryRes.status).toBe(200)
+
+    expect(Object.keys(readMarketState(dir).brokenPlugins ?? {})).toEqual(['still-broken'])
+    const afterSettings = await hit(mounted, '/dsh-market/installed', { method: 'GET', url: '/dsh-market/installed' })
+    expect(Object.keys((afterSettings.json() as { brokenPlugins: Record<string, unknown> }).brokenPlugins))
+      .toEqual(['still-broken'])
+  })
+
+  it('keeps plain Error logs unchanged while adding path-stripped frames for JS runtime faults (#1418)', () => {
+    expect(routeErrorLogDetail(new Error('disk full'))).toBe('disk full')
+    expect(routeErrorLogDetail('raw string')).toBe('raw string')
+
+    const err = new ReferenceError('ok is not defined')
+    err.stack = [
+      'ReferenceError: ok is not defined',
+      '    at handler (C:\\Users\\alice\\.dsh\\profiles\\default\\node_modules\\dshmarket\\dist\\routes.js:4201:17)',
+      '    at async withMutationLock (file:///Users/alice/work/dsh-market/dist/routes.js:120:9)',
+      '    at /Users/alice/work/dsh-market/dist/index.js:88:4',
+      '    at fourthFrame (/Users/alice/work/dsh-market/dist/ignored.js:12:3)',
+    ].join('\n')
+
+    const detail = routeErrorLogDetail(err)
+    expect(detail).toBe(
+      'ReferenceError: ok is not defined [handler (routes.js:4201:17) <- async withMutationLock (routes.js:120:9) <- index.js:88:4]',
+    )
+    expect(detail).not.toContain('alice')
+    expect(detail).not.toContain('fourthFrame')
   })
 })

@@ -10,7 +10,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { isDeepStrictEqual } from 'node:util'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -27,7 +27,7 @@ import { setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
 import {
-  buildEnvFromUnknown, bundleDeclaredDependencyOwners, bundleLayerTargetOwners, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
+  buildEnvFromUnknown, bundleDeclaredDependencyOwners, bundleLayerTargetOwners, cleanHotDir, clearBrokenPluginState, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
   MAX_BLOCKED, MAX_BLOCKED_NAME, MAX_FAVORITES, MAX_NOTE, MAX_UPDATE_EXEMPT,
   mountClientOnlyDeps, purgeMarketState, readMarketState, recordInstalled, recordUpdated, writeMarketState,
   type BrokenReason, type MarketState,
@@ -192,6 +192,40 @@ function isGitHubReleaseTarballSpec(spec: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * Format an unexpected route error for the persistent log. Plain operational
+ * `Error` instances keep their exact message; JS runtime faults
+ * (`ReferenceError`, `TypeError`, `RangeError`, `SyntaxError`) also record up
+ * to three path-stripped stack frames so bug reports from `log.ndjson` point
+ * to the throwing file and line without leaking local directory paths (#1418).
+ */
+export function routeErrorLogDetail(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  if (
+    !(error instanceof ReferenceError)
+    && !(error instanceof TypeError)
+    && !(error instanceof RangeError)
+    && !(error instanceof SyntaxError)
+  ) {
+    return error.message
+  }
+  const frames: string[] = []
+  for (const rawLine of (error.stack ?? '').split('\n').slice(1)) {
+    if (frames.length >= 3) break
+    const trimmed = rawLine.trim()
+    const match = /^at (?:(.+?)\s+\((.+):(\d+):(\d+)\)|(.+):(\d+):(\d+))$/.exec(trimmed)
+    if (!match) continue
+    const fn = match[1]?.trim()
+    const rawFile = (match[2] ?? match[5] ?? '').replace(/^file:\/\//, '').replace(/\\/g, '/')
+    const file = basename(rawFile) || rawFile
+    const line = match[3] ?? match[6]
+    const col = match[4] ?? match[7]
+    frames.push(fn ? `${fn} (${file}:${line}:${col})` : `${file}:${line}:${col}`)
+  }
+  const headline = `${error.name}: ${error.message}`
+  return frames.length > 0 ? `${headline} [${frames.join(' <- ')}]` : headline
 }
 
 export interface WebServerService {
@@ -909,13 +943,20 @@ export function mountMarketRoutes(
       marketState.region = probed
       marketState.regionAuto = true
       config.region = probed
-      writeMarketState(activeProfileDir, marketState)
+      persistMarketState()
       // The listing was fetched before the region was known.
       forgetCatalog()
       invalidateUpdates()
     }).catch(() => { /* an undecided region simply stays global */ })
   }
   const themes = createThemeManager(host, config.profile, disabled, activeProfileDir)
+
+  function persistMarketState(): void {
+    // Re-read brokenPlugins before a whole-object save so an out-of-band clear
+    // (e.g. startup repair #1417) is never resurrected by a stale boot snapshot.
+    marketState.brokenPlugins = readMarketState(activeProfileDir).brokenPlugins
+    writeMarketState(activeProfileDir, marketState)
+  }
 
   /**
    * Re-sync the live closure state from disk. Snapshot restore writes
@@ -2914,11 +2955,8 @@ export function mountMarketRoutes(
    * the wrong one for a message whose job is to explain an absence.
    */
   function clearBrokenPlugin(name: string): void {
-    if (marketState.brokenPlugins?.[name] === undefined) return
-    const next = { ...marketState.brokenPlugins }
-    delete next[name]
-    marketState.brokenPlugins = Object.keys(next).length > 0 ? next : undefined
-    writeMarketState(activeProfileDir, marketState)
+    if (!clearBrokenPluginState(activeProfileDir, name)) return
+    marketState.brokenPlugins = readMarketState(activeProfileDir).brokenPlugins
     logEvent('info', 'update-reinstalled', `${name}: installed again — the removed-declaration notice for it is cleared`)
   }
 
@@ -5182,6 +5220,10 @@ export function mountMarketRoutes(
           name => ownEntryIds.get(name) ?? [],
           activeProfileDir,
         )
+        const freshState = readMarketState(activeProfileDir)
+        // Keep the in-memory snapshot aligned with disk in case startup repair
+        // (#1417) or another writer cleared a broken-plugin entry after boot.
+        marketState.brokenPlugins = freshState.brokenPlugins
         sendJson(response, 200, {
           profile: config.profile,
           installed,
@@ -5195,24 +5237,23 @@ export function mountMarketRoutes(
           disabled: [...disabled],
           groups,
           groupOrder,
-          notes: readMarketState(activeProfileDir).notes ?? {},
+          notes: freshState.notes ?? {},
           // When this market installed/updated each package (#1142). Read
           // from disk like `notes`, not from the boot-time snapshot: an
           // install in this session must show its date on the very refresh
           // that follows it.
-          installTimes: readMarketState(activeProfileDir).installTimes ?? {},
-          favorites: readMarketState(activeProfileDir).favorites ?? [],
-          blocked: readMarketState(activeProfileDir).blocked ?? [],
-          updateExempt: readMarketState(activeProfileDir).updateExempt ?? [],
+          installTimes: freshState.installTimes ?? {},
+          favorites: freshState.favorites ?? [],
+          blocked: freshState.blocked ?? [],
+          updateExempt: freshState.updateExempt ?? [],
           patch: { disables: patch.disables, forced: patch.forced, inserts: patch.inserts },
           patchDisabled: patchFlags.disabled,
           unbundled,
-          // Packages the market had to stop declaring (#663). Read here, with
-          // the installed list itself, because that is the refresh every
-          // install and update already triggers: the notice appears on the
-          // failure that caused it, and goes away on the reinstall that ends
-          // it, without a page load in between.
-          brokenPlugins: marketState.brokenPlugins ?? {},
+          // Packages the market had to stop declaring (#663). Read from disk
+          // like `notes` and `installTimes` so a startup repair that finished
+          // in the background (#1417) disappears immediately without waiting
+          // for another restart.
+          brokenPlugins: freshState.brokenPlugins ?? {},
           patchForced: patchFlags.forced,
           bundles: readProfileBundles(activeProfileDir).filter(name => !INBOX_BUNDLES.has(name)),
           // Only packages with a finding appear, so a healthy profile sends
@@ -5648,7 +5689,7 @@ export function mountMarketRoutes(
           })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          logEvent('error', 'use-skin', `route error: ${message}`)
+          logEvent('error', 'use-skin', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
         }
       },
@@ -5786,7 +5827,7 @@ export function mountMarketRoutes(
           })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          logEvent('error', 'toggle', `route error: ${message}`)
+          logEvent('error', 'toggle', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
         }
       },
@@ -6412,7 +6453,7 @@ export function mountMarketRoutes(
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          logEvent('error', 'groups', `route error: ${message}`)
+          logEvent('error', 'groups', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
         }
       },
@@ -7013,7 +7054,7 @@ export function mountMarketRoutes(
 
             let stateWarning: string | null = null
             try {
-              writeMarketState(activeProfileDir, marketState)
+              persistMarketState()
             } catch (error) {
               stateWarning = `市场状态未能持久化：${error instanceof Error ? error.message : String(error)} / Market state could not be persisted: ${error instanceof Error ? error.message : String(error)}`
               logEvent('warn', 'source-migration', `${name}: ${stateWarning}`)
@@ -8155,11 +8196,13 @@ export function mountMarketRoutes(
             const dropBrokenDeclaration = (reason: string, kind: BrokenReason = 'incomplete-build-locked'): void => {
               const spec = manifestBefore.dependencies[name] ?? ''
               const dropped = dropFromManifest(config.profile, name, activeProfileDir)
-              marketState.brokenPlugins = {
-                ...(marketState.brokenPlugins ?? {}),
+              const fresh = readMarketState(activeProfileDir)
+              const brokenPlugins = {
+                ...(fresh.brokenPlugins ?? {}),
                 [name]: { spec, reason: kind, at: new Date().toISOString() },
               }
-              writeMarketState(activeProfileDir, marketState)
+              marketState.brokenPlugins = brokenPlugins
+              writeMarketState(activeProfileDir, { ...fresh, brokenPlugins })
               // The log line is the durable record: the notice is per-session,
               // and the plugin is gone from the installed list — so without
               // this, "my plugin disappeared" has no answer anywhere.
@@ -8749,7 +8792,7 @@ export function mountMarketRoutes(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           if (!inProbe()) host.logger?.warn(`[dsh-market] update failed: ${message}`)
-          logEvent('error', 'update', `route error: ${message}`)
+          logEvent('error', 'update', `route error: ${routeErrorLogDetail(error)}`)
           if (updateLanded && disposed) {
             sendJson(response, 200, { ok: true, marketReloaded: true })
             return
@@ -8830,7 +8873,7 @@ export function mountMarketRoutes(
           // survives a restart — a setting that forgets is a setting the
           // user has to make again every boot.
           marketState.channel = wanted
-          writeMarketState(activeProfileDir, marketState)
+          persistMarketState()
           // The cached listing was computed for the old channel, so the very
           // next check would answer for a setting that no longer applies.
           invalidateUpdates()
@@ -8879,7 +8922,7 @@ export function mountMarketRoutes(
           // one-time explanation stops being offered.
           marketState.regionAuto = undefined
           regionAuto = false
-          writeMarketState(activeProfileDir, marketState)
+          persistMarketState()
           // Both caches were filled from the other region's origins. The
           // catalog validator in particular is scoped to the URL that issued
           // it and would be meaningless against the new one.
@@ -8943,7 +8986,7 @@ export function mountMarketRoutes(
             return
           }
           marketState.sidebarEntry = body.enabled
-          writeMarketState(activeProfileDir, marketState)
+          persistMarketState()
           logEvent('info', 'sidebar', `sidebar entry ${body.enabled ? 'on' : 'off'}`)
           sendJson(response, 200, { ok: true, enabled: body.enabled })
         } catch (error) {
@@ -9024,10 +9067,12 @@ export function mountMarketRoutes(
           // reporting an answer that never reached disk.
           const nextState = {
             ...marketState,
+            brokenPlugins: readMarketState(activeProfileDir).brokenPlugins,
             ...(hasSection ? { settingsSection: body?.settingsSection as boolean } : {}),
             ...(hasTab ? { pluginsTab: body?.pluginsTab as boolean } : {}),
           }
           writeMarketState(activeProfileDir, nextState)
+          marketState.brokenPlugins = nextState.brokenPlugins
           marketState.settingsSection = nextState.settingsSection
           marketState.pluginsTab = nextState.pluginsTab
           logEvent('info', 'entries', `settings section ${next.settingsSection ? 'on' : 'off'}, plugins tab ${next.pluginsTab ? 'on' : 'off'}`)
@@ -9073,7 +9118,7 @@ export function mountMarketRoutes(
           }
           setCustomGithubProxy(wanted)
           marketState.githubProxy = wanted ?? undefined
-          writeMarketState(activeProfileDir, marketState)
+          persistMarketState()
           invalidateUpdates()
           logEvent('info', 'region', wanted === null
             ? 'custom GitHub route cleared; automatic routing restored'
@@ -9124,7 +9169,7 @@ export function mountMarketRoutes(
           // map inherits the composition instead of freezing an old save.
           marketState.buildEnv = next
           config.buildEnv = next ?? composedBuildEnv
-          writeMarketState(activeProfileDir, marketState)
+          persistMarketState()
           logEvent('info', 'build-env', next === undefined
             ? 'build environment cleared (composition inherits)'
             : `build environment saved: ${Object.keys(next).join(', ')}`)
@@ -9294,7 +9339,7 @@ export function mountMarketRoutes(
           sendJson(response, reply.status, reply.body)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          logEvent('error', 'reload', `route error: ${message}`)
+          logEvent('error', 'reload', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { ok: false, error: message })
         }
       },
@@ -9522,7 +9567,7 @@ export function mountMarketRoutes(
           sendJson(response, 200, { ok: true, approved })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          logEvent('error', 'approve-builds', `route error: ${message}`)
+          logEvent('error', 'approve-builds', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
         }
       },
@@ -9889,7 +9934,7 @@ export function mountMarketRoutes(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           if (!inProbe()) host.logger?.warn(`[dsh-market] uninstall failed: ${message}`)
-          logEvent('error', 'uninstall', `route error: ${message}`)
+          logEvent('error', 'uninstall', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
         }
       },
@@ -9956,7 +10001,7 @@ export function mountMarketRoutes(
           })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          logEvent('error', 'remove-declaration', `route error: ${message}`)
+          logEvent('error', 'remove-declaration', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: 'Could not save the removal. Check access to the profile folder, then refresh the list before trying again. / 移除未能保存。请检查配置目录权限，刷新列表后再试。' })
         }
       },
@@ -10037,7 +10082,7 @@ export function mountMarketRoutes(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           host.logger?.warn(`[dsh-market] rollback failed: ${message}`)
-          logEvent('error', 'rollback', `route error: ${message}`)
+          logEvent('error', 'rollback', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
         }
       },
@@ -10747,7 +10792,7 @@ export function mountMarketRoutes(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           if (!inProbe()) host.logger?.warn(`[dsh-market] install failed: ${message}`)
-          logEvent('error', 'install', `route error: ${message}`)
+          logEvent('error', 'install', `route error: ${routeErrorLogDetail(error)}`)
           // A plugin that brings its own host half can make the host reload the
           // market while this request is still checking the result. The old
           // instance is gone, so what it throws now says nothing about the
