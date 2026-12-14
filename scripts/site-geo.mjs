@@ -7,15 +7,15 @@
 
 export const HOST_COMPAT_MATRIX = [
   {
-    line: '0.3.0-alpha / 0.3.0-rc',
-    status: { en: 'Tested (CI E2E green)', zh: '已实测通过（CI 全绿）' },
+    line: '0.3.0-rc.1 (latest) / 0.3.0-alpha.1',
+    status: { en: 'Tested (Ubuntu + Windows)', zh: '已实测通过（Linux + Windows）' },
     pluginsTab: { en: 'Yes (plugins.tab)', zh: '支持（插件 → 插件市场）' },
     inPlace: { en: 'Yes (Desktop updateBundle)', zh: '支持（桌面端原地更新）' },
     minMarket: '1.88.1+',
   },
   {
-    line: '0.2.2-rc.5 (latest)',
-    status: { en: 'Tested (Ubuntu + Windows)', zh: '已实测通过（Linux + Windows）' },
+    line: '0.2.2-rc.5',
+    status: { en: 'Tested (CI E2E green)', zh: '已实测通过（CI 全绿）' },
     pluginsTab: { en: 'Yes (plugins.tab + add menu)', zh: '支持（页签 + 添加菜单）' },
     inPlace: { en: 'Yes (with journal repair)', zh: '支持（含断电/失败修复）' },
     minMarket: '1.66+',

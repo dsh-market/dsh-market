@@ -186,7 +186,7 @@ jobs:
           # the slowest job in the matrix (~8 min). Running the older and the
           # prerelease lines on Linux alone catches that class without doubling
           # the critical path. The line users actually get — npm's `latest`,
-          # now 0.2.2-rc.5, and the one nearly every Desktop report comes from —
+          # now 0.3.0-rc.1, and the one nearly every Desktop report comes from —
           # runs on both, because the install chain itself is where Windows
           # differs. 0.1.0-rc.8 keeps its Windows job as the oldest supported
           # floor.
@@ -203,11 +203,11 @@ jobs:
           - os: windows-latest
             dsh: '0.2.1-rc.2'
           - os: windows-latest
+            dsh: '0.2.2-rc.5'
+          - os: windows-latest
             dsh: '0.2.3-alpha.4'
           - os: windows-latest
             dsh: '0.3.0-alpha.1'
-          - os: windows-latest
-            dsh: '0.3.0-rc.1'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
