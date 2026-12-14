@@ -1471,6 +1471,67 @@ describe('MarketSection (jsdom)', () => {
     expect(screen.getAllByRole('button', { name: en.install }).length).toBeGreaterThanOrEqual(3)
   })
 
+  it('resolves compatibility for an off-page AI search pick', async () => {
+    const fillers = Array.from({ length: 30 }, (_, n) => ({
+      ...REGISTRY.plugins[0]!, name: `filler-ai-${String(n).padStart(2, '0')}`,
+      npm: `filler-ai-${String(n).padStart(2, '0')}`,
+      url: `https://github.com/fixture/filler-ai-${n}`, stars: 1000 - n,
+    }))
+    const target = { ...REGISTRY.plugins[0]!, name: 'offpage-ai-result', npm: 'offpage-ai-result', url: 'https://github.com/fixture/offpage-ai-result', stars: 1 }
+    const plugins = [...fillers, target]
+    const pick = { name: target.name, url: target.url, why: 'Fixture', description: 'Fixture', categories: ['tools'] }
+    stubFetch({
+      '/dsh-market/registry': { source: 'live', registry: { ...REGISTRY, count: plugins.length, plugins }, hostVersion: '0.1.2-alpha.2' },
+      '/dsh-market/ai-search': { result: { intro: 'Match', request: 'example use case', picks: [pick], model: 'fixture', at: 42 } },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('filler-ai-00')
+    expect(screen.queryByText('offpage-ai-result')).toBeNull()
+    expect(fetchCalls.some(c => c.path === '/dsh-market/discovery-compatibility' && ((c.body as { packages?: string[] })?.packages ?? []).includes(target.npm))).toBe(false)
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    fireEvent.change(input, { target: { value: 'example use case' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('offpage-ai-result')
+    expect(await screen.findByText(en.hostRequirementUndeclared)).toBeTruthy()
+    expect(screen.queryByText(en.hostRequirementLoading)).toBeNull()
+    expect(fetchCalls.some(c => c.path === '/dsh-market/discovery-compatibility'
+      && (c.body as { packages?: string[] }).packages?.includes(target.npm))).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: en.clearSearch }))
+    expect(await screen.findByText('filler-ai-00')).toBeTruthy()
+    expect(screen.queryByText('offpage-ai-result')).toBeNull()
+  })
+
+  it('filters confirmed incompatible AI picks and restores them when the host filter is off', async () => {
+    const pick = { name: 'dsh-loop', url: REGISTRY.plugins[0]!.url, why: 'Fixture' }
+    stubFetch({
+      '/dsh-market/discovery-compatibility': {
+        hostVersion: '0.1.2-alpha.2',
+        plugins: {
+          'dsh-loop': { status: 'incompatible', basis: 'manifest', requirement: '^0.9.0', declarations: [] },
+          ...UNDECLARED_GITHUB_COMPATIBILITY,
+        },
+      },
+      '/dsh-market/ai-search': { result: { picks: [pick], request: 'loops', at: 42 } },
+    })
+    render(<MarketSection {...props()} />)
+    const notice = en.hostFilterActive.replace('{0}', '0.1.2-alpha.2').replace('{1}', '1')
+    await screen.findByText(notice)
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    fireEvent.change(input, { target: { value: 'loops' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByText('dsh-notify')).toBeNull())
+    expect(screen.queryByText('dsh-loop')).toBeNull()
+    expect(screen.getByText(en.hostFilterEmpty)).toBeTruthy()
+    expect(screen.getByText(notice)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.filter }))
+    fireEvent.click(await screen.findByText(en.hostAll))
+    expect(await screen.findByText('dsh-loop')).toBeTruthy()
+    expect(screen.queryByText(notice)).toBeNull()
+    expect(fetchCalls.filter(call => call.path === '/dsh-market/ai-search')).toHaveLength(1)
+  })
+
   it('hides host-incompatible plugins by default, and says how many it hid (#872)', async () => {
     // The report measured the default list on a live 0.2.0-rc.2 host: 175
     // discovered plugins, 45 declaring that host. The filter existed but was

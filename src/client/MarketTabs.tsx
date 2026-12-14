@@ -17,14 +17,14 @@ import {
   IconFullscreenOutline16,
   IconLinkOutline14,
 } from './icons.ts'
-import { api, formatCount, orderedCategories, themeSwatch } from './market-data.ts'
+import { api, formatCount, hostCompatibilityKey, orderedCategories, themeSwatch } from './market-data.ts'
 import { SearchInput } from './SearchInput.tsx'
 import { MarketLogo } from './MarketLogo.tsx'
 import { SourceFilter, SourceProblems, useFailedSources } from './SourceParts.tsx'
 import { EmptyResults, FilterMenu, LoadMore, Pager } from './MarketListControls.tsx'
 import { Masonry } from './MarketLayout.tsx'
 import type { MarketStateCtx } from './market-state.tsx'
-import type { MarketInstallCtx } from './market-install.ts'
+import { useCompatibilityDemand, type MarketInstallCtx } from './market-install.ts'
 import type { MarketGroupsBackupCtx } from './market-groups-backup.ts'
 import type { MarketRenderCtx } from './market-render.tsx'
 import type { MarketSyncCtx } from './market-sync.ts'
@@ -535,14 +535,14 @@ function CatalogStatus({ c }: { c: CatalogStatusCtx & Partial<Pick<MarketStateCt
 type DiscoverTabCtx = { props: MarketSectionProps } & CatalogStatusCtx
   & Pick<MarketStateCtx,
     'bodyRef' | 'cat' | 'catalogPreview' | 'catsStuck' | 'catsWrapRef' | 'compatibleWithHost' | 'data' |
-    'discoverSearchReset' | 'hostVersion' | 'lang' | 'q' | 'resetDiscoverSearch' |
+    'discoverSearchReset' | 'hostCompatibility' | 'hostVersion' | 'lang' | 'q' | 'resetDiscoverSearch' |
     'setCat' | 'source' | 'setSource' | 'setCatsOpen' | 'setCatsSentinel' | 'setCompatibleWithHost' | 'setQ' | 'setSortDir' |
     'setSortField' | 'setStuckExpanded' | 'setTimeRange' | 'sortDir' | 'sortField' | 'surface' |
     'timeRange' | 'visibleCats'>
   & Pick<MarketInstallCtx,
     'basePage' | 'changePageSize' | 'currentPage' | 'discoverMore' | 'goToPage' | 'hasRecent' |
-    'hideRecent' | 'hostHiddenCount' | 'hostUnavailableCount' | 'loadedHostPackages' |
-    'pageHostPackages' | 'pagePlugins' | 'pageSize' | 'pluginsAll' | 'pluginsUnblocked' |
+    'hideRecent' | 'compatible' | 'discoverCandidates' | 'hostVerdict' |
+    'pagePlugins' | 'pageSize' | 'pluginsAll' | 'pluginsUnblocked' |
     'recentCollapsed' | 'recentHidden' | 'recentPlugins' | 'showRecent' | 'toggleRecentCollapsed' |
     'totalPages'>
   & Pick<MarketRenderCtx, 'categories' | 'catsExpanded' | 'pluginCard' | 'recentTile'>
@@ -551,8 +551,8 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
   const {
     basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize,
     compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent,
-    hideRecent, hostHiddenCount, hostUnavailableCount, hostVersion, lang, loadCatalog, loadError,
-    loadedHostPackages, pageHostPackages, pagePlugins, pageSize, pluginCard, pluginsAll,
+    hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError,
+    pagePlugins, pageSize, pluginCard, pluginsAll,
     pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile,
     resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ,
     setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField,
@@ -572,6 +572,16 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
       return plugin === undefined ? [] : [plugin]
     })
   }, [aiSearch.picks, catalog])
+  // Demand and the summary follow the displayed list, before filtering:
+  // hiding an incompatible pick must not remove its own verdict.
+  const discoverCandidates = aiPlugins ?? c.discoverCandidates
+  const pageHostPackages = [...new Set(discoverCandidates.map(hostCompatibilityKey).filter(key => key !== null))]
+  const pageVerdicts = discoverCandidates.map(hostVerdict)
+  const loadedHostPackages = pageHostPackages.filter(key => hostCompatibility[key] !== undefined).length
+  const hostHiddenCount = pageVerdicts.filter(verdict => verdict?.status === 'incompatible').length
+  const hostUnavailableCount = pageVerdicts.filter(verdict => verdict?.basis === 'unavailable').length
+  useCompatibilityDemand(catalog, pageHostPackages)
+  const visiblePicks = aiPlugins?.filter(c.compatible) ?? null
   return (
     data === null || (loadError !== null && catalogPreview === null)
       ? <CatalogStatus c={c} />
@@ -707,10 +717,10 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                 && timeRange === 'all' && sortField === 'downloads' && sortDir === 'desc' && (
                 <AiRecommend t={t} lang={lang} plugins={data.plugins} render={items => <Masonry items={items} render={plugin => pluginCard(plugin)} />} />
               )}
-              {aiPlugins !== null
-                ? (aiPlugins.length === 0
-                    ? <EmptyResults message="aiSearchEmpty" t={t} />
-                    : <Masonry items={aiPlugins} render={plugin => pluginCard(plugin)} />)
+              {visiblePicks !== null
+                ? (visiblePicks.length === 0
+                    ? <EmptyResults message={aiPlugins?.length ? 'hostFilterEmpty' : 'aiSearchEmpty'} t={t} />
+                    : <Masonry items={visiblePicks} render={plugin => pluginCard(plugin)} />)
                 : pagePlugins.length === 0
                 ? <EmptyResults message={basePage.length > 0 ? 'hostFilterEmpty' : pluginsAll.length > 0 ? 'blockedFilteredEmpty' : 'empty'} t={t}
                     onClear={data.plugins.length > 0 && (q !== '' || cat !== 'all' || source !== 'all' || timeRange !== 'all' || compatibleWithHost) ? () => {

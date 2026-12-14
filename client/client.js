@@ -11683,7 +11683,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			/** The profile this page is running in, for the manual command's own
 			* `--profile` token (#872). The catalog's is always `web`. */
 			const [profileName, setProfileName] = (0, react.useState)(null);
-			const compatibilityDemandOwner = (0, react.useRef)({});
 			const [catsOpen, setCatsOpen] = (0, react.useState)(false);
 			/** Themes tab: independent from Discover's sort/time state above — a
 			* search or sort choice in one tab has no business resetting the other. */
@@ -11967,7 +11966,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				collapsedGroups,
 				commentsFor,
 				compatibility,
-				compatibilityDemandOwner,
 				compatibilityNotice,
 				compatibleWithHost,
 				configNamespaceIssues,
@@ -13971,9 +13969,22 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/**
 		* Market lists and install: the derived Discover/Favorites/Themes lists with pagination, file download and the install flow.
 		*/
+		function useCompatibilityDemand(data, keys) {
+			const compatibilityDemandOwner = (0, react.useRef)({});
+			const compatibilityKeys = keys.join("\0");
+			(0, react.useEffect)(() => {
+				discoveryScan.setDemand(compatibilityDemandOwner.current, data, compatibilityKeys === "" ? [] : compatibilityKeys.split("\0"));
+			}, [data, compatibilityKeys]);
+			(0, react.useEffect)(() => {
+				const owner = compatibilityDemandOwner.current;
+				return () => {
+					discoveryScan.removeDemand(owner);
+				};
+			}, []);
+		}
 		/** derived lists and pagination, download and install. */
 		function useMarketInstall(c) {
-			const { blockedNameSet, blockedNames, cat, catalogPreview, source, compatibilityDemandOwner, compatibleWithHost, data, favSortDir, favSortField, favTimeRange, favoriteUrlSet, favoriteUrls, hostCompatibility, installed, lang, marketGone, nextRecordId, q, qFavorites, qThemes, refreshInstalled, rememberDrainMarker, repoHints, repoIdentities, scrollToTop, setActivationWarnings, setActivations, setBuildsSkipped, setBusyUrl, setCompatibilityNotice, setConfirming, setDoneUrls, setHostIncompatible, setHotNames, setHotUrls, setInstallError, setMigrationConfirm, setOperationsOpen, setRecords, setReplacing, setRollingBack, sortDir, sortField, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, timeRange } = c;
+			const { blockedNameSet, blockedNames, cat, catalogPreview, source, compatibleWithHost, data, favSortDir, favSortField, favTimeRange, favoriteUrlSet, favoriteUrls, hostCompatibility, installed, lang, marketGone, nextRecordId, q, qFavorites, qThemes, refreshInstalled, rememberDrainMarker, repoHints, repoIdentities, scrollToTop, setActivationWarnings, setActivations, setBuildsSkipped, setBusyUrl, setCompatibilityNotice, setConfirming, setDoneUrls, setHostIncompatible, setHotNames, setHotUrls, setInstallError, setMigrationConfirm, setOperationsOpen, setRecords, setReplacing, setRollingBack, sortDir, sortField, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, timeRange } = c;
 			const discoverCatalog = data ?? catalogPreview;
 			const pluginsAll = (0, react.useMemo)(() => {
 				if (discoverCatalog === null) return [];
@@ -14095,11 +14106,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const recentPlugins = baseRecent.filter(compatible);
 			const hasRecent = recentPlugins.length > 0;
 			const discoverCandidates = [.../* @__PURE__ */ new Set([...basePage, ...!recentHidden && !recentCollapsed ? baseRecent : []])];
-			const pageHostPackages = [...new Set(discoverCandidates.map(hostCompatibilityKey).filter((key) => key !== null))];
-			const pageVerdicts = discoverCandidates.map(hostVerdict);
-			const loadedHostPackages = pageHostPackages.filter((key) => hostCompatibility[key] !== void 0).length;
-			const hostHiddenCount = pageVerdicts.filter((verdict) => verdict?.status === "incompatible").length;
-			const hostUnavailableCount = pageVerdicts.filter((verdict) => verdict?.basis === "unavailable").length;
 			const themePluginsAll = (0, react.useMemo)(() => data === null ? [] : visiblePlugins(data.plugins, {
 				category: "theme",
 				query: qThemes,
@@ -14194,16 +14200,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				repoIdentities,
 				repoHints
 			]);
-			const compatibilityKeys = (marketGone ? [] : tab === "discover" ? pageHostPackages : tab === "favorites" ? favoritePagePlugins.map(hostCompatibilityKey).filter((key) => key !== null) : tab === "installed" ? installedHostPackages : []).join("\0");
-			(0, react.useEffect)(() => {
-				discoveryScan.setDemand(compatibilityDemandOwner.current, data, compatibilityKeys === "" ? [] : compatibilityKeys.split("\0"));
-			}, [data, compatibilityKeys]);
-			(0, react.useEffect)(() => {
-				const owner = compatibilityDemandOwner.current;
-				return () => {
-					discoveryScan.removeDemand(owner);
-				};
-			}, []);
+			useCompatibilityDemand(data, marketGone ? [] : tab === "favorites" ? favoritePagePlugins.map(hostCompatibilityKey).filter((key) => key !== null) : tab === "installed" ? installedHostPackages : []);
 			const favoriteStale = (0, react.useMemo)(() => data === null ? [] : staleFavoriteUrls(favoriteUrls, data.plugins), [data, favoriteUrls]);
 			const favoritesAllStale = favoriteUrls.length > 0 && favoriteStale.length === favoriteUrls.length && qFavorites.trim() === "";
 			/** Tab badge counts catalog-visible bookmarks once the registry is loaded. */
@@ -14532,11 +14529,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				goToPage,
 				hasRecent,
 				hideRecent,
-				hostHiddenCount,
-				hostUnavailableCount,
+				compatible,
+				discoverCandidates,
+				hostVerdict,
 				installedBlocked,
-				loadedHostPackages,
-				pageHostPackages,
 				pagePlugins,
 				pageSize,
 				pluginsAll,
@@ -22722,7 +22718,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			});
 		}
 		function DiscoverTab({ c }) {
-			const { basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostHiddenCount, hostUnavailableCount, hostVersion, lang, loadCatalog, loadError, loadedHostPackages, pageHostPackages, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
+			const { basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
 			const data = catalog ?? catalogPreview;
 			const recentRowRef = (0, react.useRef)(null);
 			const failedSources = useFailedSources();
@@ -22735,6 +22731,14 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return plugin === void 0 ? [] : [plugin];
 				});
 			}, [aiSearch.picks, catalog]);
+			const discoverCandidates = aiPlugins ?? c.discoverCandidates;
+			const pageHostPackages = [...new Set(discoverCandidates.map(hostCompatibilityKey).filter((key) => key !== null))];
+			const pageVerdicts = discoverCandidates.map(hostVerdict);
+			const loadedHostPackages = pageHostPackages.filter((key) => hostCompatibility[key] !== void 0).length;
+			const hostHiddenCount = pageVerdicts.filter((verdict) => verdict?.status === "incompatible").length;
+			const hostUnavailableCount = pageVerdicts.filter((verdict) => verdict?.basis === "unavailable").length;
+			useCompatibilityDemand(catalog, pageHostPackages);
+			const visiblePicks = aiPlugins?.filter(c.compatible) ?? null;
 			return data === null || loadError !== null && catalogPreview === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CatalogStatus, { c }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				catalogPreview !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.updateCheckNotice,
@@ -22889,11 +22893,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						render: (plugin) => pluginCard(plugin)
 					})
 				}),
-				aiPlugins !== null ? aiPlugins.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
-					message: "aiSearchEmpty",
+				visiblePicks !== null ? visiblePicks.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
+					message: aiPlugins?.length ? "hostFilterEmpty" : "aiSearchEmpty",
 					t
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Masonry, {
-					items: aiPlugins,
+					items: visiblePicks,
 					render: (plugin) => pluginCard(plugin)
 				}) : pagePlugins.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
 					message: basePage.length > 0 ? "hostFilterEmpty" : pluginsAll.length > 0 ? "blockedFilteredEmpty" : "empty",

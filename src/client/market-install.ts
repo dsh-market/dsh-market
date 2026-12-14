@@ -2,7 +2,7 @@
  * Market lists and install: the derived Discover/Favorites/Themes lists with pagination, file download and the install flow.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type ActivationInfo,
   api,
@@ -30,9 +30,23 @@ import type { CompatibilityNotice, ConflictNotice, MarketSectionProps } from './
 import type { MarketStateCtx } from './market-state.tsx'
 import type { MarketSyncCtx } from './market-sync.ts'
 
+// Each mounted view owns its demand. Switching lists replaces the keys and
+// unmounting drops them without disturbing another market surface.
+export function useCompatibilityDemand(data: MarketStateCtx['data'], keys: readonly string[]) {
+  const compatibilityDemandOwner = useRef({})
+  const compatibilityKeys = keys.join('\u0000')
+  useEffect(() => {
+    discoveryScan.setDemand(compatibilityDemandOwner.current, data, compatibilityKeys === '' ? [] : compatibilityKeys.split('\u0000'))
+  }, [data, compatibilityKeys])
+  useEffect(() => {
+    const owner = compatibilityDemandOwner.current
+    return () => { discoveryScan.removeDemand(owner) }
+  }, [])
+}
+
 type MarketInstallIn = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
-    'blockedNames' | 'cat' | 'catalogPreview' | 'source' | 'compatibilityDemandOwner' | 'compatibleWithHost' | 'data' |
+    'blockedNames' | 'cat' | 'catalogPreview' | 'source' | 'compatibleWithHost' | 'data' |
     'favSortDir' | 'favSortField' | 'favTimeRange' | 'favoriteUrls' | 'hostCompatibility' |
     'installed' | 'lang' | 'marketGone' | 'nextRecordId' | 'q' | 'qFavorites' | 'qThemes' |
     'refreshInstalled' | 'repoHints' | 'repoIdentities' | 'setActivationWarnings' | 'setActivations' |
@@ -47,7 +61,7 @@ type MarketInstallIn = { props: MarketSectionProps }
 /** derived lists and pagination, download and install. */
 export function useMarketInstall(c: MarketInstallIn) {
   const {
-    blockedNameSet, blockedNames, cat, catalogPreview, source, compatibilityDemandOwner, compatibleWithHost, data,
+    blockedNameSet, blockedNames, cat, catalogPreview, source, compatibleWithHost, data,
     favSortDir, favSortField, favTimeRange, favoriteUrlSet, favoriteUrls, hostCompatibility,
     installed, lang, marketGone, nextRecordId, q, qFavorites, qThemes, refreshInstalled,
     rememberDrainMarker, repoHints, repoIdentities, scrollToTop, setActivationWarnings,
@@ -176,11 +190,6 @@ export function useMarketInstall(c: MarketInstallIn) {
   // A catalog card can appear both in the grid and in the recent strip.
   // Keep distinct cards in counts even when they share the same lookup key.
   const discoverCandidates = [...new Set([...basePage, ...(!recentHidden && !recentCollapsed ? baseRecent : [])])]
-  const pageHostPackages = [...new Set(discoverCandidates.map(hostCompatibilityKey).filter(key => key !== null))]
-  const pageVerdicts = discoverCandidates.map(hostVerdict)
-  const loadedHostPackages = pageHostPackages.filter(key => hostCompatibility[key] !== undefined).length
-  const hostHiddenCount = pageVerdicts.filter(verdict => verdict?.status === 'incompatible').length
-  const hostUnavailableCount = pageVerdicts.filter(verdict => verdict?.basis === 'unavailable').length
 
   const themePluginsAll = useMemo(
     () => (data === null ? [] : visiblePlugins(data.plugins, {
@@ -262,17 +271,9 @@ export function useMarketInstall(c: MarketInstallIn) {
   // Favorites reuse pluginCard (and its host-requirement badge). Discover
   // already loads compatibility for the current page; without the same
   // fetch here the badge stays on "Reading host requirement…" forever.
-  const compatibilityKeys = (marketGone ? [] : tab === 'discover' ? pageHostPackages
-    : tab === 'favorites' ? favoritePagePlugins.map(hostCompatibilityKey).filter(key => key !== null)
-    : tab === 'installed' ? installedHostPackages
-    : []).join('\u0000')
-  useEffect(() => {
-    discoveryScan.setDemand(compatibilityDemandOwner.current, data, compatibilityKeys === '' ? [] : compatibilityKeys.split('\u0000'))
-  }, [data, compatibilityKeys])
-  useEffect(() => {
-    const owner = compatibilityDemandOwner.current
-    return () => { discoveryScan.removeDemand(owner) }
-  }, [])
+  useCompatibilityDemand(data, marketGone ? [] : tab === 'favorites'
+    ? favoritePagePlugins.map(hostCompatibilityKey).filter(key => key !== null)
+    : tab === 'installed' ? installedHostPackages : [])
   const favoriteStale = useMemo(
     () => (data === null ? [] : staleFavoriteUrls(favoriteUrls, data.plugins)),
     [data, favoriteUrls])
@@ -673,8 +674,8 @@ export function useMarketInstall(c: MarketInstallIn) {
     currentPage, discoverMore, doInstall, doReplace, doRollback, downloadFile, favoriteListed,
     favoritePagePlugins, favoritePageThemes, favoritePluginMore, favoritePluginPagination,
     favoritePlugins, favoriteStale, favoriteTabCount, favoriteThemeMore, favoriteThemePagination,
-    favoriteThemes, favoritesAllStale, goToPage, hasRecent, hideRecent, hostHiddenCount,
-    hostUnavailableCount, installedBlocked, loadedHostPackages, pageHostPackages, pagePlugins,
+    favoriteThemes, favoritesAllStale, goToPage, hasRecent, hideRecent, compatible, discoverCandidates, hostVerdict,
+    installedBlocked, pagePlugins,
     pageSize, pluginsAll, pluginsUnblocked, recentCollapsed, recentHidden, recentPlugins,
     shadowSummary, showRecent, themeMore, themePagePlugins, themePagination, themePlugins,
     themePluginsAll, toggleRecentCollapsed, totalPages,

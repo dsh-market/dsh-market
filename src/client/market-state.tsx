@@ -1101,7 +1101,6 @@ const t = props.t
   /** The profile this page is running in, for the manual command's own
    * `--profile` token (#872). The catalog's is always `web`. */
   const [profileName, setProfileName] = useState<string | null>(null)
-  const compatibilityDemandOwner = useRef({})
   const [catsOpen, setCatsOpen] = useState(false)
   /** Themes tab: independent from Discover's sort/time state above — a
    * search or sort choice in one tab has no business resetting the other. */
@@ -1372,7 +1371,7 @@ const t = props.t
     blockNoticeDone, blockOpGen, blockedNames, bodyRef, bootId, bootIdRef, brokenPluginNames,
     brokenPlugins, buildsSkipped, busyUrl, cancelling, capsOpen, cat, catalogPreview, catalogVersionTip,
     catsFloorRef, catsOpen, catsSentinel, catsStuck, catsWrapRef, checkingUpdates, checkoutRecovery,
-    clearingStale, cmdOpen, collapsedGroups, commentsFor, compatibility, compatibilityDemandOwner,
+    clearingStale, cmdOpen, collapsedGroups, commentsFor, compatibility,
     compatibilityNotice, compatibleWithHost, configNamespaceIssues, confirming, creatingGroup, data,
     debuggerLatch, deletingGroup, describePlugin, disabledNames, discoverSearchReset,
     dismissBrokenError, dismissBrokenGen, dismissingBroken, doExportLog, doneUrls, drainingRef,
