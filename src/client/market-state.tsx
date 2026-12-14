@@ -7,6 +7,7 @@ import {
   type ActivationInfo,
   api,
   type GistExportResult,
+  type HostCompatibilityMap,
   type InstalledMap,
   type InstalledRepoHints,
   type InstalledRepoIdentities,
@@ -64,6 +65,13 @@ import { isHostDependencyFinding } from './MarketStatusParts.tsx'
  */
 let cachedInstalled: InstalledMap | null = null
 let cachedLocalDescriptions: Record<string, string> = {}
+/**
+ * What each installed package's own manifest declares about this host (#1406).
+ * On disk it is the only answer that describes the version the card shows, so
+ * it is cached with the installed list it belongs to — a remount that starts
+ * from an empty map would flash every chip back to "reading".
+ */
+let cachedInstalledCompatibility: HostCompatibilityMap = {}
 let cachedRepoIdentities: InstalledRepoIdentities | null = null
 let cachedRepoHints: InstalledRepoHints | null = null
 interface UpdateCheckSnapshot {
@@ -144,6 +152,7 @@ export function resetHostCompatibilityCache(): void {
   resetUpdateCheck(null)
   cachedInstalledReady = false
   cachedLocalDescriptions = {}
+  cachedInstalledCompatibility = {}
   cachedSkins = []
   cachedDisabledNames = []
   cachedInstalledFiles = []
@@ -279,6 +288,12 @@ const t = props.t
   const [installed, setInstalledState] = useState<InstalledMap>(cachedInstalled ?? {})
   const [localDescriptions, setLocalDescriptionsState] = useState<Record<string, string>>(() => cachedLocalDescriptions)
   const setLocalDescriptions = useCallback(cacheState(value => { cachedLocalDescriptions = value }, setLocalDescriptionsState), [])
+  const [installedCompatibility, setInstalledCompatibilityState] = useState<HostCompatibilityMap>(
+    () => cachedInstalledCompatibility)
+  const setInstalledCompatibility = useCallback(
+    cacheState((value: HostCompatibilityMap) => { cachedInstalledCompatibility = value }, setInstalledCompatibilityState),
+    [],
+  )
   const [repoIdentities, setRepoIdentitiesState] = useState<InstalledRepoIdentities>(cachedRepoIdentities ?? {})
   const setRepoIdentities = useCallback((value: InstalledRepoIdentities) => {
     cachedRepoIdentities = value
@@ -1229,6 +1244,13 @@ const t = props.t
           installedCheckCommitted = request
         }
         setInstalledState(installed)
+        // The chips on this list describe the versions this list shows, so
+        // they arrive with it: the discovery scan can only answer for the
+        // catalog's version, which lags the profile (#1406).
+        if (body.installedCompatibility !== null && typeof body.installedCompatibility === 'object'
+          && !Array.isArray(body.installedCompatibility)) {
+          setInstalledCompatibility(body.installedCompatibility as HostCompatibilityMap)
+        }
         if (notification !== undefined) {
           cachedInstalledReady = true
           setInstalledReady(true)
@@ -1383,7 +1405,7 @@ const t = props.t
     groups, headFloorRef, headRef, hostBusy, hostBusyNames, hostCompatHeld, hostCompatHeldHours,
     hostCompatWindowHours, hostCompatibility, hostDependencyFindings, hostDirectoryPicker, hostIncompatible, hostVersion,
     hotNames, hotUrls, idleStrikes, ignoredUpdateNames, installError, installTimes, installed,
-    installedBundles, installedFiles, installedMenuName, installedReadGen, installedSearchReset,
+    installedBundles, installedCompatibility, installedFiles, installedMenuName, installedReadGen, installedSearchReset,
     installedSort, installedView, lang, lightbox, loadError, loadedDisabled, localDescriptions,
     marketGone, migrationConfirm, mounted, mountedRef, newGroupName, nextRecordId, noteDraft, notes,
     notesFor, notesRequest, notesState, notificationSnapshot, notingName, openInHost, openLightbox,

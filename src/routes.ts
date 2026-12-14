@@ -34,7 +34,7 @@ import {
 } from './hot.ts'
 import { createGroup, deleteGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
 import { dshHostInfo, findDshInstallDir } from './dsh-install.ts'
-import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, type HostCompatibility } from './discovery-compatibility.ts'
+import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, manifestFacts, type HostCompatibility } from './discovery-compatibility.ts'
 import { configurePersistentLog, exportLogs, logEvent, readPersistentLog } from './log.ts'
 import { marketFetch } from './net.ts'
 import { candidateInsertedIds, findRowIdConflicts, protectedRowIds } from './row-conflicts.ts'
@@ -5046,6 +5046,26 @@ export function mountMarketRoutes(
         const installedManifests = new Map(Object.keys(installed).map(
           packageName => [packageName, readInstalledManifest(config.profile, packageName, activeProfileDir)] as const,
         ))
+        // The host requirement on an installed row must describe the version
+        // that is ON DISK. The discovery scan answers for the catalog entry's
+        // version, and the catalog is rebuilt daily: a package installed or
+        // updated outside the market — the dsh CLI, a pnpm update — can be
+        // ahead of it, so its card was judged, and could be flagged red,
+        // against a release the profile does not contain (#1406). The
+        // manifests read above already carry the declarations, so this is pure
+        // arithmetic on data in hand: no registry round trip, no second scan.
+        const installedCompatibility: Record<string, HostCompatibility> = {}
+        {
+          const runtime = dshHostInfo()
+          const hostVersion = runtime?.version ?? null
+          const hostPackages = corePackageNames(runtime?.directory ?? null)
+          for (const [packageName, manifest] of installedManifests) {
+            if (manifest === null) continue
+            installedCompatibility[packageName] = deriveHostCompatibility(
+              manifestFacts(manifest), hostVersion, hostPackages,
+            )
+          }
+        }
         // Display-only fallback for packages absent from the catalog (#1147).
         // Reuse these manifests; never use their metadata to infer a source.
         const descriptions: Record<string, string> = {}
@@ -5198,6 +5218,10 @@ export function mountMarketRoutes(
           // Only packages with a finding appear, so a healthy profile sends
           // nothing and the row renders nothing.
           configNamespaces: configNamespaces.length > 0 ? configNamespaces : undefined,
+          // What each installed row's own manifest declares about this host
+          // (#1406). Absent for a package that is not on disk, which is where
+          // the row asks the discovery scan instead.
+          installedCompatibility,
         })
       },
     }),

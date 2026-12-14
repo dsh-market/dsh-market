@@ -1181,6 +1181,57 @@ describe('flat Desktop host consumers (#553)', () => {
   })
 })
 
+describe('installed row host requirements (#1406)', () => {
+  const resourcesDescriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+  afterEach(() => {
+    if (resourcesDescriptor === undefined) delete (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+    else Object.defineProperty(process, 'resourcesPath', resourcesDescriptor)
+  })
+
+  it('reads the declaration of the version on disk, not of the release the catalog still lists', async () => {
+    // The catalog is rebuilt daily, so a package installed or updated outside
+    // the market can be ahead of it. The scan answers for the catalog entry's
+    // version; the card shows the profile's. Judging the card by the catalog
+    // flagged a compatible release as incompatible (#1406).
+    const resources = join(home, 'resources')
+    const app = join(resources, 'app')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop', version: '0.1.0-rc.12' }))
+    for (const name of ['dsh-base', 'dsh-web-app', 'dsh-web', 'dsh-settings']) {
+      const dir = join(app, 'node_modules', '@deepseek-ai', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: `@deepseek-ai/${name}`, version: '0.1.0-rc.12' }))
+    }
+    Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true })
+
+    const dir = fake.profileDir
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      dependencies: { 'cost-meter': '1.9.114', 'stale-meter': '1.9.112', 'not-on-disk': '1.0.0' },
+    }))
+    const packages: Array<[string, unknown]> = [
+      // Declares a range this host satisfies.
+      ['cost-meter', { name: 'cost-meter', version: '1.9.114', engines: { dsh: '>=0.1.0-rc.1' } }],
+      // Declares one it does not.
+      ['stale-meter', { name: 'stale-meter', version: '1.9.112', engines: { dsh: '>=0.1.0-rc.20' } }],
+    ]
+    for (const [name, manifest] of packages) {
+      const packageDir = join(dir, 'node_modules', name)
+      mkdirSync(packageDir, { recursive: true })
+      writeFileSync(join(packageDir, 'package.json'), JSON.stringify(manifest))
+    }
+
+    const listed = await bed.dispatch('GET', '/dsh-market/installed')
+    expect(listed.status).toBe(200)
+    expect(listed.json.installedCompatibility).toMatchObject({
+      'cost-meter': { status: 'compatible', basis: 'manifest', requirement: '>=0.1.0-rc.1' },
+      'stale-meter': { status: 'incompatible', basis: 'manifest', requirement: '>=0.1.0-rc.20' },
+    })
+    // Nothing on disk means no version to describe: that row keeps asking the
+    // discovery scan instead of being told about a copy it does not have.
+    expect(listed.json.installedCompatibility['not-on-disk']).toBeUndefined()
+  })
+})
+
 describe('host-provided profile and package-operation seams', () => {
   it('mounts ordinary routes for a dotted, Unicode, spaced DSH profile name (#260)', async () => {
     bed.dispose()

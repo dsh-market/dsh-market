@@ -193,6 +193,31 @@ export interface HostCompatibility {
 /** npm package name or GitHub catalog URL -> discovery-time host verdict. */
 export type HostCompatibilityMap = Record<string, HostCompatibility>
 
+/**
+ * The host requirement an installed row may show, and which version it
+ * describes (#1406).
+ *
+ * The scan can only answer for a catalog entry's version — `describeEntry`
+ * sends that version as the hint — while the card's version comes from the
+ * profile. Those disagree the moment a package is installed or updated outside
+ * the market, or updated past the release the daily catalog still lists, and
+ * the row then carries a verdict about a copy the user does not have: a
+ * release that declares `>=0.3.0-0` read as incompatible because the catalog
+ * entry it replaced declared `<0.3.0-0`. The manifest on disk answers for the
+ * version that is actually there, so it wins; the scan stays the answer for a
+ * row with nothing on disk to read.
+ */
+export function installedRowCompatibility(
+  onDisk: HostCompatibilityMap | undefined,
+  name: string,
+  scanKey: string | null,
+  scan: HostCompatibilityMap,
+): HostCompatibility | undefined {
+  const local = onDisk?.[name]
+  if (local !== undefined) return local
+  return scanKey === null ? undefined : scan[scanKey]
+}
+
 /** Keep GitHub packages in one repository distinct, independently of their display names. */
 export function hostCompatibilityKey(plugin: Pick<RegistryPlugin, 'npm' | 'url'>): string | null {
   if (typeof plugin.npm === 'string' && plugin.npm !== '') return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null
@@ -548,6 +573,13 @@ export interface InstalledPayload {
   activation?: Record<string, ActivationInfo>
   diagnostics?: DiagnosticReportV1
   live?: string[]
+  /**
+   * What each installed package's own manifest on disk declares about this
+   * host (#1406). Present only for a package that is actually in
+   * `node_modules`: a row with nothing on disk has no version to describe and
+   * keeps asking the discovery scan.
+   */
+  installedCompatibility?: HostCompatibilityMap
   /** Plugins the user switched off; persisted across restarts (#60). */
   disabled?: string[]
   /**

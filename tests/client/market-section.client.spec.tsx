@@ -4070,6 +4070,54 @@ describe('MarketSection (jsdom)', () => {
     expect(within(badCard!).getByText(en.installedIncompatTitle)).toBeTruthy()
   })
 
+  it('gives an installed row the requirement of the version on disk, not the catalog entry (#1406)', async () => {
+    // The catalog lags the profile. The scan answers for the catalog entry's
+    // version, so a row updated past it was judged against a release the user
+    // does not have and went red on a compatible copy.
+    const name = 'dsh-stale-catalog-chip'
+    const base = REGISTRY.plugins[0]!
+    localStorage.setItem('dshm-host-filter', 'all')
+    const onDisk = '>=0.2.0-rc.1 || >=0.3.0-0'
+    const catalogEntry = '>=0.2.0-rc.1 <0.3.0-0'
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'live',
+        hostVersion: '0.3.0-rc.2',
+        registry: {
+          ...REGISTRY,
+          count: REGISTRY.count + 1,
+          plugins: [...REGISTRY.plugins, { ...base, name, npm: name, url: `https://github.com/t/${name}` }],
+        },
+      },
+      '/dsh-market/installed': {
+        profile: 'desktop',
+        installed: { [name]: '1.9.114' },
+        live: [name],
+        activation: { [name]: { state: 'live', hot: true, bundle: true, reasons: [] } },
+        // 1.9.114 is what the profile holds; the catalog still lists 1.9.112.
+        installedCompatibility: {
+          [name]: { status: 'compatible', basis: 'manifest', requirement: onDisk,
+            declarations: [{ kind: 'engine', range: onDisk }] },
+        },
+      },
+      '/dsh-market/updates': { updates: {
+        [name]: { kind: 'npm', version: '1.9.114', current: '1.9.114', latest: '1.9.114', updateAvailable: false },
+      } },
+      '/dsh-market/discovery-compatibility': (body: { packages?: string[] }) => ({
+        hostVersion: '0.3.0-rc.2',
+        plugins: Object.fromEntries((body.packages ?? []).map(key => [key, { status: 'incompatible', basis: 'manifest',
+          requirement: catalogEntry, declarations: [{ kind: 'engine', range: catalogEntry }] }])),
+      }),
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    await screen.findByText(name)
+    const chip = await screen.findByText(en.hostRequirement.replace('{0}', onDisk))
+    expect(chip.getAttribute('data-status')).toBe('compatible')
+    expect(chip.className).not.toMatch(/hostRequirementBad/)
+    // The verdict about the release the catalog still lists never lands here.
+    expect(screen.queryByText(en.hostRequirement.replace('{0}', catalogEntry))).toBeNull()
+  })
+
   it('does not leave an uncatalogued install stuck on host-requirement loading', async () => {
     // DiscoveryScan only POSTs keys it can describe from the catalog. A bare
     // installed name must not demand a scan that never settles, or the chip
