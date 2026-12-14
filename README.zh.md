@@ -48,7 +48,7 @@
 </tr>
 <tr>
 <td width="180" align="center"><a href="https://subrouter.ai/register?aff=DXAy&lang=zh"><img src="assets/partners/subrouter.png" alt="SubRouter" width="150"></a></td>
-<td>SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。</td>
+<td>SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。<br><a href="https://subrouter.ai/register?aff=DXAy&lang=zh">https://subrouter.ai/register?aff=DXAy&lang=zh</a></td>
 </tr>
 </table>
 

@@ -159,8 +159,8 @@
     "mark": "assets/partners/subrouter-mark.png",
     "site": "site/assets/subrouter.png",
     "readme": {
-      "zh": "SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。",
-      "en": "SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go."
+      "zh": "SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。<br><a href=\"{url}\">{url}</a>",
+      "en": "SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go.<br><a href=\"{url}\">{url}</a>"
     },
     "until": null
   }

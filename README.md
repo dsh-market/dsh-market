@@ -48,7 +48,7 @@ One-click themes: install, switch live, no restart.
 </tr>
 <tr>
 <td width="180" align="center"><a href="https://subrouter.ai/register?aff=DXAy&lang=zh"><img src="assets/partners/subrouter.png" alt="SubRouter" width="150"></a></td>
-<td>SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go.</td>
+<td>SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go.<br><a href="https://subrouter.ai/register?aff=DXAy&lang=zh">https://subrouter.ai/register?aff=DXAy&lang=zh</a></td>
 </tr>
 </table>
 

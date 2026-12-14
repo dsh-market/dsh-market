@@ -144,11 +144,11 @@ describe('README sponsor sections', () => {
     expect(enReadme.indexOf('Cheso')).toBeLessThan(enReadme.indexOf('HuaLongAI'))
 
     expect(enReadme).toContain(`<a href="${subrouterUrl}"><img src="assets/partners/subrouter.png" alt="SubRouter" width="150"></a>`)
-    expect(enReadme).toContain('<td>SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go.</td>')
+    expect(enReadme).toContain(`<td>SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go.<br><a href="${subrouterUrl}">${subrouterUrl}</a></td>`)
     expect(enReadme.indexOf('SubRouter')).toBeGreaterThan(enReadme.indexOf('HuaLongAI'))
 
     expect(zhReadme).toContain(`<a href="${subrouterUrl}"><img src="assets/partners/subrouter.png" alt="SubRouter" width="150"></a>`)
-    expect(zhReadme).toContain('<td>SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。</td>')
+    expect(zhReadme).toContain(`<td>SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。<br><a href="${subrouterUrl}">${subrouterUrl}</a></td>`)
     expect(zhReadme.indexOf('SubRouter')).toBeGreaterThan(zhReadme.indexOf('华龙算力'))
 
     const strip = sponsorStripHtml(sponsors, 'en') as string
