@@ -6722,6 +6722,30 @@ describe('blocked plugins (#657)', () => {
     expect(await screen.findByText('Loop task runner')).toBeTruthy()
   })
 
+  it('keeps hidden plugins out of AI results, including the last visible pick', async () => {
+    const picks = REGISTRY.plugins.slice(0, 2).map(({ name, url }) => ({ name, url, why: 'Fixture' }))
+    stubFetch({
+      '/dsh-market/installed': { profile: 'web', installed: {}, live: [], disabled: [], blocked: ['dsh-loop'] },
+      '/dsh-market/ai-search': { result: { picks, request: 'tools', at: 42 } },
+      '/dsh-market/block': { ok: true, blocked: ['dsh-loop', 'dsh-notify'] },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('whale-skin')
+    await waitFor(() => expect(screen.queryByText('dsh-loop')).toBeNull())
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    fireEvent.change(input, { target: { value: 'tools' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByText('whale-skin')).toBeNull())
+    expect(screen.queryByText('dsh-loop')).toBeNull()
+    const card = screen.getByText('Desktop notifications').closest('[class*="card"]') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: en.groupMore }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en.blockAdd }))
+    expect(await screen.findByText(en.blockedFilteredEmpty)).toBeTruthy()
+    expect(screen.queryByText('dsh-notify')).toBeNull()
+    expect(fetchCalls.filter(call => call.path === '/dsh-market/ai-search')).toHaveLength(1)
+  })
+
   it('skips a hidden plugin from Update all, and still offers it on its own row', async () => {
     stubFetch({
       '/dsh-market/installed': {

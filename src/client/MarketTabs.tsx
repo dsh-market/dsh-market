@@ -540,7 +540,7 @@ type DiscoverTabCtx = { props: MarketSectionProps } & CatalogStatusCtx
     'setSortField' | 'setStuckExpanded' | 'setTimeRange' | 'sortDir' | 'sortField' | 'surface' |
     'timeRange' | 'visibleCats'>
   & Pick<MarketInstallCtx,
-    'basePage' | 'changePageSize' | 'currentPage' | 'discoverMore' | 'goToPage' | 'hasRecent' |
+    'basePage' | 'blockedPlugins' | 'changePageSize' | 'currentPage' | 'discoverMore' | 'goToPage' | 'hasRecent' |
     'hideRecent' | 'hostHiddenCount' | 'hostUnavailableCount' | 'loadedHostPackages' |
     'pageHostPackages' | 'pagePlugins' | 'pageSize' | 'pluginsAll' | 'pluginsUnblocked' |
     'recentCollapsed' | 'recentHidden' | 'recentPlugins' | 'showRecent' | 'toggleRecentCollapsed' |
@@ -564,7 +564,7 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
   const aiSearch = useAiSearch(t)
   // AI picks resolved to the catalog's own entries (by repository URL: names
   // are not unique), in the model's order, drawn exactly like ordinary results.
-  const aiPlugins = useMemo(() => {
+  const aiMatches = useMemo(() => {
     if (aiSearch.picks === null || catalog === null) return null
     const byUrl = new Map(catalog.plugins.map(plugin => [plugin.url, plugin]))
     return aiSearch.picks.flatMap(pick => {
@@ -572,6 +572,8 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
       return plugin === undefined ? [] : [plugin]
     })
   }, [aiSearch.picks, catalog])
+  // Both lists contain the catalog objects, including matches by installed alias.
+  const aiPlugins = aiMatches?.filter(plugin => !c.blockedPlugins.includes(plugin)) ?? null
   return (
     data === null || (loadError !== null && catalogPreview === null)
       ? <CatalogStatus c={c} />
@@ -709,7 +711,7 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
               )}
               {aiPlugins !== null
                 ? (aiPlugins.length === 0
-                    ? <EmptyResults message="aiSearchEmpty" t={t} />
+                    ? <EmptyResults message={aiMatches?.length ? 'blockedFilteredEmpty' : 'aiSearchEmpty'} t={t} />
                     : <Masonry items={aiPlugins} render={plugin => pluginCard(plugin)} />)
                 : pagePlugins.length === 0
                 ? <EmptyResults message={basePage.length > 0 ? 'hostFilterEmpty' : pluginsAll.length > 0 ? 'blockedFilteredEmpty' : 'empty'} t={t}

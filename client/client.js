@@ -22727,7 +22727,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const recentRowRef = (0, react.useRef)(null);
 			const failedSources = useFailedSources();
 			const aiSearch = useAiSearch(t);
-			const aiPlugins = (0, react.useMemo)(() => {
+			const aiMatches = (0, react.useMemo)(() => {
 				if (aiSearch.picks === null || catalog === null) return null;
 				const byUrl = new Map(catalog.plugins.map((plugin) => [plugin.url, plugin]));
 				return aiSearch.picks.flatMap((pick) => {
@@ -22735,6 +22735,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return plugin === void 0 ? [] : [plugin];
 				});
 			}, [aiSearch.picks, catalog]);
+			const aiPlugins = aiMatches?.filter((plugin) => !c.blockedPlugins.includes(plugin)) ?? null;
 			return data === null || loadError !== null && catalogPreview === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CatalogStatus, { c }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				catalogPreview !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.updateCheckNotice,
@@ -22890,7 +22891,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					})
 				}),
 				aiPlugins !== null ? aiPlugins.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
-					message: "aiSearchEmpty",
+					message: aiMatches?.length ? "blockedFilteredEmpty" : "aiSearchEmpty",
 					t
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Masonry, {
 					items: aiPlugins,
