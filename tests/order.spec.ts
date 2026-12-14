@@ -69,8 +69,20 @@ describe('readBundleStack (#98 order)', () => {
 
     const stack = readBundleStack(dir)
     expect(stack.bundles).toEqual(['@deepseek-ai/dsh-base', 'dsh-market', '@deepseek-ai/dsh-web-app', 'demo-plugin'])
-    // Only the three in-box bundles are official; everything else is reorderable.
+    // Only the official in-box profile bundles stay fixed; everything else is reorderable.
     expect(stack.community).toEqual(['dsh-market', 'demo-plugin'])
+  })
+
+  it('treats @deepseek-ai/dsh-acp-app and @deepseek-ai/dsh-sdk-app as fixed in-box bundles', () => {
+    const dir = pdir('acp-profile')
+    writeProfile(dir, {
+      name: 'acp',
+      dsh: {
+        profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-acp-app', '@deepseek-ai/dsh-sdk-app', 'demo-plugin'] },
+      },
+    })
+    const stack = readBundleStack(dir)
+    expect(stack.community).toEqual(['demo-plugin'])
   })
 
   it('returns an empty stack when the manifest is missing or unreadable', () => {

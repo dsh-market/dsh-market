@@ -365,6 +365,8 @@ export function corePackageNames(dshInstallDir: string | null): Set<string> {
     '@deepseek-ai/dsh-base',
     '@deepseek-ai/dsh-web-app',
     '@deepseek-ai/dsh-headless',
+    '@deepseek-ai/dsh-acp-app',
+    '@deepseek-ai/dsh-sdk-app',
     '@deepseek-ai/dsh-app-boot',
     '@deepseek-ai/dsh-home-paths',
     '@deepseek-ai/dsh-launch-environment',
