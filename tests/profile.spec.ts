@@ -89,6 +89,8 @@ describe('readInstalled', () => {
       '@deepseek-ai/dsh-base': 'latest',
       '@deepseek-ai/dsh-web-app': 'latest',
       '@deepseek-ai/dsh-headless': 'latest',
+      '@deepseek-ai/dsh-acp-app': 'latest',
+      '@deepseek-ai/dsh-sdk-app': 'latest',
       // Community plugin published under the official scope (github source).
       '@deepseek-ai/dsh-security-audit': 'github:omdsh-dev/dsh-security-audit',
       dshmarket: '^1.2.3',
