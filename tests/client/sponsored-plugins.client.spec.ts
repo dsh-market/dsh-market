@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegistryPlugin } from '../../src/client/market-data.ts'
 import { orgPolicy, setOrgPolicy } from '../../src/client/org-policy.ts'
 import { sponsorOfPlugin, trackSponsoredCarouselClick, withSponsoredFirst } from '../../src/client/sponsored-plugins.ts'
+import { SPONSORS } from '../../src/client/sponsors.generated.ts'
 
 const sponsor = (over: Record<string, unknown> = {}) => ({
   id: 's', name: { zh: 'S', en: 'S', ja: 'S' }, scope: { zh: '', en: '', ja: '' }, url: 'https://s.example', pluginUrl: 'https://s.example/p',
@@ -89,6 +90,15 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
     expect(chesoSponsor?.url).toBe('https://cheso.ai/agent?channel=dsh-market&source=market')
     expect(chesoSponsor?.pluginUrl).toBe('https://cheso.ai/agent?channel=dsh-market&source=carousel')
     expect(chesoSponsor?.pluginLogo).toMatch(/^data:image\/png;base64,/)
+
+    // SubRouter sits last in the sponsor bar/popover (after HuaLongAI) and does not enter Recently added.
+    expect(SPONSORS.map(s => s.id)).toEqual(['modelgo', 'qiniu', 'fenno', 'cheso', 'hualong', 'subrouter'])
+    const subrouter = SPONSORS[SPONSORS.length - 1]!
+    expect(subrouter.id).toBe('subrouter')
+    expect(subrouter.url).toBe('https://subrouter.ai/register?aff=DXAy&lang=zh')
+    expect(subrouter.scope.zh).toBe('一个密钥一键接入，按量付费')
+    expect(subrouter.plugins).toEqual([])
+    expect(subrouter.logo).toMatch(/^data:image\/png;base64,/)
   })
 
   it('tracks carousel clicks in the background for sponsored plugins only, respecting orgPolicy and errors', () => {
