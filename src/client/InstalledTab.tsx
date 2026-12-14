@@ -11,6 +11,7 @@ import {
   groupSwitchState,
   hostCompatibilityKey,
   installedDateText,
+  installedRowCompatibility,
   installedStateTag,
   isGenerationSpec,
   isInstalled,
@@ -54,7 +55,7 @@ type InstalledTabCtx = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
     'activations' | 'assignFor' | 'bootId' | 'busyUrl' | 'cancelling' | 'collapsedGroups' |
     'creatingGroup' | 'data' | 'deletingGroup' | 'groupMenuFor' | 'groupOrder' | 'groups' |
-    'hostBusyNames' | 'hostCompatibility' | 'hostVersion' | 'installTimes' | 'installedFiles' | 'installedSearchReset' |
+    'hostBusyNames' | 'hostCompatibility' | 'hostVersion' | 'installTimes' | 'installedCompatibility' | 'installedFiles' | 'installedSearchReset' |
     'installedSort' | 'installedView' | 'lang' | 'newGroupName' | 'noteDraft' | 'notes' |
     'notingName' | 'pendingBackup' | 'progressPct' | 'qInstalled' | 'removingName' | 'repoHints' |
     'repoIdentities' | 'setAddPanel' | 'setAssignFor' | 'setCat' | 'setCollapsedGroups' |
@@ -84,7 +85,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
     deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup,
     doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor,
     groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes,
-    installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames,
+    installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames,
     installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName,
     onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory,
     pendingBackup,
@@ -486,13 +487,24 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                 // - No catalog entry: stay quiet (scan cannot settle → never Loading).
                 // - Activation incompat: status band only — no second red chip.
                 // - Local-dev / missing: quiet.
+                // The verdict describes THIS row's version when its manifest is
+                // on disk, and the catalog entry's version only when there is
+                // nothing to read (#1406): the catalog lags the profile.
                 const compatibilityKey = entry !== undefined ? hostCompatibilityKey(entry) : null
-                const compatibility = compatibilityKey === null
-                  ? undefined
-                  : hostCompatibility[compatibilityKey]
-                const hostChip = hostRequirementChip(compatibility, compatibilityKey, t)
+                const onDiskCompatibility = installedCompatibility[name]
+                const compatibility = installedRowCompatibility(
+                  installedCompatibility, name, compatibilityKey, hostCompatibility)
+                const hostChip = hostRequirementChip(
+                  compatibility,
+                  compatibilityKey ?? (onDiskCompatibility === undefined ? null : name),
+                  t,
+                )
                 const showIncompat = !localDev && act?.state === 'incompatible'
-                const showHostRequirement = !missing && !localDev && !showIncompat && entry !== undefined
+                // A row with no catalog entry is quiet only while nothing knows
+                // its version; its own manifest does (#1406), so it earns the
+                // chip too instead of staying silent about a real requirement.
+                const showHostRequirement = !missing && !localDev && !showIncompat
+                  && (entry !== undefined || onDiskCompatibility !== undefined)
                   // Only a known requirement earns a chip. "undeclared" / "unknown" /
                   // "loading" on every card is noise the user cannot act on.
                   && compatibility?.requirement != null

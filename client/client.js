@@ -4123,6 +4123,25 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}[error.code];
 			return t(key).replace("{0}", error.detail);
 		}
+		/**
+		* The host requirement an installed row may show, and which version it
+		* describes (#1406).
+		*
+		* The scan can only answer for a catalog entry's version — `describeEntry`
+		* sends that version as the hint — while the card's version comes from the
+		* profile. Those disagree the moment a package is installed or updated outside
+		* the market, or updated past the release the daily catalog still lists, and
+		* the row then carries a verdict about a copy the user does not have: a
+		* release that declares `>=0.3.0-0` read as incompatible because the catalog
+		* entry it replaced declared `<0.3.0-0`. The manifest on disk answers for the
+		* version that is actually there, so it wins; the scan stays the answer for a
+		* row with nothing on disk to read.
+		*/
+		function installedRowCompatibility(onDisk, name, scanKey, scan) {
+			const local = onDisk?.[name];
+			if (local !== void 0) return local;
+			return scanKey === null ? void 0 : scan[scanKey];
+		}
 		/** Keep GitHub packages in one repository distinct, independently of their display names. */
 		function hostCompatibilityKey(plugin) {
 			if (typeof plugin.npm === "string" && plugin.npm !== "") return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null;
@@ -10716,6 +10735,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		let cachedInstalled = null;
 		let cachedLocalDescriptions = {};
+		/**
+		* What each installed package's own manifest declares about this host (#1406).
+		* On disk it is the only answer that describes the version the card shows, so
+		* it is cached with the installed list it belongs to — a remount that starts
+		* from an empty map would flash every chip back to "reading".
+		*/
+		let cachedInstalledCompatibility = {};
 		let cachedRepoIdentities = null;
 		let cachedRepoHints = null;
 		const emptyUpdateCheck = {
@@ -10891,6 +10917,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const setLocalDescriptions = (0, react.useCallback)(cacheState((value) => {
 				cachedLocalDescriptions = value;
 			}, setLocalDescriptionsState), []);
+			const [installedCompatibility, setInstalledCompatibilityState] = (0, react.useState)(() => cachedInstalledCompatibility);
+			const setInstalledCompatibility = (0, react.useCallback)(cacheState((value) => {
+				cachedInstalledCompatibility = value;
+			}, setInstalledCompatibilityState), []);
 			const [repoIdentities, setRepoIdentitiesState] = (0, react.useState)(cachedRepoIdentities ?? {});
 			const setRepoIdentities = (0, react.useCallback)((value) => {
 				cachedRepoIdentities = value;
@@ -11813,6 +11843,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						installedCheckCommitted = request;
 					}
 					setInstalledState(installed);
+					if (body.installedCompatibility !== null && typeof body.installedCompatibility === "object" && !Array.isArray(body.installedCompatibility)) setInstalledCompatibility(body.installedCompatibility);
 					if (notification !== void 0) {
 						cachedInstalledReady = true;
 						setInstalledReady(true);
@@ -12037,6 +12068,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				installTimes,
 				installed,
 				installedBundles,
+				installedCompatibility,
 				installedFiles,
 				installedMenuName,
 				installedReadGen,
@@ -23129,7 +23161,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* The Installed tab: list and groups views, update/notes rows, install-task rows and per-plugin menus.
 		*/
 		function InstalledTab({ c }) {
-			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
+			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.installedTopRow,
@@ -23558,10 +23590,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							installedOn === null ? "" : `${t("installedAtLabel")} ${installedOn}`
 						].filter(Boolean);
 						const compatibilityKey = entry !== void 0 ? hostCompatibilityKey(entry) : null;
-						const compatibility = compatibilityKey === null ? void 0 : hostCompatibility[compatibilityKey];
-						const hostChip = hostRequirementChip(compatibility, compatibilityKey, t);
+						const onDiskCompatibility = installedCompatibility[name];
+						const compatibility = installedRowCompatibility(installedCompatibility, name, compatibilityKey, hostCompatibility);
+						const hostChip = hostRequirementChip(compatibility, compatibilityKey ?? (onDiskCompatibility === void 0 ? null : name), t);
 						const showIncompat = !localDev && act?.state === "incompatible";
-						const showHostRequirement = !missing && !localDev && !showIncompat && entry !== void 0 && compatibility?.requirement != null;
+						const showHostRequirement = !missing && !localDev && !showIncompat && (entry !== void 0 || onDiskCompatibility !== void 0) && compatibility?.requirement != null;
 						const note = notes[name];
 						const authored = authoredDescription(name, entry);
 						const theirs = showTheirs.includes(name);
