@@ -4628,6 +4628,29 @@ describe('MarketSection (jsdom)', () => {
     expect(banner.textContent).toContain('dsh-loop')
   })
 
+  it('keeps the update-failure banner inside the padded head (#1423)', async () => {
+    // On the Plugins page, .panelHost pads .head and .body to a 960px column.
+    // The failure line used to sit outside .head, so it stuck to the left
+    // edge while every other chrome row was centred — the screenshot in
+    // #1423. Same tree for sidebar/settings: one place for notices.
+    stubFetch({
+      '/dsh-market/installed': { profile: 'web', installed: { 'dsh-loop': '^1.0.0' }, live: [] },
+      '/dsh-market/updates': { updates: { 'dsh-loop': { kind: 'npm', version: '1.0.0', current: '1.0.0', latest: '1.2.0', updateAvailable: true } } },
+      '/dsh-market/update': { ok: false, error: '装出来的不是要求的版本 / what got installed was not the requested version (unexpected-package)' },
+    })
+    const { container } = render(<MarketSection {...props()} surface="plugins" />)
+    await screen.findByText('dsh-loop')
+    fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
+    fireEvent.click(await screen.findByRole('button', { name: rowUpdateName }))
+
+    const banner = await screen.findByText(/what got installed was not the requested version/)
+    const err = banner.closest(`.${css.err}`)
+    const head = container.querySelector(`.${css.head}`)
+    expect(err).not.toBeNull()
+    expect(head).not.toBeNull()
+    expect(head!.contains(err!)).toBe(true)
+  })
+
   it('shows the route\'s sentence whole — the old 600-character tail cut its Chinese half off (#848)', async () => {
     // The market writes its diagnosis as one bilingual sentence: Chinese
     // first, then English. The row kept the LAST 600 characters of what it

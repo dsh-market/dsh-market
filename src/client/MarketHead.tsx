@@ -138,8 +138,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
   })
   const showMarketOffer = policy.selfUpdate && marketOffer !== null && (marketOffer.version === null || marketOffer.version !== offerClosed)
   return (
-    <>
-      <div ref={headRef} className={css.head}>
+    <div ref={headRef} className={css.head}>
         {/* The logo title row, on every surface: the sidebar and the Plugins
             page tab carry the same heading, so either one reads as the market. */}
         {(
@@ -588,102 +587,104 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
             )}
           </div>
         )}
-      </div>
-      {buildsSkipped !== null && (
-        <div className={css.banner}>
-          <IconWarningOutline16 size={14} className={css.bannerIcon} />
-          <span className={css.grow}>{t('buildsSkipped')} {buildsSkipped.names.join(', ')}</span>
-          <Button
-            size="sm"
-            disabled={busyUrl !== null}
-            onClick={() => {
-              const { plugin, updateName, names, updateOptions } = buildsSkipped
-              setBuildsSkipped(null)
-              approveAndRetry(names, () => {
-                if (plugin !== undefined) doInstall(plugin)
-                else if (updateName !== undefined) doUpdate(updateName, updateOptions?.force, updateOptions?.restore, updateOptions?.compatVersion, false, updateOptions?.eligibleVersion, false, updateOptions?.compatibleVersion ?? null)
-              })
-            }}
-          >{t('approveBuilds')}</Button>
-        </div>
-      )}
-      {compatibilityNotice !== null && (
-        <div className={css.banner}>
-          <span className={css.grow}>
-            {/* Two independent findings share one banner and one rollback,
-                because they came from one operation. Each is named for what
-                it actually is: a peer-version risk and a loader-name
-                collision are not the same problem and must not read as one. */}
-            {compatibilityNotice.risks.length > 0 && (
-              <><b>{t(compatibilityNotice.rollbackId === undefined ? 'compatRiskBannerNoRollback' : 'compatRiskBanner')}</b> {compatibilitySummary(compatibilityNotice.risks)}</>
-            )}
-            {compatibilityNotice.shadowedNames !== undefined && compatibilityNotice.shadowedNames.length > 0 && (
-              <>
-                {compatibilityNotice.risks.length > 0 && ' · '}
-                <b>{t('shadowNameBanner')}</b> {shadowSummary(compatibilityNotice.shadowedNames)}
-              </>
-            )}
-            {compatibilityNotice.brokenBundles !== undefined && compatibilityNotice.brokenBundles.length > 0 && (
-              <>
-                {(compatibilityNotice.risks.length > 0
-                  || (compatibilityNotice.shadowedNames?.length ?? 0) > 0) && ' · '}
-                <b>{t('brokenBundleBanner')}</b>{' '}
-                {compatibilityNotice.brokenBundles.map(entry => entry.name).join(', ')}
-              </>
-            )}
-          </span>
-          <Button variant="outline" size="sm" onClick={() => setTab('diagnostics')}>{t('goDiagnose')}</Button>
-          {compatibilityNotice.risks.length === 0 && (compatibilityNotice.brokenBundles?.length ?? 0) === 0
-            // Same-name rows alone are informational (#913): they prove nothing
-            // broke, so there is nothing to roll back and nothing to warn about.
-            ? null
-            : compatibilityNotice.rollbackId === undefined
-            ? <span>{compatibilityNotice.rollbackUnavailable ? localizeBilingual(compatibilityNotice.rollbackUnavailable, lang) : t('rollbackUnavailable')}</span>
-            : (
-                <Button variant="primary" size="sm" disabled={rollingBack} onClick={() => void doRollback(compatibilityNotice.rollbackId!)}>
-                  {rollingBack ? t('rollingBack') : t('rollbackNow')}
-                </Button>
-              )}
-        </div>
-      )}
-      {installError !== null && (
-        <div className={css.err}>
-          {localizeBilingual(installError, lang)}
-          <div className={css.staleAction}>
-            {/* The new option beside the failure: when the restart this page
-                asked for never came back, every other action here is beside
-                the point — what the user needs is the list of plugins and the
-                ones DSH blamed, which the recovery surface is holding. */}
-            {recovery !== null && (
-              <Button variant="primary" size="sm" onClick={() => setRecoveryOpen(true)}>
-                {t('recoveryOption')}
-              </Button>
-            )}
-            {/* Primary, because the banner's own words point at it ("点
-                「立即更新」不再等待") and it is the way out of the wait. With
-                the default variant it inherited the banner's 12px red text
-                and sat flush against the export button, which is why #410
-                was reported as "there is no such button" — @Dave-12138
-                spotted it in the reporter's own screenshot: it was there,
-                it just did not look like one. */}
-            {staleUpdate !== null && updates[staleUpdate.name]?.hostUpdateBlocked === undefined
-              && (staleUpdate.exactVersion !== undefined && staleUpdate.compatibleVersion === undefined
-                || updates[staleUpdate.name]?.compatibleVersion === staleUpdate.compatibleVersion) && (
-              <Button variant="primary" size="sm" onClick={() => doUpdate(staleUpdate.name, true, false, staleUpdate.exactVersion)}>{t('updateNow')}</Button>
-            )}
-            {/* The banner text told users to export the log; now it IS the button (#84). */}
+        {/* Failure / approval / compat notices live IN .head (#1423): the
+            Plugins page pads only .head and .body to the 960px column, so a
+            sibling outside .head stuck to the panel's left edge. */}
+        {buildsSkipped !== null && (
+          <div className={css.banner}>
+            <IconWarningOutline16 size={14} className={css.bannerIcon} />
+            <span className={css.grow}>{t('buildsSkipped')} {buildsSkipped.names.join(', ')}</span>
             <Button
               size="sm"
-              variant="outline"
-              icon={<IconDownloadOutline16 size={14} />}
-              disabled={exportState === 'busy'}
-              onClick={doExportLog}
-            >
-              {exportState === 'busy' ? t('exportingLog') : t('exportLog')}
-            </Button>
+              disabled={busyUrl !== null}
+              onClick={() => {
+                const { plugin, updateName, names, updateOptions } = buildsSkipped
+                setBuildsSkipped(null)
+                approveAndRetry(names, () => {
+                  if (plugin !== undefined) doInstall(plugin)
+                  else if (updateName !== undefined) doUpdate(updateName, updateOptions?.force, updateOptions?.restore, updateOptions?.compatVersion, false, updateOptions?.eligibleVersion, false, updateOptions?.compatibleVersion ?? null)
+                })
+              }}
+            >{t('approveBuilds')}</Button>
           </div>
-        </div>
-      )}
-    </>
+        )}
+        {compatibilityNotice !== null && (
+          <div className={css.banner}>
+            <span className={css.grow}>
+              {/* Two independent findings share one banner and one rollback,
+                  because they came from one operation. Each is named for what
+                  it actually is: a peer-version risk and a loader-name
+                  collision are not the same problem and must not read as one. */}
+              {compatibilityNotice.risks.length > 0 && (
+                <><b>{t(compatibilityNotice.rollbackId === undefined ? 'compatRiskBannerNoRollback' : 'compatRiskBanner')}</b> {compatibilitySummary(compatibilityNotice.risks)}</>
+              )}
+              {compatibilityNotice.shadowedNames !== undefined && compatibilityNotice.shadowedNames.length > 0 && (
+                <>
+                  {compatibilityNotice.risks.length > 0 && ' · '}
+                  <b>{t('shadowNameBanner')}</b> {shadowSummary(compatibilityNotice.shadowedNames)}
+                </>
+              )}
+              {compatibilityNotice.brokenBundles !== undefined && compatibilityNotice.brokenBundles.length > 0 && (
+                <>
+                  {(compatibilityNotice.risks.length > 0
+                    || (compatibilityNotice.shadowedNames?.length ?? 0) > 0) && ' · '}
+                  <b>{t('brokenBundleBanner')}</b>{' '}
+                  {compatibilityNotice.brokenBundles.map(entry => entry.name).join(', ')}
+                </>
+              )}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => setTab('diagnostics')}>{t('goDiagnose')}</Button>
+            {compatibilityNotice.risks.length === 0 && (compatibilityNotice.brokenBundles?.length ?? 0) === 0
+              // Same-name rows alone are informational (#913): they prove nothing
+              // broke, so there is nothing to roll back and nothing to warn about.
+              ? null
+              : compatibilityNotice.rollbackId === undefined
+              ? <span>{compatibilityNotice.rollbackUnavailable ? localizeBilingual(compatibilityNotice.rollbackUnavailable, lang) : t('rollbackUnavailable')}</span>
+              : (
+                  <Button variant="primary" size="sm" disabled={rollingBack} onClick={() => void doRollback(compatibilityNotice.rollbackId!)}>
+                    {rollingBack ? t('rollingBack') : t('rollbackNow')}
+                  </Button>
+                )}
+          </div>
+        )}
+        {installError !== null && (
+          <div className={css.err}>
+            {localizeBilingual(installError, lang)}
+            <div className={css.staleAction}>
+              {/* The new option beside the failure: when the restart this page
+                  asked for never came back, every other action here is beside
+                  the point — what the user needs is the list of plugins and the
+                  ones DSH blamed, which the recovery surface is holding. */}
+              {recovery !== null && (
+                <Button variant="primary" size="sm" onClick={() => setRecoveryOpen(true)}>
+                  {t('recoveryOption')}
+                </Button>
+              )}
+              {/* Primary, because the banner's own words point at it ("点
+                  「立即更新」不再等待") and it is the way out of the wait. With
+                  the default variant it inherited the banner's 12px red text
+                  and sat flush against the export button, which is why #410
+                  was reported as "there is no such button" — @Dave-12138
+                  spotted it in the reporter's own screenshot: it was there,
+                  it just did not look like one. */}
+              {staleUpdate !== null && updates[staleUpdate.name]?.hostUpdateBlocked === undefined
+                && (staleUpdate.exactVersion !== undefined && staleUpdate.compatibleVersion === undefined
+                  || updates[staleUpdate.name]?.compatibleVersion === staleUpdate.compatibleVersion) && (
+                <Button variant="primary" size="sm" onClick={() => doUpdate(staleUpdate.name, true, false, staleUpdate.exactVersion)}>{t('updateNow')}</Button>
+              )}
+              {/* The banner text told users to export the log; now it IS the button (#84). */}
+              <Button
+                size="sm"
+                variant="outline"
+                icon={<IconDownloadOutline16 size={14} />}
+                disabled={exportState === 'busy'}
+                onClick={doExportLog}
+              >
+                {exportState === 'busy' ? t('exportingLog') : t('exportLog')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
   )
 }
