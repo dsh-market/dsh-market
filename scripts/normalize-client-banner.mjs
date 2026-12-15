@@ -22,9 +22,13 @@
  *    carry it. Sort the map by key; object key order has no effect on
  *    behaviour, and sorting preserves the line COUNT so the sourcemap's line
  *    numbers stay valid, exactly as the banner fold above relies on.
+ * 4. Rolldown chunk markers differ by OS: Linux emits `//#region path` and
+ *    `//#endregion`; macOS emits only `// path`. Collapse to the shorter
+ *    form so ubuntu CI and a Mac checkout commit the same client/client.js.
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { normalizeChunkComments } from './normalize-chunk-comments.mjs'
 import { sortClassMaps } from './sort-class-maps.mjs'
 
 const file = 'client/client.js'
@@ -65,7 +69,7 @@ if (!code.startsWith(required)) {
 // This file exists because build environments differ; a rule that only
 // handles the difference it was written for is half a rule.
 const root = process.cwd().replaceAll('\\', '/')
-const before = code
+const beforePaths = code
 code = code.replace(/(dsh-css:)([^\n"]*)(src[/\\][^\n"]*?\.css\.mjs)/g, (_all, prefix, _dir, rel) =>
   prefix + rel.replaceAll('\\', '/'))
 // Guard: this builder's own checkout path must not survive anywhere, and no
@@ -85,5 +89,14 @@ if (leaks.length > 0) {
 const { code: ordered, sorted } = sortClassMaps(code)
 code = ordered
 
+// --- 4. OS-stable chunk comment markers -----------------------------------
+const beforeChunks = code
+code = normalizeChunkComments(code)
+
 fs.writeFileSync(file, code)
-console.log(`normalize-client-banner ok: ${file}${before === code ? '' : ' (paths normalized)'}${sorted > 0 ? ` (${sorted} class-map keys sorted)` : ''}`)
+const summary = [
+  beforePaths !== ordered ? 'paths normalized' : null,
+  sorted > 0 ? `${sorted} class-map keys sorted` : null,
+  beforeChunks !== code ? 'chunk comments normalized' : null,
+].filter(Boolean)
+console.log(`normalize-client-banner ok: ${file}${summary.length > 0 ? ` (${summary.join('; ')})` : ''}`)
