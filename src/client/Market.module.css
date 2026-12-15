@@ -689,7 +689,9 @@
 .irow .progress{margin-top:8px}
 .progress code{font-family:var(--ds-font-family-code,ui-monospace,Menlo,Consolas,monospace);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{color:var(--dsw-alias-label-secondary,#5c6570);font-size:13px;line-height:20px;margin:0 auto;max-width:520px;padding:56px 32px 40px;text-align:center}
-.err{color:var(--dsw-alias-state-error-primary,#dc2626);font-size:12px;margin:8px 0;white-space:pre-wrap;word-break:break-all}
+/* overflow-wrap, not break-all: Chinese prose must wrap on word boundaries.
+   break-all was for long tokens; it shattered every CJK line on narrow panels. */
+.err{color:var(--dsw-alias-state-error-primary,#dc2626);font-size:12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
 /* Loader-id clash, rendered ON the card the user pressed Install on rather
    than in the page-level .err banner: that banner is shared by a dozen
    unrelated operations, so a failure reported there loses its connection to
@@ -1031,9 +1033,8 @@
 .specTagFile{color:var(--dsw-alias-state-warn-primary,#b07d1b);background:rgba(240,180,41,.14)}
 .backupCheckList .grow{flex:1 1 70%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .backupCheckList .spec{flex:0 1 30%;max-width:30%;text-align:right;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-/* A row, with room between the two buttons. `.err` sets break-all for long
-   pnpm paths, which also broke short button labels mid-word once a button
-   sat inside it (#410). */
+/* Keep word-break normal so outline buttons never inherit wrapping quirks
+   from the error line above (#410). */
 .staleAction{margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;word-break:normal}
 .pct{font-weight:600;font-size:11px;flex-shrink:0;color:var(--dsw-alias-label-secondary,#6b7280)}
 /* Single-line pager: the host settings dialog's content column is ~556px
