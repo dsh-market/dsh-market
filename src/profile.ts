@@ -57,14 +57,32 @@ export const INBOX_BUNDLES = new Set([
 ])
 
 /**
- * DSH Desktop's own built-in plugins live in the profile as `dsh-tauri` and
- * `dsh-tauri-*` dependencies (usually `link:` specs into the app's resources).
- * They ship with the desktop app, not with the user's plugin list, and the
- * market cannot update, disable or uninstall them (#1761). The exact prefix
- * only: `dsh-taiwind` and `dsh-taurine` are not part of the desktop bridge.
+ * DSH Desktop's own built-in plugins live in the profile as local `link:` /
+ * `file:` dependencies into the app's resources. They ship with the desktop
+ * app, not with the user's plugin list, and the market cannot update, disable
+ * or uninstall them (#1761).
+ *
+ * Match exact package names, never a `dsh-tauri-*` prefix: real community
+ * plugins such as `dsh-tauri-monitor` and `dsh-tauri-turnrewind` share that
+ * prefix. Requiring a local spec also keeps a same-named package installed
+ * from npm or GitHub visible.
  */
-export function isDesktopBuiltinPlugin(name: string): boolean {
-  return name === 'dsh-tauri' || name.startsWith('dsh-tauri-')
+const DESKTOP_BUILTIN_PLUGINS = new Set([
+  'dsh-tauri',
+  'dsh-tauri-archive',
+  'dsh-tauri-bundle',
+  'dsh-tauri-config',
+  'dsh-tauri-extension',
+  'dsh-tauri-model',
+  'dsh-tauri-notification',
+  'dsh-tauri-remote',
+  'dsh-tauri-ui',
+])
+
+export function isDesktopBuiltinPlugin(name: string, spec: string | undefined): boolean {
+  return DESKTOP_BUILTIN_PLUGINS.has(name)
+    && spec !== undefined
+    && /^(?:link|file):/i.test(spec)
 }
 
 /** Community dependencies of the profile (in-box bundles filtered out). */
@@ -75,7 +93,7 @@ export function readInstalled(profile: string, explicitDir?: string): Record<str
     }
     const installed: Record<string, string> = {}
     for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
-      if (!INBOX_BUNDLES.has(name) && !isDesktopBuiltinPlugin(name)) installed[name] = spec
+      if (!INBOX_BUNDLES.has(name) && !isDesktopBuiltinPlugin(name, spec)) installed[name] = spec
     }
     return installed
   } catch {
