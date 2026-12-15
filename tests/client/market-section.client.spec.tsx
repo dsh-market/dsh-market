@@ -2547,6 +2547,39 @@ describe('MarketSection (jsdom)', () => {
     expect(screen.queryByRole('menuitem', { name: en.uninstall })).toBeNull()
   })
 
+  it('marks only the installed GitHub Release asset on Discover cards', async () => {
+    const repo = 'https://github.com/Xiaxin1235/WhaleMaid'
+    const plugins = [
+      { name: 'WhaleMaid', path: 'host', asset: 'dsh-whalemaid-full.tgz' },
+      { name: 'Sibling', path: 'other', asset: 'other.tgz' },
+    ].map(({ name, path, asset }) => ({
+      name, owner: 'Xiaxin1235', category: 'tools', npm: null, install: '',
+      url: `${repo}/tree/master/packages/${path}`,
+      tarball: `${repo}/releases/latest/download/${asset}`,
+    }))
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'snapshot', registry: { ...REGISTRY, count: plugins.length, plugins },
+      },
+      '/dsh-market/installed': {
+        profile: 'web',
+        installed: { 'dsh-whalemaid': `${repo}/releases/download/v1.7.0/dsh-whalemaid-full.tgz` },
+        repoIdentities: { 'dsh-whalemaid': ['xiaxin1235/whalemaid'] },
+        live: [],
+      },
+    })
+
+    render(<MarketSection {...props()} />)
+    const card = async (title: string) =>
+      within((await screen.findByText(title)).closest('div[class*="card"]') as HTMLElement)
+    const host = await card('WhaleMaid')
+    const sibling = await card('Sibling')
+    expect(await host.findByText(en.alreadyInstalled)).toBeTruthy()
+    expect(host.queryByRole('button', { name: en.install })).toBeNull()
+    expect(sibling.getByRole('button', { name: en.install })).toBeTruthy()
+    expect(sibling.queryByText(en.alreadyInstalled)).toBeNull()
+  })
+
   it('marks only the repository-matched card for a same-named local link (#141)', async () => {
     const plugins = [
       { name: 'dsh-vision-bridge', owner: 'ximengxiaolan', url: 'https://github.com/ximengxiaolan/dsh-vision-bridge', category: 'tools', npm: null, description: { en: 'Other bridge' }, install: '' },

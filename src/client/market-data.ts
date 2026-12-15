@@ -1324,6 +1324,27 @@ function looseMatches(plugin: RegistryPlugin, name: string): boolean {
   return false
 }
 
+// A Release URL identifies the repo and asset, but not a monorepo subpath.
+// Discover checks every visible card. Resolve each archive once per catalog,
+// and keep the installed package's source evidence out of this shared cache.
+const releaseEntryCache = new WeakMap<RegistryPlugin[], Map<string, RegistryPlugin | null>>()
+
+function uniqueReleaseEntry(plugins: RegistryPlugin[], spec: string): RegistryPlugin | undefined {
+  if (!spec.startsWith('https://github.com/') || !spec.includes('/releases/')) return undefined
+  let bySpec = releaseEntryCache.get(plugins)
+  if (bySpec === undefined) {
+    bySpec = new Map()
+    releaseEntryCache.set(plugins, bySpec)
+  }
+  const cached = bySpec.get(spec)
+  if (cached !== undefined) return cached ?? undefined
+  const matches = plugins.filter(plugin =>
+    typeof plugin.tarball === 'string' && catalogReleaseSourceOf(spec, plugin) !== null)
+  const entry = matches.length === 1 ? matches[0] : undefined
+  bySpec.set(spec, entry ?? null)
+  return entry
+}
+
 /** The installed dependency name a registry entry corresponds to, or null. */
 export function matchInstalledName(
   plugin: RegistryPlugin,
@@ -1344,6 +1365,11 @@ export function matchInstalledName(
       if (plugins === undefined) continue
       const entry = findCatalogEntryForLocal(plugins, name, repos, repoHints[name] ?? [])
       if (entry !== null && entry.url === plugin.url) return name
+      continue
+    }
+    const archive = plugins === undefined ? undefined : uniqueReleaseEntry(plugins, specStr)
+    if (archive !== undefined) {
+      if (archive.url === plugin.url && !sameSourceConflict(plugin, specStr, repos)) return name
       continue
     }
     if (depRepoIds(specStr, repos).size === 0 && plugins !== undefined && looseMatchCount(plugins, name) > 1
@@ -2146,11 +2172,8 @@ export function catalogEntryForInstalled(
   if (/^(?:link|file):/i.test(spec)) {
     return findCatalogEntryForLocal(plugins, name, repoIdentities, repoHints) ?? undefined
   }
-  if (spec.startsWith('https://github.com/') && spec.includes('/releases/')) {
-    const matches = plugins.filter(plugin =>
-      catalogReleaseSourceOf(spec, plugin) !== null && !sameSourceConflict(plugin, spec, repoIdentities))
-    if (matches.length === 1) return matches[0]
-  }
+  const archive = uniqueReleaseEntry(plugins, spec)
+  if (archive !== undefined && !sameSourceConflict(archive, spec, repoIdentities)) return archive
   return entryForDep(plugins, name, spec, repoIdentities, repoHints)
 }
 
