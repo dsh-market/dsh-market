@@ -43,10 +43,9 @@ export function profileDir(profile: string, explicitDir?: string): string {
 }
 
 /**
- * The in-box bundles dsh's profile templates install themselves — the ONLY
- * names the market hides from the installed list. Community plugins may
- * legitimately publish under the official scope (#28), so a whole-scope
- * filter would make them invisible and fail install validation.
+ * The in-box bundles dsh's profile templates install themselves. Community
+ * plugins may legitimately publish under the official scope (#28), so a
+ * whole-scope filter would make them invisible and fail install validation.
  * (Diagnosis and fix proposed in #28 by @Lograthmic.)
  */
 export const INBOX_BUNDLES = new Set([
@@ -57,6 +56,17 @@ export const INBOX_BUNDLES = new Set([
   '@deepseek-ai/dsh-sdk-app',
 ])
 
+/**
+ * DSH Desktop's own built-in plugins live in the profile as `dsh-tauri` and
+ * `dsh-tauri-*` dependencies (usually `link:` specs into the app's resources).
+ * They ship with the desktop app, not with the user's plugin list, and the
+ * market cannot update, disable or uninstall them (#1761). The exact prefix
+ * only: `dsh-taiwind` and `dsh-taurine` are not part of the desktop bridge.
+ */
+export function isDesktopBuiltinPlugin(name: string): boolean {
+  return name === 'dsh-tauri' || name.startsWith('dsh-tauri-')
+}
+
 /** Community dependencies of the profile (in-box bundles filtered out). */
 export function readInstalled(profile: string, explicitDir?: string): Record<string, string> {
   try {
@@ -65,7 +75,7 @@ export function readInstalled(profile: string, explicitDir?: string): Record<str
     }
     const installed: Record<string, string> = {}
     for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
-      if (!INBOX_BUNDLES.has(name)) installed[name] = spec
+      if (!INBOX_BUNDLES.has(name) && !isDesktopBuiltinPlugin(name)) installed[name] = spec
     }
     return installed
   } catch {

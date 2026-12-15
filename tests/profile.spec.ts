@@ -101,6 +101,24 @@ describe('readInstalled', () => {
       dshmarket: '^1.2.3',
     })
   })
+
+  it('hides DSH Desktop built-ins (dsh-tauri and dsh-tauri-*) and keeps lookalikes (#1761)', () => {
+    writeProfile({ dependencies: {
+      'dsh-loop': '^1.0.0',
+      'dsh-tauri': 'link:/app/resources/node_modules/dsh-tauri',
+      'dsh-tauri-archive': 'link:/app/resources/node_modules/dsh-tauri-archive',
+      'dsh-tauri-ui': '^1.0.0',
+      'dsh-taiwind': 'link:/app/resources/node_modules/dsh-taiwind',
+      'dsh-taurine': '^1.0.0',
+      'my-dsh-tauri-plugin': '^1.0.0',
+    } })
+    expect(readInstalled('web')).toEqual({
+      'dsh-loop': '^1.0.0',
+      'dsh-taiwind': 'link:/app/resources/node_modules/dsh-taiwind',
+      'dsh-taurine': '^1.0.0',
+      'my-dsh-tauri-plugin': '^1.0.0',
+    })
+  })
 })
 
 describe('dropFromManifest (half-uninstall reconcile)', () => {
