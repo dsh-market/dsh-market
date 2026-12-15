@@ -13,8 +13,10 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { logEvent } from './log.ts'
+import { buildEnvFromUnknown } from './hot.ts'
 import { createProgressTracker, type ProgressPhase } from './ndjson.ts'
 import { pluginArgsFor } from './pnpm-compat.ts'
+import { getPolicy } from './policy.ts'
 import { createOutputBuffer } from './proc-text.ts'
 import { isDshProfileName, profileDir } from './profile.ts'
 import { activeRegion, DEFAULT_NPM_REGISTRY, routesFor, type Region } from './regions.ts'
@@ -147,8 +149,14 @@ export function proxyEnvForPnpm(env: NodeJS.ProcessEnv = process.env, region: Re
   // catalog reads as "this version was never published" (#862). npm's own
   // spelling stays because other things in the install path read it, and it
   // is the name the value has always had.
-  const mirror = routesFor(region).npmRegistry
-  if (mirror !== DEFAULT_NPM_REGISTRY && !has('npm_config_registry') && !has('PNPM_CONFIG_REGISTRY')) {
+  const policyNpmMirror = getPolicy().mirrors.npm
+  const mirror = policyNpmMirror ?? routesFor(region).npmRegistry
+  if (policyNpmMirror !== undefined) {
+    // An organization policy's mirrors.npm takes precedence over caller env
+    // and buildEnv alike (ENTERPRISE.md).
+    out.npm_config_registry = `${policyNpmMirror}/`
+    out.PNPM_CONFIG_REGISTRY = `${policyNpmMirror}/`
+  } else if (mirror !== DEFAULT_NPM_REGISTRY && !has('npm_config_registry') && !has('PNPM_CONFIG_REGISTRY')) {
     // npm's own config convention terminates the registry with a slash;
     // pnpm accepts either, but writing it the conventional way keeps the
     // value recognizable to anyone reading the spawned process's env.
@@ -387,7 +395,20 @@ function spawnEnv(invocation: HostPackageManager | null = hostPackageManager): N
   // a `GIT_SSH_COMMAND` pinned here is speech. Reading process.env would make
   // the market inject its own BatchMode command over the operator's, which is
   // the silent-overwrite shape #713 exists to end.
-  const withBuildEnv = { ...process.env, ...hostEnv, ...buildEnvSource() }
+  // Defense in depth: re-sanitize buildEnvSource() here so even an edited
+  // state.json or composition config cannot inject execution-altering env vars
+  // into spawned pnpm/dsh children.
+  const safeBuildEnv = buildEnvFromUnknown(buildEnvSource()) ?? {}
+  const withBuildEnv: NodeJS.ProcessEnv = { ...process.env, ...hostEnv, ...safeBuildEnv }
+  if (getPolicy().mirrors.npm !== undefined) {
+    // Strip any case-variant registry override so policy.mirrors.npm always wins.
+    for (const key of Object.keys(withBuildEnv)) {
+      const lower = key.toLowerCase()
+      if (lower === 'npm_config_registry' || lower === 'pnpm_config_registry') {
+        delete withBuildEnv[key]
+      }
+    }
+  }
   // hostEnv follows process.env. PATH is `parts` below: host entries, then
   // the inherited PATH. That PATH is never empty, so dropping the host
   // entries whenever it is already set would leave the bundled Node off

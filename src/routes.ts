@@ -113,7 +113,7 @@ import {
   userPatchPackageReferences, writeComponentSwitchPatch,
 } from './patch.ts'
 import {
-  createProfileBackup, downloadWebdav, MAX_BACKUP_BYTES, mergeRestoreManifest, pinRunningDeps, restoreProfileBackup, secretFileCount, unportableDeps, uploadWebdav, WebdavUrlError,
+  createProfileBackup, downloadWebdav, isNpmrcPath, MAX_BACKUP_BYTES, mergeRestoreManifest, pinRunningDeps, restoreProfileBackup, secretFileCount, unportableDeps, uploadWebdav, validatedBackup, WebdavUrlError,
   type ProfileBackup,
 } from './backup.ts'
 import {
@@ -3034,15 +3034,121 @@ export function mountMarketRoutes(
     return `目录条目指向的子目录在仓库里已不存在（${repo!} 的 ${subpath!}），多半是作者改名或移动了它——这不是你的环境的问题。请到 awesome-dsh-plugin 反馈这条收录已失效。 / This catalog entry points at a subdirectory that no longer exists in the repository (${subpath!} in ${repo!}); the author most likely renamed or moved it. Nothing is wrong with your setup — please report the stale entry to awesome-dsh-plugin.`
   }
 
-  async function restoreBackup(value: unknown): Promise<{ files: number; errors: { name: string; error: string }[]; unportable?: Array<{ name: string; spec: string }>; pinned?: Array<{ name: string; from: string; to: string }>; bootErrors?: string[] }> {
-    if (!await probePnpm()) throw new Error('pnpm is required to restore plugins')
+  class RestoreForbiddenError extends Error {}
+
+  function hasActivePolicy(policy: Policy): boolean {
+    return policy.path !== null
+      || policy.allow !== null
+      || policy.deny.length > 0
+      || Object.keys(policy.pins).length > 0
+      || Object.keys(policy.mirrors).length > 0
+      || !policy.userCatalogs
+      || !policy.publicCatalog
+      || policy.problems.length > 0
+  }
+
+  function githubUrlFromSpec(spec: string): string | undefined {
+    const gh = /^github:([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)(?:[#/?]|$)/iu.exec(spec)
+    if (gh !== null) return `https://github.com/${gh[1]!}`
+    const git = /^(?:git\+)?https:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+?)(?:\.git)?(?:[#/?]|$)/iu.exec(spec)
+    if (git !== null) return `https://github.com/${git[1]!}`
+    return undefined
+  }
+
+  function aliasedNpmPackage(spec: string): string | null {
+    if (!/^npm:/iu.test(spec)) return null
+    const rest = spec.slice(4).trim()
+    const match = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@|$)/iu.exec(rest)
+    return match !== null ? match[1]! : ''
+  }
+
+  async function restoreBackup(
+    value: unknown,
+    options: { remoteRequest?: boolean } = {},
+  ): Promise<{ files: number; errors: { name: string; error: string }[]; unportable?: Array<{ name: string; spec: string }>; pinned?: Array<{ name: string; from: string; to: string }>; bootErrors?: string[] }> {
+    const remoteRequest = options.remoteRequest === true
+    // Validate and enforce remote/policy rules BEFORE probing pnpm or writing
+    // any files to disk, so a refused backup leaves activeProfileDir untouched.
+    const validated = validatedBackup(value)
+    if (remoteRequest && validated.files.some(file => isNpmrcPath(file.path))) {
+      throw new RestoreForbiddenError('backups containing .npmrc cannot be restored from a remote host / 远程访问不允许恢复包含 .npmrc 的备份')
+    }
+
     // Snapshot the target's manifest BEFORE the backup files overwrite it, so
     // the restore can merge rather than replace: plugins the target already
     // has that are NOT in the backup stay installed instead of silently
     // dropping off the manifest (partial exports, issue #89). The mutation
     // lock is owned by withMutationLock now, so no `installing` flag here.
     const manifestBefore = JSON.parse(readFileSync(join(activeProfileDir, 'package.json'), 'utf8')) as Record<string, unknown>
-    const restored = restoreProfileBackup(config.profile, value, activeProfileDir)
+    const currentDeps = manifestBefore.dependencies !== null && typeof manifestBefore.dependencies === 'object' && !Array.isArray(manifestBefore.dependencies)
+      ? manifestBefore.dependencies as Record<string, unknown>
+      : {}
+    const backupPkgEntry = validated.files.find((file): file is { path: 'package.json'; json: Record<string, unknown> } => file.path === 'package.json')
+    const backupDeps = backupPkgEntry?.json.dependencies !== null && typeof backupPkgEntry?.json.dependencies === 'object' && !Array.isArray(backupPkgEntry?.json.dependencies)
+      ? backupPkgEntry.json.dependencies as Record<string, unknown>
+      : {}
+
+    const policy = getPolicy()
+    const policyActive = hasActivePolicy(policy)
+    const changedDeps: Array<[string, string]> = []
+    for (const [name, rawSpec] of Object.entries(backupDeps)) {
+      if (SELF_NAMES.has(name)) continue
+      if (typeof rawSpec !== 'string') throw new Error(`invalid dependency spec for ${name}`)
+      if (currentDeps[name] === rawSpec) continue
+      const spec = rawSpec.trim()
+      if (remoteRequest && /^(?:file|link):/iu.test(spec)) {
+        throw new RestoreForbiddenError(`local file:/link: dependency "${name}" cannot be restored from a remote host / 远程访问不允许恢复本地路径依赖（${name}）`)
+      }
+      changedDeps.push([name, spec])
+    }
+
+    const policyPinned: Array<{ name: string; from: string; to: string }> = []
+    const forcedSpecs = new Map<string, string>()
+    if (policyActive && changedDeps.length > 0) {
+      if (policy.allow !== null && policy.allow.length === 0) {
+        logEvent('warn', 'restore-rejected', 'organization policy currently disallows installing or changing plugins')
+        throw new RestoreForbiddenError('你的组织策略当前禁止安装或变更插件 / your organization policy does not allow installing or changing plugins')
+      }
+      const registry = await loadRegistry().catch(() => null)
+      for (const [name, spec] of changedDeps) {
+        const catalogEntry = registry?.plugins.find(p =>
+          (typeof p.npm === 'string' && p.npm.toLowerCase() === name.toLowerCase())
+          || p.name.toLowerCase() === name.toLowerCase())
+        const candidate = catalogEntry ?? { name, npm: name, url: githubUrlFromSpec(spec) }
+        if (!entryAllowed(candidate, policy.allow, policy.deny)) {
+          logEvent('warn', 'restore-rejected', `not allowed by policy: ${name}`)
+          throw new RestoreForbiddenError(`你的组织不允许安装或恢复这个插件（${name}） / your organization does not allow installing or restoring this plugin (${name})`)
+        }
+        const aliased = aliasedNpmPackage(spec)
+        if (aliased !== null) {
+          if (aliased === '' || !entryAllowed({ name: aliased, npm: aliased }, policy.allow, policy.deny)) {
+            logEvent('warn', 'restore-rejected', `aliased package not allowed by policy: ${name} -> ${spec}`)
+            throw new RestoreForbiddenError(`你的组织不允许安装或恢复这个插件（${name}） / your organization does not allow installing or restoring this plugin (${name})`)
+          }
+        }
+        const orgPin = pinnedVersion(name, policy)
+        if (orgPin !== undefined) {
+          if (spec !== orgPin) {
+            forcedSpecs.set(name, orgPin)
+            policyPinned.push({ name, from: spec, to: orgPin })
+          }
+          continue
+        }
+        if (/^(?:file|link|https?|git\+|github|ssh):/iu.test(spec)) {
+          const allowedTarget = catalogEntry !== undefined ? installTargetFor(catalogEntry) : null
+          const matchesCatalogTarget = allowedTarget !== null && (spec === allowedTarget || spec.startsWith(`${allowedTarget}#`))
+          if (!matchesCatalogTarget && (policy.allow !== null || !policy.userCatalogs || /^(?:file|link):/iu.test(spec))) {
+            logEvent('warn', 'restore-rejected', `unapproved source spec under policy: ${name} -> ${spec}`)
+            throw new RestoreForbiddenError(`你的组织策略不允许从非目录来源恢复插件（${name}） / your organization policy does not allow restoring plugins from unapproved sources (${name})`)
+          }
+        }
+      }
+    }
+
+    if (!await probePnpm()) throw new Error('pnpm is required to restore plugins')
+    const restored = restoreProfileBackup(config.profile, value, activeProfileDir, {
+      skipProtectedPackageManagerFiles: policyActive || remoteRequest,
+    })
     try {
       // Merge: current deps stay, backup specs win on name conflicts; bundle
       // lists are unioned. Full exports merge to the backup view unchanged.
@@ -3058,9 +3164,14 @@ export function mountMarketRoutes(
       // The running spec wins; the backup's is reported so the update flow
       // can apply it as its own restart-aware operation.
       const selfPins = pinRunningDeps(mergedManifest, manifestBefore, SELF_NAMES)
-      mergedManifest.dependencies = selfPins.dependencies
-      if (selfPins.pinned.length > 0) {
-        logEvent('warn', 'restore', `kept the running market version — ${selfPins.pinned.map(dep => `${dep.name}: ${dep.from} -> ${dep.to}`).join('; ')}`)
+      const mergedDeps = { ...selfPins.dependencies }
+      for (const [name, orgPin] of forcedSpecs) {
+        mergedDeps[name] = orgPin
+      }
+      mergedManifest.dependencies = mergedDeps
+      const allPinned = [...selfPins.pinned, ...policyPinned]
+      if (allPinned.length > 0) {
+        logEvent('warn', 'restore', `kept pinned version(s) — ${allPinned.map(dep => `${dep.name}: ${dep.from} -> ${dep.to}`).join('; ')}`)
       }
       writeFileSync(join(activeProfileDir, 'package.json'), `${JSON.stringify(mergedManifest, null, 2)}\n`)
       // Named BEFORE the install runs, because that is the install this
@@ -3078,7 +3189,7 @@ export function mountMarketRoutes(
         if (bootErrors.length > 0) {
           logEvent('warn', 'restore', `restored profile will not boot as-is — ${bootErrors.join('; ')}`)
         }
-        return { files: restored.files, errors: [], unportable, pinned: selfPins.pinned, ...(bootErrors.length > 0 ? { bootErrors } : {}) }
+        return { files: restored.files, errors: [], unportable, pinned: allPinned, ...(bootErrors.length > 0 ? { bootErrors } : {}) }
       }
 
       // A bad dependency makes pnpm abort the whole install. Retry from an
@@ -3184,7 +3295,7 @@ export function mountMarketRoutes(
         files: restored.files,
         errors,
         unportable: unportable.filter(dep => failed.has(dep.name)),
-        pinned: selfPins.pinned,
+        pinned: allPinned,
         ...(bootErrors.length > 0 ? { bootErrors } : {}),
       }
     } catch (error) {
@@ -4432,12 +4543,14 @@ export function mountMarketRoutes(
           const read = await readAdmittedJsonBody<{ backup?: unknown }>(request, response, { maxBytes: MAX_BACKUP_BYTES + 4096 })
           if (!read.ok) return
           const body = read.value
+          const remoteRequest = !trustedLocalFolderRequest(request)
           await withMutationLock(response, 'install', async () => {
             pendingRollbacks.clear()
-            sendJson(response, 200, { ok: true, ...await restoreBackup(body.backup) })
+            sendJson(response, 200, { ok: true, ...await restoreBackup(body.backup, { remoteRequest }) })
           })
         } catch (error) {
-          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          const status = error instanceof RestoreForbiddenError ? 403 : 400
+          sendJson(response, status, { error: error instanceof Error ? error.message : String(error) })
         }
       },
     }),
@@ -5939,6 +6052,11 @@ export function mountMarketRoutes(
               sendJson(response, 400, { ok: false, code: parsed.error, error: `invalid catalog address (${parsed.error}) / 目录地址不对` })
               return
             }
+            const isLocal = trustedLocalFolderRequest(request)
+            if (parsed.file !== undefined && !isLocal) {
+              sendJson(response, 403, { ok: false, code: 'local-only', error: 'local catalog files are limited to same-origin local requests / 本地目录文件仅限本机同源页面添加' })
+              return
+            }
             const state = readMarketState(activeProfileDir)
             const saved = [...(state.userCatalogs ?? [])]
             const id = userCatalogId(parsed)
@@ -5951,8 +6069,19 @@ export function mountMarketRoutes(
               return
             }
             // Read it once before keeping it: what is saved is known to work.
-            const probe = await probeCatalog(parsed)
+            const probe = await probeCatalog(parsed, process.env, { remoteRequest: !isLocal })
             if (probe.registry === null) {
+              if (!isLocal) {
+                const blocked = probe.info.error?.detail === 'blocked address'
+                sendJson(response, blocked ? 403 : 400, {
+                  ok: false,
+                  code: blocked ? 'blocked' : 'unreadable',
+                  error: blocked
+                    ? 'this catalog address is not allowed from a remote host / 远程访问不允许添加此目录地址'
+                    : 'could not read the catalog / 读不了这个目录',
+                })
+                return
+              }
               sendJson(response, 400, { ok: false, code: 'unreadable', source: probe.info.error, error: `could not read the catalog (${probe.info.error?.code ?? 'unknown'}) / 读不了这个目录` })
               return
             }
@@ -9139,8 +9268,8 @@ export function mountMarketRoutes(
           response.end()
           return
         }
-        if (!sameOrigin(request)) {
-          sendJson(response, 403, { error: 'untrusted origin' })
+        if (!sameOrigin(request) || !trustedLocalFolderRequest(request)) {
+          sendJson(response, 403, { error: 'build environment changes are limited to same-origin local requests / 构建环境只允许本机同源页面修改' })
           return
         }
         try {

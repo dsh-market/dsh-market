@@ -20,6 +20,23 @@ export const BACKUP_FORMAT = 'dsh-profile-backup'
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024
 const MAX_FILES = 256
 const SKIP_NAMES = new Set(['node_modules', '.dsh-market', '.git', 'pnpm-lock.yaml'])
+
+/** Executable pnpm hook files that must never be written by a backup restore. */
+const PNPMFILE_RE = /(?:^|\/)\.?pnpmfile\.(?:[cm]?js|ts)$/iu
+
+/** Whether a normalized backup path names `.npmrc` (at root or any subdirectory). */
+export function isNpmrcPath(path: string): boolean {
+  return /(?:^|\/)\.npmrc$/iu.test(path.replaceAll('\\', '/'))
+}
+
+/**
+ * Whether a normalized backup path names a package-manager config file
+ * (`.npmrc` or `pnpm-workspace.yaml`) that must not be overwritten during
+ * policy-controlled or remote restores.
+ */
+export function isProtectedPackageManagerFile(path: string): boolean {
+  return /(?:^|\/)(?:\.npmrc|pnpm-workspace\.yaml)$/iu.test(path.replaceAll('\\', '/'))
+}
 /**
  * Directories that are caches by name, wherever they sit.
  *
@@ -189,6 +206,7 @@ export function validatedBackup(value: unknown): ProfileBackup {
     const normalized = path.replaceAll('\\', '/')
     const parts = normalized.split('/')
     if (parts.some(part => SKIP_NAMES.has(part))) throw new Error(`excluded backup path: ${path}`)
+    if (PNPMFILE_RE.test(normalized)) throw new Error(`excluded backup path: ${path}`)
     // Official exports before #972 carried plugin cache/log dirs whenever
     // they still fit under 2 MB. Those files are not configuration; dropping
     // them keeps the rest of the backup restorable. Names this exporter has
@@ -209,8 +227,18 @@ export function validatedBackup(value: unknown): ProfileBackup {
   return { ...backup, files } as ProfileBackup
 }
 
+export interface RestoreProfileOptions {
+  /** Skip `.npmrc` and `pnpm-workspace.yaml` so policy/remote restores cannot overwrite them. */
+  skipProtectedPackageManagerFiles?: boolean
+}
+
 /** Atomically overwrite backed-up files and return a rollback for install failure. */
-export function restoreProfileBackup(profile: string, value: unknown, explicitDir?: string): { files: number; rollback(): void } {
+export function restoreProfileBackup(
+  profile: string,
+  value: unknown,
+  explicitDir?: string,
+  options?: RestoreProfileOptions,
+): { files: number; rollback(): void } {
   const backup = validatedBackup(value)
   const root = resolve(explicitDir ?? profileDir(profile))
   const previous = new Map<string, Buffer | null>()
@@ -224,6 +252,9 @@ export function restoreProfileBackup(profile: string, value: unknown, explicitDi
   try {
     for (const file of backup.files) {
       const { path } = file
+      if (options?.skipProtectedPackageManagerFiles === true && isProtectedPackageManagerFile(path)) {
+        continue
+      }
       const target = resolve(root, path)
       if (!target.startsWith(root + sep)) throw new Error(`unsafe backup path: ${path}`)
       ensureSafeParent(root, dirname(target), path)
@@ -675,6 +706,38 @@ export function mergeRestoreManifest(
   const profileMerged: Record<string, unknown> = { ...(backupProfile ?? {}), ...(currentProfile ?? {}), bundles: [...bundles] }
   const dshMerged: Record<string, unknown> = { ...(backupDsh ?? {}), ...(currentDsh ?? {}), profile: profileMerged }
   merged.dsh = dshMerged
+
+  // Never adopt lifecycle `scripts` from an untrusted backup manifest: keep
+  // whatever the target profile already declared, or omit `scripts` altogether.
+  if (Object.hasOwn(current, 'scripts')) merged.scripts = current.scripts
+  else delete merged.scripts
+
+  // Never adopt build-script approvals (`onlyBuiltDependencies`, `allowBuilds`)
+  // or pnpm hooks from a backup manifest: preserve the target profile's own
+  // approvals so a restored backup cannot silently authorize postinstall code.
+  const currentPnpm = current.pnpm !== null && typeof current.pnpm === 'object' && !Array.isArray(current.pnpm)
+    ? current.pnpm as Record<string, unknown>
+    : undefined
+  const backupPnpm = backupManifest.pnpm !== null && typeof backupManifest.pnpm === 'object' && !Array.isArray(backupManifest.pnpm)
+    ? backupManifest.pnpm as Record<string, unknown>
+    : undefined
+  if (backupPnpm !== undefined || currentPnpm !== undefined) {
+    const pnpmMerged: Record<string, unknown> = {}
+    if (backupPnpm !== undefined) {
+      for (const [key, val] of Object.entries(backupPnpm)) {
+        if (key === 'onlyBuiltDependencies' || key === 'allowBuilds' || key === 'hooks') continue
+        pnpmMerged[key] = val
+      }
+    }
+    if (currentPnpm !== undefined) {
+      if (Object.hasOwn(currentPnpm, 'onlyBuiltDependencies')) pnpmMerged.onlyBuiltDependencies = currentPnpm.onlyBuiltDependencies
+      if (Object.hasOwn(currentPnpm, 'allowBuilds')) pnpmMerged.allowBuilds = currentPnpm.allowBuilds
+      if (Object.hasOwn(currentPnpm, 'hooks')) pnpmMerged.hooks = currentPnpm.hooks
+    }
+    if (Object.keys(pnpmMerged).length > 0) merged.pnpm = pnpmMerged
+    else delete merged.pnpm
+  }
+
   return merged
 }
 

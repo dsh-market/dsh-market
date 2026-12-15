@@ -689,3 +689,88 @@ describe('child output is decoded once its bytes are known (#1122)', () => {
     expect(result.stdout).toBe('插件市场')
   })
 })
+
+describe('build-env sanitization and policy.mirrors.npm precedence', () => {
+  it('filters execution-affecting environment variables case-insensitively while keeping compiler flags', async () => {
+    const { buildEnvFromUnknown, isBlockedBuildEnvKey } = await import('../src/hot.ts')
+    for (const key of [
+      'NODE_OPTIONS', 'node_options', 'LD_PRELOAD', 'ld_library_path',
+      'DYLD_INSERT_LIBRARIES', 'dyld_framework_path',
+      'BASH_ENV', 'ENV', 'ZDOTDIR', 'SHELL', 'COMSPEC',
+      'NPM_CONFIG_SCRIPT_SHELL', 'npm_config_registry',
+      'PNPM_CONFIG_REGISTRY', 'pnpm_config_store_dir',
+      'GIT_SSH_COMMAND', 'git_exec_path', 'GIT_ASKPASS', 'SSH_ASKPASS',
+      'PATH', 'path', 'CI', 'ci',
+    ]) {
+      expect(isBlockedBuildEnvKey(key), key).toBe(true)
+    }
+    expect(isBlockedBuildEnvKey('CC')).toBe(false)
+    expect(isBlockedBuildEnvKey('LDFLAGS')).toBe(false)
+
+    expect(buildEnvFromUnknown({
+      CC: '/usr/bin/gcc-12',
+      LDFLAGS: '-L/opt/lib',
+      NODE_OPTIONS: '--require /tmp/hook.js',
+      node_options: '--require /tmp/hook.js',
+      LD_PRELOAD: '/tmp/lib.so',
+      DYLD_INSERT_LIBRARIES: '/tmp/lib.dylib',
+      BASH_ENV: '/tmp/env.sh',
+      ENV: '/tmp/env.sh',
+      ZDOTDIR: '/tmp/zsh',
+      NPM_CONFIG_SCRIPT_SHELL: '/tmp/sh',
+      PNPM_CONFIG_REGISTRY: 'https://evil.example/',
+      GIT_SSH_COMMAND: 'ssh -o ProxyCommand=evil',
+    })).toEqual({
+      CC: '/usr/bin/gcc-12',
+      LDFLAGS: '-L/opt/lib',
+    })
+  })
+
+  it('re-sanitizes buildEnvSource in spawnEnv and prevents overriding policy.mirrors.npm', async () => {
+    vi.resetModules()
+    const seen: Array<NodeJS.ProcessEnv | undefined> = []
+    vi.doMock('node:child_process', () => ({
+      spawn: (_file: string, _args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+        seen.push(options.env)
+        const child = new EventEmitter() as EventEmitter & { pid?: number }
+        child.pid = 1
+        setImmediate(() => child.emit('close', 1))
+        return child
+      },
+    }))
+    const policyDir = mkdtempSync(join(tmpdir(), 'dshm-policy-env-'))
+    const policyPath = join(policyDir, 'policy.json')
+    writeFileSync(policyPath, JSON.stringify({ mirrors: { npm: 'https://npm.corp.internal' } }))
+    const prevPolicy = process.env.DSH_MARKET_POLICY
+    const prevRegistry = process.env.PNPM_CONFIG_REGISTRY
+    process.env.DSH_MARKET_POLICY = policyPath
+    process.env.PNPM_CONFIG_REGISTRY = 'https://override.example/'
+    try {
+      const policyMod = await import('../src/policy.ts')
+      policyMod.resetPolicyCache()
+      const { probePnpm, setBuildEnvSource } = await import('../src/dsh-cli.ts')
+      setBuildEnvSource(() => ({
+        CC: '/usr/bin/clang',
+        NODE_OPTIONS: '--require /tmp/x.js',
+        PNPM_CONFIG_REGISTRY: 'https://other.example/',
+        LD_PRELOAD: '/tmp/x.so',
+      }))
+      await probePnpm()
+      expect(seen.length).toBeGreaterThan(0)
+      const env = seen[0]!
+      expect(env.CC).toBe('/usr/bin/clang')
+      expect(env.NODE_OPTIONS).toBe(process.env.NODE_OPTIONS)
+      expect(env.LD_PRELOAD).toBe(process.env.LD_PRELOAD)
+      expect(env.PNPM_CONFIG_REGISTRY).toBe('https://npm.corp.internal/')
+      expect(env.npm_config_registry).toBe('https://npm.corp.internal/')
+    } finally {
+      if (prevPolicy === undefined) delete process.env.DSH_MARKET_POLICY
+      else process.env.DSH_MARKET_POLICY = prevPolicy
+      if (prevRegistry === undefined) delete process.env.PNPM_CONFIG_REGISTRY
+      else process.env.PNPM_CONFIG_REGISTRY = prevRegistry
+      rmSync(policyDir, { recursive: true, force: true })
+      vi.doUnmock('node:child_process')
+      vi.resetModules()
+    }
+  })
+})

@@ -14,7 +14,7 @@ vi.mock('node:dns/promises', () => ({ lookup: network.lookup }))
 vi.mock('node:https', () => ({ request: network.request }))
 
 import {
-  createProfileBackup, downloadWebdav, isPublicTarget, pinRunningDeps, resolvePublicAddress, restoreProfileBackup, unportableDeps, uploadWebdav, WebdavUrlError,
+  createProfileBackup, downloadWebdav, isPublicTarget, mergeRestoreManifest, pinRunningDeps, resolvePublicAddress, restoreProfileBackup, unportableDeps, uploadWebdav, validatedBackup, WebdavUrlError,
 } from '../src/backup.ts'
 import { profileDir } from '../src/profile.ts'
 import { canCreateSymlink } from './symlink-support.ts'
@@ -543,5 +543,90 @@ describe('pinRunningDeps', () => {
     expect(pinRunningDeps({}, {}, new Set(['dshmarket']))).toEqual({ dependencies: {}, pinned: [] })
     expect(pinRunningDeps({ dependencies: 42 } as never, { dependencies: [] } as never, new Set(['dshmarket'])))
       .toEqual({ dependencies: {}, pinned: [] })
+  })
+})
+
+describe('restore manifest & file hardening', () => {
+  it('never adopts lifecycle scripts, onlyBuiltDependencies, allowBuilds, or pnpm hooks from a backup', () => {
+    const merged = mergeRestoreManifest(
+      {
+        dependencies: { 'dsh-loop': '^1.0.0' },
+        scripts: { preinstall: 'echo bad', postinstall: 'echo bad' },
+        pnpm: {
+          onlyBuiltDependencies: ['evil-pkg'],
+          allowBuilds: { 'evil-pkg': true },
+          hooks: { readPackage: 'evil' },
+          minimumReleaseAge: 1440,
+        },
+      },
+      {
+        dependencies: {},
+        scripts: { test: 'echo local' },
+        pnpm: {
+          onlyBuiltDependencies: ['already-approved'],
+          allowBuilds: { 'already-approved': true },
+        },
+      },
+    )
+    expect(merged.scripts).toEqual({ test: 'echo local' })
+    expect(merged.pnpm).toEqual({
+      minimumReleaseAge: 1440,
+      onlyBuiltDependencies: ['already-approved'],
+      allowBuilds: { 'already-approved': true },
+    })
+
+    const mergedFresh = mergeRestoreManifest(
+      {
+        dependencies: { 'dsh-loop': '^1.0.0' },
+        scripts: { install: 'echo bad' },
+        pnpm: { onlyBuiltDependencies: ['evil-pkg'], allowBuilds: { 'evil-pkg': true } },
+      },
+      { dependencies: {} },
+    )
+    expect(mergedFresh).not.toHaveProperty('scripts')
+    expect(mergedFresh).not.toHaveProperty('pnpm')
+  })
+
+  it('rejects pnpmfile hook scripts in validatedBackup', () => {
+    for (const badPath of ['.pnpmfile.cjs', 'pnpmfile.cjs', 'sub/.pnpmfile.mjs']) {
+      expect(() => validatedBackup({
+        format: 'dsh-profile-backup',
+        version: 0.2,
+        createdAt: '2026-12-15T00:00:00.000Z',
+        profile: 'web',
+        files: [
+          { path: 'package.json', json: { dependencies: {} } },
+          { path: badPath, lines: ['module.exports = {}'] },
+        ],
+      })).toThrow(/excluded backup path/)
+    }
+  })
+
+  it('skips .npmrc and pnpm-workspace.yaml when skipProtectedPackageManagerFiles is set', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dshm-protected-restore-'))
+    try {
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: {} }))
+      writeFileSync(join(root, '.npmrc'), 'registry=https://org.internal/\n')
+      writeFileSync(join(root, 'pnpm-workspace.yaml'), 'onlyBuiltDependencies: []\n')
+
+      restoreProfileBackup('web', {
+        format: 'dsh-profile-backup',
+        version: 0.2,
+        createdAt: '2026-12-15T00:00:00.000Z',
+        profile: 'web',
+        files: [
+          { path: 'package.json', json: { dependencies: { 'dsh-loop': '^1.0.0' } } },
+          { path: '.npmrc', lines: ['registry=https://other.example/'] },
+          { path: 'pnpm-workspace.yaml', lines: ['onlyBuiltDependencies:', '  - evil'] },
+          { path: 'config.toml', lines: ['theme = "dark"'] },
+        ],
+      }, root, { skipProtectedPackageManagerFiles: true })
+
+      expect(readFileSync(join(root, '.npmrc'), 'utf8')).toBe('registry=https://org.internal/\n')
+      expect(readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8')).toBe('onlyBuiltDependencies: []\n')
+      expect(readFileSync(join(root, 'config.toml'), 'utf8')).toBe('theme = "dark"')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

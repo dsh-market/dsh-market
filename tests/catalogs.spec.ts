@@ -832,3 +832,115 @@ describe('official Format 1 market index (@deepseek-ai/dsh-plugin-market-index)'
     expect(bad.info.error?.code).toBe('invalid')
   })
 })
+
+describe('catalog SSRF, metadata, and redirect protections', () => {
+  it('always blocks cloud metadata and link-local addresses on initial URL and redirect hops', async () => {
+    routedFetch({
+      '': () => json(PRIVATE_DOC),
+    })
+    for (const blockedUrl of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://[::ffff:169.254.169.254]/plugins.json',
+      'http://[fe80::1]/plugins.json',
+      'http://[fd00:ec2::254]/latest/meta-data/',
+      'http://metadata.google.internal/plugins.json',
+      'http://100.100.100.200/latest/meta-data/',
+    ]) {
+      const res = await probeCatalog({ url: blockedUrl })
+      expect(res.registry, blockedUrl).toBeNull()
+      expect(res.info.error, blockedUrl).toEqual({ code: 'http', detail: 'blocked address' })
+    }
+    expect(calls).toHaveLength(0)
+
+    // DNS resolving locally to link-local / metadata IP is also blocked.
+    const dnsBlocked = await probeCatalog({ url: 'https://rebind.example/plugins.json' }, process.env, {
+      lookupHost: async () => [{ address: '169.254.169.254' }],
+    })
+    expect(dnsBlocked.registry).toBeNull()
+    expect(dnsBlocked.info.error).toEqual({ code: 'http', detail: 'blocked address' })
+    expect(calls).toHaveLength(0)
+
+    // Redirect to metadata IP is blocked before fetching the redirect target.
+    routedFetch({
+      'plugins.acme.internal': () => new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' } }),
+    })
+    const redirBlocked = await loadExtra(
+      { id: 'acme', kind: 'policy', label: { zh: 'A', en: 'A' }, url: 'http://plugins.acme.internal/plugins.json', headers: {} },
+      { fresh: true },
+    )
+    expect(redirBlocked.registry).toBeNull()
+    expect(redirBlocked.info.error).toEqual({ code: 'http', detail: 'blocked address' })
+    expect(calls.map(call => call.url)).toEqual(['http://plugins.acme.internal/plugins.json'])
+  })
+
+  it('keeps internal HTTP private catalogs working for local users and admin policies', async () => {
+    routedFetch({
+      '192.168.1.50': () => json(PRIVATE_DOC),
+      'plugins.acme.internal': () => json(PRIVATE_DOC),
+    })
+    const localPrivate = await probeCatalog({ url: 'http://192.168.1.50:8080/plugins.json' })
+    expect(localPrivate.info.status).toBe('ok')
+    expect(localPrivate.info.count).toBe(2)
+
+    const policyPrivate = await loadExtra(
+      { id: 'acme', kind: 'policy', label: { zh: 'A', en: 'A' }, url: 'http://plugins.acme.internal/plugins.json', headers: {} },
+      { fresh: true },
+    )
+    expect(policyPrivate.info.status).toBe('ok')
+    expect(policyPrivate.info.count).toBe(2)
+  })
+
+  it('enforces HTTPS, public IP resolution on every hop, and 3-redirect limit for remote requests', async () => {
+    routedFetch({
+      '': () => json(PRIVATE_DOC),
+    })
+
+    // Non-HTTPS rejected on remote request.
+    const plainHttp = await probeCatalog({ url: 'http://public.example/plugins.json' }, process.env, {
+      remoteRequest: true,
+      resolvePublic: async () => ({ address: '93.184.216.34', family: 4 }),
+    })
+    expect(plainHttp.registry).toBeNull()
+    expect(plainHttp.info.error).toEqual({ code: 'http', detail: 'blocked address' })
+    expect(calls).toHaveLength(0)
+
+    // Private/loopback IP rejected on remote request via resolvePublicAddress.
+    const privateRemote = await probeCatalog({ url: 'https://127.0.0.1/plugins.json' }, process.env, {
+      remoteRequest: true,
+    })
+    expect(privateRemote.registry).toBeNull()
+    expect(privateRemote.info.error).toEqual({ code: 'http', detail: 'blocked address' })
+    expect(calls).toHaveLength(0)
+
+    // Redirect from public HTTPS to private IP is blocked on hop re-validation.
+    routedFetch({
+      'public.example': () => new Response(null, { status: 302, headers: { location: 'https://10.0.0.5/plugins.json' } }),
+    })
+    const hopBlocked = await probeCatalog({ url: 'https://public.example/plugins.json' }, process.env, {
+      remoteRequest: true,
+      resolvePublic: async (host) => {
+        if (host === 'public.example') return { address: '93.184.216.34', family: 4 }
+        throw new Error('non-public address')
+      },
+    })
+    expect(hopBlocked.registry).toBeNull()
+    expect(hopBlocked.info.error).toEqual({ code: 'http', detail: 'blocked address' })
+    expect(calls.map(call => call.url)).toEqual(['https://public.example/plugins.json'])
+
+    // More than 3 redirects is rejected for remote requests.
+    let hopCount = 0
+    routedFetch({
+      'public.example': () => {
+        hopCount += 1
+        return new Response(null, { status: 302, headers: { location: `https://public.example/hop-${String(hopCount)}` } })
+      },
+    })
+    const tooMany = await probeCatalog({ url: 'https://public.example/start' }, process.env, {
+      remoteRequest: true,
+      resolvePublic: async () => ({ address: '93.184.216.34', family: 4 }),
+    })
+    expect(tooMany.registry).toBeNull()
+    expect(tooMany.info.error).toEqual({ code: 'http', detail: 'too many redirects' })
+    expect(calls).toHaveLength(4)
+  })
+})

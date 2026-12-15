@@ -24,9 +24,12 @@
  */
 
 import { createHash } from 'node:crypto'
+import { lookup } from 'node:dns/promises'
 import { readFileSync, statSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolvePublicAddress } from './backup.ts'
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from './body-progress.ts'
 import { compareSemver, isSemver } from './check.ts'
 import { expandHomePath } from './home-paths.ts'
@@ -661,17 +664,137 @@ function digestOf(bytes: string): string {
   return createHash('sha1').update(bytes).digest('hex').slice(0, 16)
 }
 
-const MAX_CATALOG_REDIRECTS = 10
+const MAX_CATALOG_REDIRECTS = 5
+const MAX_REMOTE_CATALOG_REDIRECTS = 3
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+/** Well-known cloud instance-metadata hostnames blocked for every catalog fetch. */
+const METADATA_HOSTNAMES = new Set([
+  'metadata',
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata.azure.internal',
+  'instance-data',
+  'instance-data.ec2.internal',
+])
+
+function unbracketedHost(hostname: string): string {
+  const lower = hostname.toLowerCase()
+  return lower.startsWith('[') && lower.endsWith(']') ? lower.slice(1, -1) : lower
+}
+
+/** Decode an IPv4-mapped IPv6 literal (`::ffff:169.254.x.x` or WHATWG hex `::ffff:a9fe:a9fe`). */
+function ipv4FromMappedIpv6(bare: string): string | null {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/iu.exec(bare)
+  if (dotted !== null) return dotted[1]!
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/iu.exec(bare)
+  if (hex !== null) {
+    const hi = Number.parseInt(hex[1]!, 16)
+    const lo = Number.parseInt(hex[2]!, 16)
+    if (Number.isFinite(hi) && Number.isFinite(lo)) {
+      return `${String((hi >> 8) & 0xff)}.${String(hi & 0xff)}.${String((lo >> 8) & 0xff)}.${String(lo & 0xff)}`
+    }
+  }
+  return null
+}
+
+/** Whether an IPv4 or IPv6 literal points at a link-local or cloud metadata address. */
+export function isMetadataOrLinkLocalIp(ip: string): boolean {
+  const bare = unbracketedHost(ip)
+  const family = isIP(bare)
+  if (family === 4) {
+    const octets = bare.split('.').map(Number)
+    if (octets.length !== 4) return false
+    const [a, b, c, d] = octets
+    // 169.254.0.0/16 (link-local + AWS/GCP/Azure IMDS) and 100.100.100.200 (Alibaba Cloud IMDS)
+    if (a === 169 && b === 254) return true
+    if (a === 100 && b === 100 && c === 100 && d === 200) return true
+    return false
+  }
+  if (family === 6) {
+    const mapped = ipv4FromMappedIpv6(bare)
+    if (mapped !== null) return isMetadataOrLinkLocalIp(mapped)
+    // Link-local fe80::/10
+    const first = Number.parseInt(bare.split(':', 1)[0] || '0', 16)
+    if (Number.isFinite(first) && first >= 0xfe80 && first <= 0xfebf) return true
+    // AWS IPv6 IMDS fd00:ec2::254
+    if (/^fd00:0*ec2:(?:0*:){0,5}0*254$/iu.test(bare)) return true
+    return false
+  }
+  return false
+}
+
+/** Whether a URL hostname names a cloud metadata or link-local endpoint. */
+export function isMetadataOrLinkLocalTarget(hostname: string): boolean {
+  const bare = unbracketedHost(hostname).replace(/\.$/u, '')
+  if (bare === '') return true
+  if (METADATA_HOSTNAMES.has(bare)) return true
+  if (isIP(bare) !== 0) return isMetadataOrLinkLocalIp(bare)
+  return false
+}
+
+export interface CatalogFetchOptions {
+  /** True when initiated by a remote `--trusted-host` request rather than local loopback/Desktop. */
+  remoteRequest?: boolean
+  /** Override public-IP resolver (for deterministic tests). */
+  resolvePublic?: (hostname: string) => Promise<{ address: string; family: 4 | 6 }>
+  /** Override DNS lookup used for metadata/link-local guard on local/policy URLs (tests). */
+  lookupHost?: (hostname: string) => Promise<Array<{ address: string }>>
+}
+
+async function defaultLookupHost(hostname: string): Promise<Array<{ address: string }>> {
+  return await lookup(hostname, { all: true, verbatim: true })
+}
+
+async function validateCatalogUrl(target: URL, options: CatalogFetchOptions): Promise<void> {
+  if (isMetadataOrLinkLocalTarget(target.hostname)) {
+    throw new SourceFailure('http', 'blocked address')
+  }
+  if (options.remoteRequest === true) {
+    if (target.protocol !== 'https:') {
+      throw new SourceFailure('http', 'blocked address')
+    }
+    try {
+      const resolved = await (options.resolvePublic ?? resolvePublicAddress)(target.hostname)
+      if (isMetadataOrLinkLocalIp(resolved.address)) {
+        throw new SourceFailure('http', 'blocked address')
+      }
+    } catch (error) {
+      if (error instanceof SourceFailure) throw error
+      throw new SourceFailure('http', 'blocked address')
+    }
+    return
+  }
+  // Local user and admin policy catalogs may use internal HTTP/private IPs
+  // (ENTERPRISE.md), and corporate proxies may resolve internal names that
+  // local DNS cannot. Still block any hostname that resolves locally to a
+  // cloud-metadata or link-local IP.
+  const bare = unbracketedHost(target.hostname)
+  if (isIP(bare) === 0) {
+    let addresses: Array<{ address: string }> = []
+    try {
+      addresses = await (options.lookupHost ?? defaultLookupHost)(bare)
+    } catch {
+      // Unresolvable locally (e.g. proxy-only internal hostname or test stub).
+    }
+    if (addresses.some(({ address }) => isMetadataOrLinkLocalIp(address))) {
+      throw new SourceFailure('http', 'blocked address')
+    }
+  }
+}
 
 async function fetchCatalogWithOriginBoundHeaders(
   url: string,
   headers: Record<string, string>,
   conditionalHeaders: Record<string, string>,
   signal: AbortSignal,
+  options: CatalogFetchOptions = {},
 ): Promise<{ res: Response; sameOrigin: boolean }> {
   let currentUrl = url
-  const initialOrigin = new URL(url).origin
+  const initialUrl = new URL(url)
+  await validateCatalogUrl(initialUrl, options)
+  const initialOrigin = initialUrl.origin
+  const maxRedirects = options.remoteRequest === true ? MAX_REMOTE_CATALOG_REDIRECTS : MAX_CATALOG_REDIRECTS
   let allowCustomHeaders = true
 
   for (let hop = 0; ; hop += 1) {
@@ -682,7 +805,7 @@ async function fetchCatalogWithOriginBoundHeaders(
     const location = res.headers.get('location')
     if (location === null) return { res, sameOrigin: allowCustomHeaders }
     void res.body?.cancel().catch(() => {})
-    if (hop >= MAX_CATALOG_REDIRECTS) throw new SourceFailure('http', 'too many redirects')
+    if (hop >= maxRedirects) throw new SourceFailure('http', 'too many redirects')
 
     let nextUrl: URL
     try {
@@ -697,6 +820,7 @@ async function fetchCatalogWithOriginBoundHeaders(
     ) {
       throw new SourceFailure('http', 'unsupported redirect')
     }
+    await validateCatalogUrl(nextUrl, options)
     if (nextUrl.origin !== initialOrigin) allowCustomHeaders = false
     currentUrl = nextUrl.href
   }
@@ -709,7 +833,7 @@ async function fetchCatalogWithOriginBoundHeaders(
  * `fresh` skips the validator: adding a catalog must test the real thing.
  */
 async function readSource(
-  source: ExtraSource, fresh: boolean, env: NodeJS.ProcessEnv,
+  source: ExtraSource, fresh: boolean, env: NodeJS.ProcessEnv, fetchOptions: CatalogFetchOptions = {},
 ): Promise<{ cached: Cached; secrets: string[] }> {
   const secrets: string[] = []
   const headers: Record<string, string> = {}
@@ -756,7 +880,7 @@ async function readSource(
   }, HEADERS_TIMEOUT_MS)
   let fetched: { res: Response; sameOrigin: boolean }
   try {
-    fetched = await fetchCatalogWithOriginBoundHeaders(url, headers, conditionalHeaders, controller.signal)
+    fetched = await fetchCatalogWithOriginBoundHeaders(url, headers, conditionalHeaders, controller.signal, fetchOptions)
   } finally {
     clearTimeout(deadline)
   }
@@ -814,7 +938,10 @@ export interface ExtraResult {
 }
 
 /** Read one source and report it; never throws. */
-export async function loadExtra(source: ExtraSource, options: { fresh?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<ExtraResult> {
+export async function loadExtra(
+  source: ExtraSource,
+  options: { fresh?: boolean; env?: NodeJS.ProcessEnv } & CatalogFetchOptions = {},
+): Promise<ExtraResult> {
   const base = {
     id: source.id,
     kind: source.kind,
@@ -823,7 +950,11 @@ export async function loadExtra(source: ExtraSource, options: { fresh?: boolean;
   } as const
   const secrets = Object.values(source.headers)
   try {
-    const { cached } = await readSource(source, options.fresh === true, options.env ?? process.env)
+    const { cached } = await readSource(source, options.fresh === true, options.env ?? process.env, {
+      remoteRequest: options.remoteRequest,
+      resolvePublic: options.resolvePublic,
+      lookupHost: options.lookupHost,
+    })
     lastLogged.delete(source.id)
     // A user's catalog may name itself; the organization's label always wins.
     const label = source.kind === 'user' && cached.label !== null ? cached.label : source.label
@@ -997,12 +1128,14 @@ export function userCatalogId(entry: { url?: string; file?: string }): string {
 
 /** Read a candidate once, for the add box: the count on success, the reason on failure. */
 export async function probeCatalog(
-  entry: { url?: string; file?: string }, env: NodeJS.ProcessEnv = process.env,
+  entry: { url?: string; file?: string },
+  env: NodeJS.ProcessEnv = process.env,
+  options: CatalogFetchOptions = {},
 ): Promise<ExtraResult> {
   const id = userCatalogId(entry)
   return await loadExtra({
     id, kind: 'user', label: fallbackLabel(entry), ...entry, headers: {},
-  }, { fresh: true, env })
+  }, { fresh: true, env, ...options })
 }
 
 /** The shape the id of a saved catalog must have; stored state is untrusted. */
