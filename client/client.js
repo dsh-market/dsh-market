@@ -4780,6 +4780,21 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			for (const id of entryIdentities(plugin)) if (dep.has(id)) return true;
 			return false;
 		}
+		const releaseEntryCache = /* @__PURE__ */ new WeakMap();
+		function uniqueReleaseEntry(plugins, spec) {
+			if (!spec.startsWith("https://github.com/") || !spec.includes("/releases/")) return void 0;
+			let bySpec = releaseEntryCache.get(plugins);
+			if (bySpec === void 0) {
+				bySpec = /* @__PURE__ */ new Map();
+				releaseEntryCache.set(plugins, bySpec);
+			}
+			const cached = bySpec.get(spec);
+			if (cached !== void 0) return cached ?? void 0;
+			const matches = plugins.filter((plugin) => typeof plugin.tarball === "string" && catalogReleaseSourceOf(spec, plugin) !== null);
+			const entry = matches.length === 1 ? matches[0] : void 0;
+			bySpec.set(spec, entry ?? null);
+			return entry;
+		}
 		/** The installed dependency name a registry entry corresponds to, or null. */
 		function matchInstalledName(plugin, installed, repoIdentities = {}, plugins, repoHints = {}) {
 			const ids = entryIdentities(plugin);
@@ -4790,6 +4805,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					if (plugins === void 0) continue;
 					const entry = findCatalogEntryForLocal(plugins, name, repos, repoHints[name] ?? []);
 					if (entry !== null && entry.url === plugin.url) return name;
+					continue;
+				}
+				const archive = plugins === void 0 ? void 0 : uniqueReleaseEntry(plugins, specStr);
+				if (archive !== void 0) {
+					if (archive.url === plugin.url && !sameSourceConflict(plugin, specStr, repos)) return name;
 					continue;
 				}
 				if (depRepoIds(specStr, repos).size === 0 && plugins !== void 0 && looseMatchCount(plugins, name) > 1 && !repoHintMatches(plugin, repoHints[name] ?? [])) continue;
@@ -5434,10 +5454,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/** Catalog row for an installed dependency — strict for local link:/file: specs. */
 		function catalogEntryForInstalled(plugins, name, spec, repoIdentities = [], repoHints = []) {
 			if (/^(?:link|file):/i.test(spec)) return findCatalogEntryForLocal(plugins, name, repoIdentities, repoHints) ?? void 0;
-			if (spec.startsWith("https://github.com/") && spec.includes("/releases/")) {
-				const matches = plugins.filter((plugin) => catalogReleaseSourceOf(spec, plugin) !== null && !sameSourceConflict(plugin, spec, repoIdentities));
-				if (matches.length === 1) return matches[0];
-			}
+			const archive = uniqueReleaseEntry(plugins, spec);
+			if (archive !== void 0 && !sameSourceConflict(archive, spec, repoIdentities)) return archive;
 			return entryForDep(plugins, name, spec, repoIdentities, repoHints);
 		}
 		/** The date a row shows, in the reader's own timezone; null when unknown. */
