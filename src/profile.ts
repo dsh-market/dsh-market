@@ -43,10 +43,9 @@ export function profileDir(profile: string, explicitDir?: string): string {
 }
 
 /**
- * The in-box bundles dsh's profile templates install themselves — the ONLY
- * names the market hides from the installed list. Community plugins may
- * legitimately publish under the official scope (#28), so a whole-scope
- * filter would make them invisible and fail install validation.
+ * The in-box bundles dsh's profile templates install themselves. Community
+ * plugins may legitimately publish under the official scope (#28), so a
+ * whole-scope filter would make them invisible and fail install validation.
  * (Diagnosis and fix proposed in #28 by @Lograthmic.)
  */
 export const INBOX_BUNDLES = new Set([
@@ -57,6 +56,35 @@ export const INBOX_BUNDLES = new Set([
   '@deepseek-ai/dsh-sdk-app',
 ])
 
+/**
+ * DSH Desktop's own built-in plugins live in the profile as local `link:` /
+ * `file:` dependencies into the app's resources. They ship with the desktop
+ * app, not with the user's plugin list, and the market cannot update, disable
+ * or uninstall them (#1761).
+ *
+ * Match exact package names, never a `dsh-tauri-*` prefix: real community
+ * plugins such as `dsh-tauri-monitor` and `dsh-tauri-turnrewind` share that
+ * prefix. Requiring a local spec also keeps a same-named package installed
+ * from npm or GitHub visible.
+ */
+const DESKTOP_BUILTIN_PLUGINS = new Set([
+  'dsh-tauri',
+  'dsh-tauri-archive',
+  'dsh-tauri-bundle',
+  'dsh-tauri-config',
+  'dsh-tauri-extension',
+  'dsh-tauri-model',
+  'dsh-tauri-notification',
+  'dsh-tauri-remote',
+  'dsh-tauri-ui',
+])
+
+export function isDesktopBuiltinPlugin(name: string, spec: string | undefined): boolean {
+  return DESKTOP_BUILTIN_PLUGINS.has(name)
+    && spec !== undefined
+    && /^(?:link|file):/i.test(spec)
+}
+
 /** Community dependencies of the profile (in-box bundles filtered out). */
 export function readInstalled(profile: string, explicitDir?: string): Record<string, string> {
   try {
@@ -65,7 +93,7 @@ export function readInstalled(profile: string, explicitDir?: string): Record<str
     }
     const installed: Record<string, string> = {}
     for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
-      if (!INBOX_BUNDLES.has(name)) installed[name] = spec
+      if (!INBOX_BUNDLES.has(name) && !isDesktopBuiltinPlugin(name, spec)) installed[name] = spec
     }
     return installed
   } catch {

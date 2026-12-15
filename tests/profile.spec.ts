@@ -101,6 +101,31 @@ describe('readInstalled', () => {
       dshmarket: '^1.2.3',
     })
   })
+
+  it('hides only DSH Desktop built-ins with local specs and keeps catalog dsh-tauri-* plugins (#1761)', () => {
+    writeProfile({ dependencies: {
+      'dsh-loop': '^1.0.0',
+      'dsh-tauri': 'link:/app/resources/node_modules/dsh-tauri',
+      'dsh-tauri-archive': 'file:../resources/node_modules/dsh-tauri-archive',
+      // Same name from an ordinary registry spec is not a desktop built-in.
+      'dsh-tauri-ui': '^1.0.0',
+      // Real community plugins sharing the dsh-tauri-* prefix stay visible.
+      'dsh-tauri-monitor': '^1.0.0',
+      'dsh-tauri-turnrewind': 'github:tensor-x/dsh-tauri-turnrewind',
+      'dsh-taiwind': 'link:/app/resources/node_modules/dsh-taiwind',
+      'dsh-taurine': '^1.0.0',
+      'my-dsh-tauri-plugin': '^1.0.0',
+    } })
+    expect(readInstalled('web')).toEqual({
+      'dsh-loop': '^1.0.0',
+      'dsh-tauri-ui': '^1.0.0',
+      'dsh-tauri-monitor': '^1.0.0',
+      'dsh-tauri-turnrewind': 'github:tensor-x/dsh-tauri-turnrewind',
+      'dsh-taiwind': 'link:/app/resources/node_modules/dsh-taiwind',
+      'dsh-taurine': '^1.0.0',
+      'my-dsh-tauri-plugin': '^1.0.0',
+    })
+  })
 })
 
 describe('dropFromManifest (half-uninstall reconcile)', () => {

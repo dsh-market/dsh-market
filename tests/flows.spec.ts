@@ -2080,6 +2080,40 @@ describe('install flow', () => {
     expect(listed.json.installed['dsh-loop']).toBe('^1.0.0')
   })
 
+  it('hides DSH Desktop built-ins while keeping catalog dsh-tauri-* plugins on GET /installed (#1761)', async () => {
+    writeFileSync(join(profileDir('web'), 'package.json'), JSON.stringify({
+      dependencies: {
+        'dsh-loop': '^1.0.0',
+        'dsh-tauri': 'link:/app/resources/node_modules/dsh-tauri',
+        'dsh-tauri-archive': 'link:/app/resources/node_modules/dsh-tauri-archive',
+        'dsh-tauri-ui': 'link:/app/resources/node_modules/dsh-tauri-ui',
+        'dsh-tauri-monitor': '^1.0.0',
+        'dsh-tauri-turnrewind': '^0.2.0',
+        'dsh-taiwind': 'link:/app/resources/node_modules/dsh-taiwind',
+        'dsh-taurine': '^1.0.0',
+      },
+      dsh: { profile: { bundles: [
+        'dsh-loop',
+        'dsh-tauri',
+        'dsh-tauri-archive',
+        'dsh-tauri-monitor',
+        'dsh-tauri-turnrewind',
+        'dsh-tauri-ui',
+        'dsh-taiwind',
+      ] } },
+    }))
+
+    const listed = await bed.dispatch('GET', '/dsh-market/installed')
+
+    expect(listed.status).toBe(200)
+    expect(Object.keys(listed.json.installed).sort()).toEqual([
+      'dsh-loop', 'dsh-taiwind', 'dsh-tauri-monitor', 'dsh-tauri-turnrewind', 'dsh-taurine',
+    ])
+    expect(listed.json.bundles).toEqual([
+      'dsh-loop', 'dsh-tauri-monitor', 'dsh-tauri-turnrewind', 'dsh-taiwind',
+    ])
+  })
+
   it('treats an install as success when pnpm wrote then the host boot hit EADDRINUSE (#975)', async () => {
     fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
     fake.failAfterWriteStderrOnce = [
