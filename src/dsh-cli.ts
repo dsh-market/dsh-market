@@ -1457,6 +1457,11 @@ function makeProgressFeeder(tracker: ReturnType<typeof createProgressTracker>): 
  * whatever argv the caller names) against the bundled Node, with the
  * invocation's own env. Callers must not add `--config.minimum-release-age=0`
  * here — that is the #944 lockfile write.
+ *
+ * Like the `dsh plugin` path, the argv goes through {@link pluginArgsFor}: a
+ * profile that is a pnpm workspace root (it has pnpm-workspace.yaml) needs
+ * `-w` on pnpm 9, and every pnpm major rejects `-w` outside a workspace
+ * (#17, #20, #1422).
  */
 export function runHostPnpm(
   invocation: HostPackageManager,
@@ -1468,12 +1473,13 @@ export function runHostPnpm(
       exitCode: 127, timedOut: false, stdout: '', stderr: 'host package manager has no command', cancelled: false,
     })
   }
-  const tracker = beginProgress(args[args.length - 1] ?? '')
+  const effectiveArgs = pluginArgsFor(cwd, [...args])
+  const tracker = beginProgress(effectiveArgs[effectiveArgs.length - 1] ?? '')
   const feed = makeProgressFeeder(tracker)
   return new Promise((resolvePromise) => {
-    const child = spawnShim(invocation.command, [...invocation.args, ...args], {
+    const child = spawnShim(invocation.command, [...invocation.args, ...effectiveArgs], {
       cwd,
-      env: { ...spawnEnv(invocation), ...pnpmConfigEnvForArgs(args) },
+      env: { ...spawnEnv(invocation), ...pnpmConfigEnvForArgs(effectiveArgs) },
       stdio: ['ignore', 'pipe', 'pipe'],
       viaShell: winCmdShim && /\.cmd$/i.test(invocation.command),
       detached: process.platform !== 'win32',
