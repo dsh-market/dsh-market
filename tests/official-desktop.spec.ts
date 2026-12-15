@@ -494,6 +494,39 @@ describe('official Electron profile runtime', () => {
     }
   })
 
+  it('passes -w to the host pnpm overlay when the profile is a workspace root (#1422)', async () => {
+    const dir = profile()
+    installed(dir, 'dshmarket', '1.66.36')
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages: [.]\nminimumReleaseAgeExclude:\n  - example@1.0.0\n')
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({ application: 'failed', error: { code: 'already-installed' } })
+    const script = `
+const { mkdirSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const args = process.argv.slice(1)
+if (!args.includes('-w')) {
+  process.stderr.write('ERR_PNPM_ADDING_TO_ROOT  Running this command will add the dependency to the workspace root')
+  process.exit(1)
+}
+const spec = args[args.length - 1]
+const at = spec.indexOf('@', 1)
+const name = at === -1 ? spec : spec.slice(0, at)
+const version = at === -1 ? '0.0.0' : spec.slice(at + 1)
+const pkg = join(${JSON.stringify(dir)}, 'node_modules', name)
+mkdirSync(pkg, { recursive: true })
+writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, version, dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
+`
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir, hostPnpmThatAdds(dir, script))
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
+      expect(result.exitCode).toBe(0)
+      expect(result.stderr).not.toContain('ERR_PNPM_ADDING_TO_ROOT')
+      expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.48')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('does not pass the one-shot release-age override on that overlay (#944, #982)', async () => {
     const dir = profile()
     const service = manager()
