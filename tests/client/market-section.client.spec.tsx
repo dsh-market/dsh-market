@@ -2695,7 +2695,7 @@ describe('MarketSection (jsdom)', () => {
       expect(screen.queryByText('dsh-notify')).toBeNull()
     })
     fireEvent.change(screen.getByPlaceholderText(en.searchPh), { target: { value: '' } })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skills' }).find(el => el.dataset.chip === '1')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }))
     await waitFor(() => {
       expect(screen.getByText('dsh-loop')).toBeTruthy()
       expect(screen.queryByText('dsh-notify')).toBeNull()
@@ -2710,7 +2710,7 @@ describe('MarketSection (jsdom)', () => {
       card = card.parentElement
     }
     card = card?.parentElement ?? null
-    fireEvent.click(within(card!).getByRole('button', { name: 'Skills' }))
+    fireEvent.click(within(card!).getByRole('button', { name: en.filterCategory.replace('{0}', 'Skills') }))
     await waitFor(() => {
       expect(screen.getByText('dsh-loop')).toBeTruthy()
       expect(screen.queryByText('dsh-notify')).toBeNull()

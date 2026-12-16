@@ -18793,6 +18793,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 											type: "button",
 											className: Market_module_css_default.tag,
 											title: t("filterCategory").replace("{0}", label),
+											"aria-label": t("filterCategory").replace("{0}", label),
 											onClick: () => {
 												setCat(category);
 												setTab("discover");

@@ -719,6 +719,7 @@ export function useMarketRender(c: MarketRenderIn) {
                   type="button"
                   className={css.tag}
                   title={t('filterCategory').replace('{0}', label)}
+                  aria-label={t('filterCategory').replace('{0}', label)}
                   onClick={() => { setCat(category); setTab('discover') }}
                 >{label}</button>
               )
