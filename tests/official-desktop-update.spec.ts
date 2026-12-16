@@ -945,6 +945,61 @@ describe('a Git bundle', () => {
       await runtime.dispose()
     }
   })
+
+  it('keeps the Git source in the record that has to put the build back', async () => {
+    // The record is the only thing that survives the removal, and a Git
+    // build's version names nothing on the registry: `gitplug@1.1.0` asks
+    // npm for a release that was never published, so the restore failed on
+    // every start and the repair task stayed in the panel. The Git pin is
+    // the target that can put the build back.
+    const dir = profile('1.0.0', 'gitplug')
+    let during: unknown[] = []
+    const service = host({
+      rows: [gitRow()],
+      update: vi.fn(async () => {
+        during = journalOf(dir).list()
+        return updated({ from: '1.0.0', to: '1.1.0', result: { ...ok, changed: true, stage: 'enable', target: 'gitplug' } })
+      }),
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir, null, { gitVersionAt: async () => '1.1.0' })
+    try {
+      await expect(runtime.runPlugin('desktop', ['add', `github:o/r#${sha2}`])).resolves.toMatchObject({ exitCode: 0 })
+      expect(during).toMatchObject([{ name: 'gitplug', from: '1.0.0', to: '1.1.0', source: `github:o/r#${sha2}` }])
+      expect((during[0] as { source?: string }).source).not.toBe('gitplug@1.1.0')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('clears the leftover record of that package once a Git update settles', async () => {
+    // A Git target names a repository, not a package, so the record has to be
+    // filed under the package name. When it was filed under the target
+    // instead, the record of an earlier failure survived the update that
+    // finished the work and kept showing a repair task for finished work.
+    const dir = profile('1.0.0', 'gitplug')
+    // A Git bundle is declared as a Git pin: that is what tells the market
+    // which package the repository produced.
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      dependencies: { gitplug: `github:o/r#${sha1}` },
+      dsh: { profile: { bundles: ['gitplug'] } },
+    }))
+    const journal = journalOf(dir)
+    journal.begin({ profile: 'desktop', name: 'gitplug', from: '1.0.0', to: '1.1.0', spec: `github:o/r#${sha1}` })
+    expect(journal.list()).toHaveLength(1)
+
+    // A host without `updateBundle` takes the ordinary install path, which
+    // writes no record of its own — so the leftover record is only cleared
+    // if the settled install knows the package name behind the Git target.
+    const service = host({ update: null })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', `github:o/r#${sha2}`])
+      expect(result.exitCode).toBe(0)
+      expect(journal.list()).toEqual([])
+    } finally {
+      await runtime.dispose()
+    }
+  })
 })
 
 describe('self-update overlay retires stale pending-update records (#1356)', () => {
