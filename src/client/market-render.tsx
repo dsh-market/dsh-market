@@ -63,7 +63,7 @@ type MarketRenderIn = { props: MarketSectionProps }
     'pendingBackup' | 'pendingDependencies' | 'pluginMenuUrl' | 'progressCurrent' | 'progressDone' |
     'progressLine' | 'progressPct' | 'progressPhase' | 'qInstalled' | 'records' | 'refreshNames' |
     'removedCount' | 'removingName' | 'repoHints' | 'repoIdentities' | 'restartNames' |
-    'restartNoticeDismissed' | 'setAddPanel' | 'setCapsOpen' | 'setCatsStuck' | 'setCommentsFor' |
+    'restartNoticeDismissed' | 'setAddPanel' | 'setCapsOpen' | 'setCat' | 'setCatsStuck' | 'setCommentsFor' |
     'setConfirming' | 'setDeletingGroup' | 'setGroupMenuFor' | 'setInstallError' |
     'setInstalledMenuName' | 'setPluginMenuUrl' | 'setRemoveConfirm' | 'setRenamingGroup' |
     'setStuckExpanded' | 'setTab' | 'setThemePanel' | 'setThemePick' | 'setVisibleCats' | 'skins' |
@@ -96,7 +96,7 @@ export function useMarketRender(c: MarketRenderIn) {
     progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames,
     reminderBatchUpdatableNames, reminderUpdatableNames, removedCount,
     removingName, repoHints, repoIdentities, restartNames, restartNoticeDismissed, selfName,
-    setAddPanel, setCapsOpen, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup,
+    setAddPanel, setCapsOpen, setCat, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup,
     setGroupMenuFor, setInstallError, setInstalledMenuName, setPluginMenuUrl, setRemoveConfirm,
     setRenamingGroup, setStuckExpanded, setTab, setThemePanel, setThemePick, setVisibleCats, skins,
     stuckExpanded, surface, t, tab, themeSnap, toggleBlock, toggleFavorite, toggleRestart,
@@ -711,11 +711,19 @@ export function useMarketRender(c: MarketRenderIn) {
             </CardTip>
             <SourceTag plugin={p} lang={lang} />
             <PinnedNote plugin={p} t={t} />
-            {pluginCategories(p).map(category => (
-              <span key={category} className={css.tag}>
-                {categoryNames?.[category]?.[lang] || categoryNames?.[category]?.en || category}
-              </span>
-            ))}
+            {pluginCategories(p).map(category => {
+              const label = categoryNames?.[category]?.[lang] || categoryNames?.[category]?.en || category
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  className={css.tag}
+                  title={t('filterCategory').replace('{0}', label)}
+                  aria-label={t('filterCategory').replace('{0}', label)}
+                  onClick={() => { setCat(category); setTab('discover') }}
+                >{label}</button>
+              )
+            })}
           </div>
           {/* Published date and a source link used to live here too — both
               redundant now that the title itself opens the repo, and the
