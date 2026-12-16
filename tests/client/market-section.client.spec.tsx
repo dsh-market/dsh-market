@@ -2695,11 +2695,28 @@ describe('MarketSection (jsdom)', () => {
       expect(screen.queryByText('dsh-notify')).toBeNull()
     })
     fireEvent.change(screen.getByPlaceholderText(en.searchPh), { target: { value: '' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Skills' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Skills' }).find(el => el.dataset.chip === '1')!)
     await waitFor(() => {
       expect(screen.getByText('dsh-loop')).toBeTruthy()
       expect(screen.queryByText('dsh-notify')).toBeNull()
     })
+  })
+
+  it('a discover card category tag selects that category (#1371)', async () => {
+    render(<MarketSection {...props()} />)
+    const name = await screen.findByText('dsh-loop')
+    let card: HTMLElement | null = name
+    while (card !== null && within(card).queryAllByRole('button', { name: en.install }).length === 0) {
+      card = card.parentElement
+    }
+    card = card?.parentElement ?? null
+    fireEvent.click(within(card!).getByRole('button', { name: 'Skills' }))
+    await waitFor(() => {
+      expect(screen.getByText('dsh-loop')).toBeTruthy()
+      expect(screen.queryByText('dsh-notify')).toBeNull()
+      expect(screen.queryByText('whale-skin')).toBeNull()
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('category pills filter and the filter panel sorts by field + direction', async () => {
