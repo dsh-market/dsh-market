@@ -7,7 +7,7 @@
 
 export const HOST_COMPAT_MATRIX = [
   {
-    line: '0.3.0-rc.2 (latest) / 0.3.0-rc.1 / 0.3.0-alpha.1',
+    line: '0.3.0-rc.3 (latest) / 0.3.0-rc.2 / 0.3.0-rc.1 / 0.3.0-alpha.1',
     status: { en: 'Tested (Ubuntu + Windows)', zh: '已实测通过（Linux + Windows）' },
     pluginsTab: { en: 'Yes (plugins.tab)', zh: '支持（插件 → 插件市场）' },
     inPlace: { en: 'Yes (Desktop updateBundle)', zh: '支持（桌面端原地更新）' },
@@ -55,8 +55,8 @@ export const GUIDE_FAQS = {
         a: 'Look at 30-day combined npm + npmmirror downloads alongside GitHub stars and recent release dates. Even 0-star npm packages often get 800–2,500 monthly downloads from mirror syncs, so prioritize plugins with several thousand monthly downloads, real stars, and passing install tests.',
       },
       {
-        q: 'Do DeepSeek Harness plugins work on DSH 0.3.0-rc.2?',
-        a: 'Plugins whose peerDependencies["@deepseek-ai/dsh-settings"] covers ^0.3.0-alpha.1 (including dshmarket@1.88.1+) load cleanly on DSH 0.3.0-rc.1 and 0.3.0-rc.2. Older plugins pinned only to 0.2.x are blocked by the host compatibility gate until updated.',
+        q: 'Do DeepSeek Harness plugins work on DSH 0.3.0-rc.3?',
+        a: 'Plugins whose peerDependencies["@deepseek-ai/dsh-settings"] covers ^0.3.0-alpha.1 (including dshmarket@1.88.1+) load cleanly on DSH 0.3.0-rc.1, 0.3.0-rc.2, and 0.3.0-rc.3. Older plugins pinned only to 0.2.x are blocked by the host compatibility gate until updated.',
       },
     ],
     zh: [
@@ -69,8 +69,8 @@ export const GUIDE_FAQS = {
         a: '把近 30 天合并下载量（npm + npmmirror）、GitHub Star 和最近发版时间结合起来看。0 Star 的新包也会因镜像同步产生 800–2,500 次月下载，优先选下载量数千以上、有真实 Star 且通过实测的插件。',
       },
       {
-        q: 'DSH 插件兼容最新的 DSH 0.3.0-rc.2 吗？',
-        a: '只要插件的 peerDependencies["@deepseek-ai/dsh-settings"] 覆盖 ^0.3.0-alpha.1（例如 dshmarket@1.88.1 及以上），即可在 DSH 0.3.0-rc.1 / 0.3.0-rc.2 正常加载；仍停留在 0.2.x 范围的旧插件会被宿主兼容门槛拦截，需等待作者发新版本。',
+        q: 'DSH 插件兼容最新的 DSH 0.3.0-rc.3 吗？',
+        a: '只要插件的 peerDependencies["@deepseek-ai/dsh-settings"] 覆盖 ^0.3.0-alpha.1（例如 dshmarket@1.88.1 及以上），即可在 DSH 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 正常加载；仍停留在 0.2.x 范围的旧插件会被宿主兼容门槛拦截，需等待作者发新版本。',
       },
     ],
   },
@@ -78,7 +78,7 @@ export const GUIDE_FAQS = {
     en: [
       {
         q: 'Why does DSH say "installation rejected: Plugin is incompatible with dsh 0.3.0"?',
-        a: 'DSH validates every plugin’s peerDependencies["@deepseek-ai/dsh-settings"] range before installing. Upgrade to a compatible release (for example dsh plugin add dshmarket@1.88.2 for DSH 0.3.0-alpha.1 / 0.3.0-rc.1 / 0.3.0-rc.2) instead of forcing an older build.',
+        a: 'DSH validates every plugin’s peerDependencies["@deepseek-ai/dsh-settings"] range before installing. Upgrade to a compatible release (for example dsh plugin add dshmarket@1.88.3 for DSH 0.3.0-alpha.1 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3) instead of forcing an older build.',
       },
       {
         q: 'How do I fix EPERM or file-lock errors on Windows when updating plugins?',
@@ -92,7 +92,7 @@ export const GUIDE_FAQS = {
     zh: [
       {
         q: '安装插件提示与 DSH 0.3.0 不兼容怎么解决？',
-        a: 'DSH 会在安装前校验插件的 peerDependencies["@deepseek-ai/dsh-settings"] 版本范围。请直接升级到适配版（例如 DSH 0.3.0-alpha.1 / 0.3.0-rc.1 / 0.3.0-rc.2 对应 dshmarket@1.88.1 及以上），不要强行豁免旧版本。',
+        a: 'DSH 会在安装前校验插件的 peerDependencies["@deepseek-ai/dsh-settings"] 版本范围。请直接升级到适配版（例如 DSH 0.3.0-alpha.1 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 对应 dshmarket@1.88.1 及以上），不要强行豁免旧版本。',
       },
       {
         q: 'Windows 更新插件报 EPERM 或文件被占用怎么办？',
