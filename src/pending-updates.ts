@@ -27,6 +27,7 @@ import { dirname, join } from 'node:path'
 import { clearBrokenPluginState } from './hot.ts'
 import { logEvent } from './log.ts'
 import { readInstalledManifest, readInstalledVersion, readManifestDeps, readProfileBundles } from './profile.ts'
+import { isGitHostedSpec, repoOfTarget } from './sources.ts'
 import { compareVersions } from './updates.ts'
 
 /** One removal that has not been answered by a settled install. */
@@ -40,6 +41,17 @@ export interface PendingUpdate {
   to: string
   /** The spec the user's update targeted, used when `to` is not exact. */
   spec: string
+  /**
+   * The source the build on disk came from — a Git pin for a Git bundle.
+   *
+   * A Git bundle's version is only a number in its package.json, so the
+   * version alone cannot name the thing to put back: `name@3.1.0` is an npm
+   * package that may not exist there at all (the reported case: a plugin
+   * published to npm only up to 2.1.0 while its Git commits carry 3.1.x).
+   * The source is the install target that actually produced the build, so it
+   * is the only target that can restore it.
+   */
+  source?: string
   step: 'removing' | 'installing'
   attempts: number
   /** Older journals have no flag and report the exhausted update once on upgrade. */
@@ -53,6 +65,8 @@ export interface PendingUpdateInput {
   from: string
   to: string
   spec: string
+  /** The source the package was installed from; a Git pin for a Git bundle. */
+  source?: string
 }
 
 interface PendingUpdateState {
@@ -92,14 +106,20 @@ export class PendingUpdateJournal {
   begin(input: PendingUpdateInput): PendingUpdate {
     const state = this.read()
     const existing = state.operations.find(entry => entry.profile === input.profile && entry.name === input.name)
+    // A retry keeps the source it already knows: the new attempt's own
+    // source can be empty (the profile no longer declares the package
+    // between the removal and the install), and the old one is what the
+    // build on disk came from.
+    const source = input.source ?? existing?.source
+    const next: PendingUpdateInput = { ...input, ...(source === undefined ? {} : { source }) }
     if (existing !== undefined && existing.attempts < MAX_AUTO_REPAIR_ATTEMPTS) {
-      Object.assign(existing, input, { step: 'removing' as const, startedAt: new Date().toISOString() })
+      Object.assign(existing, next, { step: 'removing' as const, startedAt: new Date().toISOString() })
       this.write(state)
       return existing
     }
     const record: PendingUpdate = {
       id: randomUUID(),
-      ...input,
+      ...next,
       step: 'removing',
       attempts: 0,
       startedAt: new Date().toISOString(),
@@ -344,6 +364,49 @@ export function isPackageComposed(profile: string, profileDirectory: string, nam
 }
 
 /**
+ * The target that puts one package back where it was.
+ *
+ * The version alone cannot name it. A package installed from a Git commit
+ * carries a version in its package.json, but `name@3.1.0` is an npm package
+ * that need not exist there at all — the reported case was a plugin whose npm
+ * releases stop at 2.1.0 while its commits carry 3.1.x, so every start-up
+ * repair asked npm for a version that was never published and failed with
+ * `ERR_PNPM_NO_MATCHING_VERSION`, forever.
+ *
+ * So the source wins when the record knows one: it is the install target
+ * that actually produced the build on disk, and the only one that can
+ * restore it. A registry package keeps the `name@version` target, because
+ * that is exactly what it was installed from.
+ */
+export function repairTargetOf(entry: PendingUpdate, declaredSource?: string): string {
+  const source = entry.source !== undefined && entry.source !== '' ? entry.source : declaredSource
+  if (source !== undefined && source !== '' && isGitHostedSpec(source)) return source
+  if (entry.to === '') return entry.spec
+  return `${entry.name}@${entry.to}`
+}
+
+/**
+ * Whether one record still describes the package on disk.
+ *
+ * A record is written for the build that was removed, so it is spent once
+ * the profile holds a settled version again — no matter which route put it
+ * there (the host's own replay, a manual install, a later update). Retiring
+ * it by package name rather than by record id is what keeps a successful
+ * update from leaving an older failure's task behind: the market finished
+ * the work, and the notice that says otherwise is the leftover.
+ */
+function recordIsSpent(entry: PendingUpdate, installed: string | null, settled: boolean): boolean {
+  if (installed === null || !settled) return false
+  if (entry.to === '') return true
+  if (installed === entry.to || installed === entry.from) return true
+  // A later update that moved past the requested version has fulfilled the
+  // interrupted one (a self-update overlay or a manual upgrade, #1356).
+  const surpassed = (entry.from === '' || (compareVersions(entry.to, entry.from) ?? 0) >= 0)
+    && (compareVersions(installed, entry.to) ?? -1) >= 0
+  return surpassed
+}
+
+/**
  * Drop a profile write lock whose owner is gone.
  *
  * A host killed mid-update leaves `<profile>/package.json.lock` naming a PID
@@ -403,11 +466,11 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
     // through to the reinstall. A later update that already moved an upgrade
     // past `entry.to` (e.g. a self-update overlay or manual upgrade, #1356)
     // has also fulfilled the interrupted update, so retire the record cleanly.
-    const surpassedTarget = installed !== null && entry.to !== ''
-      && (entry.from === '' || (compareVersions(entry.to, entry.from) ?? 0) >= 0)
-      && (compareVersions(installed, entry.to) ?? -1) >= 0
-    if (installed !== null && settled && (entry.to === '' || installed === entry.to || installed === entry.from || surpassedTarget)) {
-      journal.finish(entry.id)
+    if (recordIsSpent(entry, installed, settled)) {
+      // Every record for this package goes, not just this one: the profile
+      // holds a settled build again, so an older failure's task would only
+      // describe work that is already done.
+      journal.forget(options.profile, entry.name)
       report.finished.push(entry.name)
       continue
     }
@@ -429,7 +492,11 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
       })
       continue
     }
-    const spec = entry.to === '' ? entry.spec : `${entry.name}@${entry.to}`
+    // The profile's own declaration is the last place the source survives:
+    // a removal that landed took it away with the dependency, and a record
+    // written before the removal is the only thing that remembers it.
+    const declared = readManifestDeps(options.profile, options.profileDirectory)[entry.name]
+    const spec = repairTargetOf(entry, declared)
     let cause: RepairFailureCause = 'unknown'
     let lastCode: string | undefined
     try {
@@ -474,7 +541,7 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
           // is neither a refusal nor a reason to count toward giving up. The
           // user can run the update again from the market.
           if (entry.from !== '' && after === entry.from && isPackageComposed(options.profile, options.profileDirectory, entry.name)) {
-            journal.finish(entry.id)
+            journal.forget(options.profile, entry.name)
             report.failed.push({
               name: entry.name,
               cause: 'kept-old',
@@ -495,7 +562,7 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
           cause = 'not-composed'
           throw new Error(withCode(`the desktop app wrote ${after} but did not compose it — no dsh.profile.bundles row`, lastCode))
         }
-        journal.finish(entry.id)
+        journal.forget(options.profile, entry.name)
         report.reinstalled.push(entry.name)
         if (clearBrokenPluginState(options.profileDirectory, entry.name)) {
           logEvent('info', 'update-reinstalled', `${entry.name}: restored by startup repair — the removed-declaration notice for it is cleared (#1417)`)
@@ -504,7 +571,7 @@ export async function repairInterruptedUpdates(options: RepairOptions): Promise<
           `${entry.name}: the interrupted update had already written ${after}; recorded as finished`)
         continue
       }
-      journal.finish(entry.id)
+      journal.forget(options.profile, entry.name)
       report.reinstalled.push(entry.name)
       if (clearBrokenPluginState(options.profileDirectory, entry.name)) {
         logEvent('info', 'update-reinstalled', `${entry.name}: restored by startup repair — the removed-declaration notice for it is cleared (#1417)`)
