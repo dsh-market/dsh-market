@@ -1242,7 +1242,12 @@ const t = props.t
           cachedInstalled = installed
           installedCheckCommitted = request
         }
-        setInstalledState(installed)
+        setInstalledState(prev => {
+          const prevKeys = Object.keys(prev)
+          const nextKeys = Object.keys(installed)
+          if (prevKeys.length === nextKeys.length && prevKeys.every((k, i) => k === nextKeys[i] && prev[k] === installed[k])) return prev
+          return installed
+        })
         // The chips on this list describe the versions this list shows, so
         // they arrive with it: the discovery scan can only answer for the
         // catalog's version, which lags the profile (#1406).
@@ -1261,11 +1266,12 @@ const t = props.t
         setInstalledFiles(Array.isArray(body.present) ? body.present : Object.keys(installed))
         setSkins(body.live || [])
         if (Array.isArray(body.disabled)) {
-          setDisabledNames(body.disabled)
+          const nextDisabled = body.disabled as string[]
+          setDisabledNames(prev => prev.length === nextDisabled.length && prev.every((v, i) => v === nextDisabled[i]) ? prev : nextDisabled)
           // The switch positions this page was BUILT with. A toggle away from
           // them needs a refresh; a toggle back to them does not, and the
           // banner has to be able to say so (#340).
-          if (loadedDisabled.current === null) loadedDisabled.current = new Set(body.disabled as string[])
+          if (loadedDisabled.current === null) loadedDisabled.current = new Set(nextDisabled)
         }
         if (body.notes !== null && typeof body.notes === 'object' && !Array.isArray(body.notes)) {
           setNotes(body.notes as Record<string, string>)
@@ -1280,11 +1286,25 @@ const t = props.t
             if (installedAt === undefined && updatedAt === undefined) continue
             stamps[name] = { ...(installedAt === undefined ? {} : { installedAt }), ...(updatedAt === undefined ? {} : { updatedAt }) }
           }
-          setInstallTimes(stamps)
+          setInstallTimes(prev => {
+            const prevKeys = Object.keys(prev)
+            const nextKeys = Object.keys(stamps)
+            if (prevKeys.length === nextKeys.length && prevKeys.every((k, i) =>
+              k === nextKeys[i] && prev[k]?.installedAt === stamps[k]?.installedAt && prev[k]?.updatedAt === stamps[k]?.updatedAt)) {
+              return prev
+            }
+            return stamps
+          })
         }
-        if (Array.isArray(body.patchDisabled)) setPatchDisabledNames(body.patchDisabled)
+        if (Array.isArray(body.patchDisabled)) {
+          const nextPatchDisabled = body.patchDisabled as string[]
+          setPatchDisabledNames(prev => prev.length === nextPatchDisabled.length && prev.every((v, i) => v === nextPatchDisabled[i]) ? prev : nextPatchDisabled)
+        }
         if (typeof body.profile === 'string') setProfileName(body.profile)
-        if (Array.isArray(body.unbundled)) setUnbundledNames(body.unbundled)
+        if (Array.isArray(body.unbundled)) {
+          const nextUnbundled = body.unbundled as string[]
+          setUnbundledNames(prev => prev.length === nextUnbundled.length && prev.every((v, i) => v === nextUnbundled[i]) ? prev : nextUnbundled)
+        }
         setConfigNamespaceIssues(Array.isArray(body.configNamespaces)
           ? body.configNamespaces.filter((item: unknown): item is { name: string; namespaces: string[]; ownEntryIds: string[] } =>
               typeof item === 'object' && item !== null

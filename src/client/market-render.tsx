@@ -125,39 +125,26 @@ export function useMarketRender(c: MarketRenderIn) {
   const displayedInstalled = pendingBackup === null ? installed : { ...pendingDependencies, ...installed }
   /**
    * Installed entries ordered for the list view: enabled plugins first
-   * (#745), then rows with a pending update, then manifest order — a stable
-   * sort, so each of those groups keeps its own order.
+   * (#745), then the user's chosen order (`default` preserves manifest order,
+   * `name` / `newest` / `oldest` sort within those two groups, #1142).
    *
-   * The order settles once and then holds, so rows never reshuffle under a
-   * pointer that is already aiming at one (#631). Two moments are allowed to
-   * move it. One is when the update check lands: `/installed` is a local read
-   * and `/updates` is a network probe over every package, so the list is
-   * always rendered BEFORE the answer exists — freezing on the view alone
-   * would leave it in manifest order forever. `updatesLoaded` is therefore
-   * the one part of `updates` allowed in, as a boolean: it flips once when
-   * the result arrives, and every later change (a newer check, a row the user
-   * just updated) leaves the boolean and the order alone. The other is the
-   * disable set changing: when the snapshot first arrives, or when a switch
-   * the user flipped settles — and in the switch case the toggled row is the
-   * only one that crosses the enabled/disabled line, so every other row
-   * stays where it was.
+   * Never re-sort when `/dsh-market/updates` arrives (#1437): `/installed` is
+   * a local read and `/updates` is a network probe over every package, so
+   * floating updatable rows to the top made the list jump under the user's
+   * pointer every time the Installed tab opened and overrode explicit Name /
+   * Install-time sorts. Update badges and the top-right "Update all" button
+   * appear in place instead.
    */
-  const isInstalledListActive = tab === 'installed' && installedView === 'list'
-  const updatesLoaded = Object.keys(updates).length > 0
   const orderedInstalledEntries = useMemo(() => {
     return Object.entries(displayedInstalled)
       .filter(([name]) => name !== selfName)
       .filter(([name]) => !dependencyOnlyNames.has(name))
-      .sort(([nameA, specA], [nameB, specB]) => {
+      .sort(([nameA], [nameB]) => {
         // The list reads as "what is running", so a plugin that is off sinks
-        // below every one that is on (#745) — even a disabled row with a
-        // pending update, which only sorts inside the group it lands in.
+        // below every one that is on (#745).
         const aOn = effectiveDisabledSet.has(nameA) ? 0 : 1
         const bOn = effectiveDisabledSet.has(nameB) ? 0 : 1
         if (aOn !== bOn) return bOn - aOn
-        const aUp = isPluginUpdatable(nameA, String(specA), updates[nameA], updatedNames, quietUpdateSet) ? 1 : 0
-        const bUp = isPluginUpdatable(nameB, String(specB), updates[nameB], updatedNames, quietUpdateSet) ? 1 : 0
-        if (aUp !== bUp) return bUp - aUp
         // The chosen field applies INSIDE those two groups, not across them:
         // "sorted by install time" must not float a plugin the user switched
         // off above one that is running (#1142, and #745 above still holds).
@@ -167,8 +154,7 @@ export function useMarketRender(c: MarketRenderIn) {
           { name: nameB, installedAt: installTimes[nameB]?.installedAt },
         )
       })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `updatesLoaded` stands in for `updates`/`updatedNames`: reorder when the check lands, then hold (#631). `effectiveDisabledSet` only re-runs this when a disable state actually changed; the toggled row is the only one that moves.
-  }, [isInstalledListActive, displayedInstalled, selfName, updatesLoaded, effectiveDisabledSet, dependencyOnlyNames, installedSort, installTimes])
+  }, [displayedInstalled, selfName, effectiveDisabledSet, dependencyOnlyNames, installedSort, installTimes])
   const missingRestoreCount = Object.keys(pendingDependencies).filter(name => !installedFiles.includes(name)).length
   // Self-update lives in the page header (or the Plugins tab's own tab row)
   // and the settings card, not this tab's row list (the market itself is

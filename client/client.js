@@ -11833,7 +11833,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						cachedInstalled = installed;
 						installedCheckCommitted = request;
 					}
-					setInstalledState(installed);
+					setInstalledState((prev) => {
+						const prevKeys = Object.keys(prev);
+						const nextKeys = Object.keys(installed);
+						if (prevKeys.length === nextKeys.length && prevKeys.every((k, i) => k === nextKeys[i] && prev[k] === installed[k])) return prev;
+						return installed;
+					});
 					if (body.installedCompatibility !== null && typeof body.installedCompatibility === "object" && !Array.isArray(body.installedCompatibility)) setInstalledCompatibility(body.installedCompatibility);
 					if (notification !== void 0) {
 						cachedInstalledReady = true;
@@ -11846,8 +11851,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					setInstalledFiles(Array.isArray(body.present) ? body.present : Object.keys(installed));
 					setSkins(body.live || []);
 					if (Array.isArray(body.disabled)) {
-						setDisabledNames(body.disabled);
-						if (loadedDisabled.current === null) loadedDisabled.current = new Set(body.disabled);
+						const nextDisabled = body.disabled;
+						setDisabledNames((prev) => prev.length === nextDisabled.length && prev.every((v, i) => v === nextDisabled[i]) ? prev : nextDisabled);
+						if (loadedDisabled.current === null) loadedDisabled.current = new Set(nextDisabled);
 					}
 					if (body.notes !== null && typeof body.notes === "object" && !Array.isArray(body.notes)) setNotes(body.notes);
 					if (body.installTimes !== null && typeof body.installTimes === "object" && !Array.isArray(body.installTimes)) {
@@ -11863,11 +11869,22 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								...updatedAt === void 0 ? {} : { updatedAt }
 							};
 						}
-						setInstallTimes(stamps);
+						setInstallTimes((prev) => {
+							const prevKeys = Object.keys(prev);
+							const nextKeys = Object.keys(stamps);
+							if (prevKeys.length === nextKeys.length && prevKeys.every((k, i) => k === nextKeys[i] && prev[k]?.installedAt === stamps[k]?.installedAt && prev[k]?.updatedAt === stamps[k]?.updatedAt)) return prev;
+							return stamps;
+						});
 					}
-					if (Array.isArray(body.patchDisabled)) setPatchDisabledNames(body.patchDisabled);
+					if (Array.isArray(body.patchDisabled)) {
+						const nextPatchDisabled = body.patchDisabled;
+						setPatchDisabledNames((prev) => prev.length === nextPatchDisabled.length && prev.every((v, i) => v === nextPatchDisabled[i]) ? prev : nextPatchDisabled);
+					}
 					if (typeof body.profile === "string") setProfileName(body.profile);
-					if (Array.isArray(body.unbundled)) setUnbundledNames(body.unbundled);
+					if (Array.isArray(body.unbundled)) {
+						const nextUnbundled = body.unbundled;
+						setUnbundledNames((prev) => prev.length === nextUnbundled.length && prev.every((v, i) => v === nextUnbundled[i]) ? prev : nextUnbundled);
+					}
 					setConfigNamespaceIssues(Array.isArray(body.configNamespaces) ? body.configNamespaces.filter((item) => typeof item === "object" && item !== null && typeof item.name === "string" && Array.isArray(item.namespaces)) : []);
 					if (body.groups && typeof body.groups === "object") setGroups(body.groups);
 					if (Array.isArray(body.groupOrder)) setGroupOrder(body.groupOrder);
@@ -17771,13 +17788,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* Two columns at the settings dialog's width; the sidebar page is wider and
 		* gets a third once each column still has room for a full card.
 		*/
-		function Masonry({ items, render, maxColumns = 3, minColumns = 2, className }) {
+		function Masonry({ items, render, maxColumns = 3, minColumns = 2, balance = true, className }) {
 			const wide = useMediaWide();
 			const ref = (0, react.useRef)(null);
 			const [columns, setColumns] = (0, react.useState)(2);
 			(0, react.useLayoutEffect)(() => {
 				const el = ref.current;
-				if (el === null || typeof ResizeObserver === "undefined") return;
+				if (el === null) return;
+				if (el.clientWidth > 0) setColumns(masonryColumnCount(el.clientWidth, maxColumns, 290, minColumns));
+				if (typeof ResizeObserver === "undefined") return;
 				const observer = new ResizeObserver(([entry]) => {
 					if (entry !== void 0) setColumns(masonryColumnCount(entry.contentRect.width, maxColumns, 290, minColumns));
 				});
@@ -17790,11 +17809,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			]);
 			const masonryClass = [Market_module_css_default.masonry, className].filter(Boolean).join(" ");
 			const [balanced, setBalanced] = (0, react.useState)(null);
-			const settled = balanced !== null && balanced.columns === columns && balanced.items.length === items.length && balanced.items.every((item, index) => item === items[index]);
-			const assign = settled ? balanced.assign : items.map((_item, index) => index % columns);
+			const settled = !balance || balanced !== null && balanced.columns === columns && balanced.items.length === items.length && balanced.items.every((item, index) => item === items[index]);
+			const assign = balance && settled && balanced !== null ? balanced.assign : items.map((_item, index) => index % columns);
 			(0, react.useLayoutEffect)(() => {
 				const root = ref.current;
-				if (settled || !wide || columns < 2 || root === null || root.children.length !== columns) return;
+				if (!balance || settled || !wide || columns < 2 || root === null || root.children.length !== columns) return;
 				const heights = [];
 				for (let column = 0; column < columns; column += 1) {
 					const nodes = root.children[column].children;
@@ -18123,33 +18142,21 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			};
 			/**
 			* Installed entries ordered for the list view: enabled plugins first
-			* (#745), then rows with a pending update, then manifest order — a stable
-			* sort, so each of those groups keeps its own order.
+			* (#745), then the user's chosen order (`default` preserves manifest order,
+			* `name` / `newest` / `oldest` sort within those two groups, #1142).
 			*
-			* The order settles once and then holds, so rows never reshuffle under a
-			* pointer that is already aiming at one (#631). Two moments are allowed to
-			* move it. One is when the update check lands: `/installed` is a local read
-			* and `/updates` is a network probe over every package, so the list is
-			* always rendered BEFORE the answer exists — freezing on the view alone
-			* would leave it in manifest order forever. `updatesLoaded` is therefore
-			* the one part of `updates` allowed in, as a boolean: it flips once when
-			* the result arrives, and every later change (a newer check, a row the user
-			* just updated) leaves the boolean and the order alone. The other is the
-			* disable set changing: when the snapshot first arrives, or when a switch
-			* the user flipped settles — and in the switch case the toggled row is the
-			* only one that crosses the enabled/disabled line, so every other row
-			* stays where it was.
+			* Never re-sort when `/dsh-market/updates` arrives (#1437): `/installed` is
+			* a local read and `/updates` is a network probe over every package, so
+			* floating updatable rows to the top made the list jump under the user's
+			* pointer every time the Installed tab opened and overrode explicit Name /
+			* Install-time sorts. Update badges and the top-right "Update all" button
+			* appear in place instead.
 			*/
-			const isInstalledListActive = tab === "installed" && installedView === "list";
-			const updatesLoaded = Object.keys(updates).length > 0;
 			const orderedInstalledEntries = (0, react.useMemo)(() => {
-				return Object.entries(displayedInstalled).filter(([name]) => name !== selfName).filter(([name]) => !dependencyOnlyNames.has(name)).sort(([nameA, specA], [nameB, specB]) => {
+				return Object.entries(displayedInstalled).filter(([name]) => name !== selfName).filter(([name]) => !dependencyOnlyNames.has(name)).sort(([nameA], [nameB]) => {
 					const aOn = effectiveDisabledSet.has(nameA) ? 0 : 1;
 					const bOn = effectiveDisabledSet.has(nameB) ? 0 : 1;
 					if (aOn !== bOn) return bOn - aOn;
-					const aUp = isPluginUpdatable(nameA, String(specA), updates[nameA], updatedNames, quietUpdateSet) ? 1 : 0;
-					const bUp = isPluginUpdatable(nameB, String(specB), updates[nameB], updatedNames, quietUpdateSet) ? 1 : 0;
-					if (aUp !== bUp) return bUp - aUp;
 					return compareInstalledRows(installedSort, {
 						name: nameA,
 						installedAt: installTimes[nameA]?.installedAt
@@ -18159,10 +18166,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					});
 				});
 			}, [
-				isInstalledListActive,
 				displayedInstalled,
 				selfName,
-				updatesLoaded,
 				effectiveDisabledSet,
 				dependencyOnlyNames,
 				installedSort,
@@ -23522,6 +23527,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Masonry, {
 					maxColumns: 2,
 					minColumns: 1,
+					balance: false,
 					className: Market_module_css_default.masonryInstalled,
 					items: orderedInstalledEntries.filter(([name, spec]) => {
 						const needle = qInstalled.trim().toLowerCase();

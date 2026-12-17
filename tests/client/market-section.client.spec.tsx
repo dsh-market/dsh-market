@@ -8150,7 +8150,7 @@ describe('installed masonry layout (#273)', () => {
       .toEqual(['alpha', 'beta', 'gamma', 'delta'])
   })
 
-  it('prioritizes updatable plugins at the top of the installed list', async () => {
+  it('keeps installed rows in fixed order even when an update is available (#1437)', async () => {
     const media = {
       matches: false,
       media: '(min-width: 681px)',
@@ -8181,7 +8181,7 @@ describe('installed masonry layout (#273)', () => {
 
     const columns = [...container.querySelectorAll('[class*="masonryCol"]')] as HTMLElement[]
     expect([...columns[0]!.querySelectorAll('[class*="irowNameText"]')].map(row => row.textContent?.trim()))
-      .toEqual(['gamma', 'alpha', 'beta', 'delta'])
+      .toEqual(['alpha', 'beta', 'gamma', 'delta'])
   })
 
   it('lists enabled plugins ahead of disabled ones (#745)', async () => {
@@ -8222,7 +8222,7 @@ describe('installed masonry layout (#273)', () => {
       .toEqual(['alpha', 'gamma', 'delta', 'beta'])
   })
 
-  it('reorders once when the update check lands, then holds (#631)', async () => {
+  it('does not jump when the update check lands after first paint (#1437)', async () => {
     const media = {
       matches: false,
       media: '(min-width: 681px)',
@@ -8236,10 +8236,8 @@ describe('installed masonry layout (#273)', () => {
     vi.stubGlobal('matchMedia', vi.fn(() => media))
 
     // `/installed` is a local read; `/updates` probes every package over the
-    // network. The list is therefore ALWAYS painted before the update answer
-    // exists, and holding an order fixed against that answer would leave the
-    // feature permanently inert. This gate reproduces that ordering exactly:
-    // the first updates request stays pending until the test releases it.
+    // network. Reordering when `/updates` lands made the whole Installed page
+    // jump under the user's pointer on every visit (#1437).
     const installedMapFixture = { alpha: '^1.0.0', beta: '^1.0.0', gamma: '^1.0.0', delta: '^1.0.0' }
     const baseFetch = stubFetch({
       '/dsh-market/installed': {
@@ -8247,10 +8245,6 @@ describe('installed masonry layout (#273)', () => {
         installed: installedMapFixture,
         live: [],
       },
-      // Status must agree with the installed listing. When it disagrees, the
-      // poll calls refreshInstalled(), which hands `installed` a fresh
-      // identity and re-runs the ordering memo for a reason that has nothing
-      // to do with this behaviour — masking the very freeze under test.
       '/dsh-market/status': { active: false, pnpm: true, boot: 'boot-1', restart: true, installed: installedMapFixture },
     })
     let releaseUpdates: () => void = () => {}
@@ -8272,34 +8266,24 @@ describe('installed masonry layout (#273)', () => {
 
     const names = () => [...container.querySelectorAll('[class*="masonryCol"] [class*="irowNameText"]')]
       .map(row => row.textContent?.trim())
-    // Painted before the check answers: manifest order, no sorting invented.
+    // Painted before the check answers: fixed manifest order.
     expect(names()).toEqual(['alpha', 'beta', 'gamma', 'delta'])
 
-    // The check lands — this is the one moment the order is allowed to move.
-    // Flushed with `act`, NOT `waitFor`: waiting lets the 2s status poll fire,
-    // and a poll can hand `installed` a fresh identity, which re-runs the memo
-    // for an unrelated reason and would let this test pass without the fix.
+    // When the update check lands, gamma's update badge appears in place
+    // without moving any card.
     await act(async () => { releaseUpdates() })
     await act(async () => {})
-    expect(names()).toEqual(['gamma', 'alpha', 'beta', 'delta'])
+    expect(names()).toEqual(['alpha', 'beta', 'gamma', 'delta'])
 
-    // ...and then it holds. A filter round trip must not reshuffle rows.
+    // A filter round trip and dismissing the update notice keep the exact same order.
     const searchInput = screen.getByPlaceholderText(en.searchPh)
     fireEvent.change(searchInput, { target: { value: 'a' } })
     fireEvent.change(searchInput, { target: { value: '' } })
-    expect(names()).toEqual(['gamma', 'alpha', 'beta', 'delta'])
+    expect(names()).toEqual(['alpha', 'beta', 'gamma', 'delta'])
 
-    // Dismissing the update must not reshuffle them either. `ignoredUpdateSet`
-    // sits deliberately OUTSIDE the ordering's dependencies: a dismissed row
-    // keeps its place rather than sliding down under a pointer that is already
-    // aiming at the row below. (The other inputs are the reason a second
-    // `/updates` payload is not asserted here: every path that refetches one
-    // also hands `installed` a fresh identity — the poll does it through
-    // `refreshInstalled()` — so that case would report the memo re-running for
-    // an unrelated reason, not the freeze under test.)
     await ignoreRowUntilRestart('gamma')
     await act(async () => {})
-    expect(names()).toEqual(['gamma', 'alpha', 'beta', 'delta'])
+    expect(names()).toEqual(['alpha', 'beta', 'gamma', 'delta'])
   })
 })
 

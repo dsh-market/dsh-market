@@ -39,12 +39,14 @@ import { useAutoCarousel } from './MarketImages.tsx'
  * Two columns at the settings dialog's width; the sidebar page is wider and
  * gets a third once each column still has room for a full card.
  */
-export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, className }: {
+export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, balance = true, className }: {
   items: T[]
   render: (item: T) => ReactNode
   maxColumns?: number
   /** Discover keeps its two-column floor; Installed may collapse to one. */
   minColumns?: number
+  /** Balance columns by measured height (Discover); Installed stays fixed in index % columns so cards never jump sideways (#1437). */
+  balance?: boolean
   className?: string
 }) {
   const wide = useMediaWide()
@@ -52,7 +54,9 @@ export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, clas
   const [columns, setColumns] = useState(2)
   useLayoutEffect(() => {
     const el = ref.current
-    if (el === null || typeof ResizeObserver === 'undefined') return
+    if (el === null) return
+    if (el.clientWidth > 0) setColumns(masonryColumnCount(el.clientWidth, maxColumns, 290, minColumns))
+    if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
       if (entry !== undefined) setColumns(masonryColumnCount(entry.contentRect.width, maxColumns, 290, minColumns))
     })
@@ -68,12 +72,12 @@ export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, clas
   // and the columns end within one card of each other. This runs in a layout
   // effect, so the first paint is already the balanced one.
   const [balanced, setBalanced] = useState<{ items: T[]; columns: number; assign: number[] } | null>(null)
-  const settled = balanced !== null && balanced.columns === columns
-    && balanced.items.length === items.length && balanced.items.every((item, index) => item === items[index])
-  const assign = settled ? balanced.assign : items.map((_item, index) => index % columns)
+  const settled = !balance || (balanced !== null && balanced.columns === columns
+    && balanced.items.length === items.length && balanced.items.every((item, index) => item === items[index]))
+  const assign = balance && settled && balanced !== null ? balanced.assign : items.map((_item, index) => index % columns)
   useLayoutEffect(() => {
     const root = ref.current
-    if (settled || !wide || columns < 2 || root === null || root.children.length !== columns) return
+    if (!balance || settled || !wide || columns < 2 || root === null || root.children.length !== columns) return
     const heights: number[] = []
     for (let column = 0; column < columns; column += 1) {
       const nodes = root.children[column]!.children

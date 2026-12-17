@@ -410,6 +410,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
               <Masonry
                 maxColumns={2}
                 minColumns={1}
+                balance={false}
                 className={css.masonryInstalled}
                 items={orderedInstalledEntries
                 .filter(([name, spec]) => {
