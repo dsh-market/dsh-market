@@ -409,6 +409,8 @@ export interface MarketStatus {
   version?: string
   /** Whether the profile package manager owns the market dependency. */
   selfManaged?: boolean
+  /** True when the desktop installer bundles the market as an optional bundle (#1439). */
+  selfHostBundled?: boolean
   /** Legacy single prefix for browser bundles predating githubRoutes. */
   githubProxy?: string | null
   /** Ordered per-service routes; null means the canonical GitHub URL. */

@@ -861,6 +861,7 @@ vi.mock('../src/verify.ts', async (importOriginal) => ({
 
 // ---------------------------------------------------------------- testbed
 import { marketVersion, mountMarketRoutes } from '../src/routes.ts'
+import { setLauncherInstallAnchorSource } from '../src/dsh-install.ts'
 import { RELEASE_AGE_OVERRIDE } from '../src/install.ts'
 import { activeReleaseBlockers } from '../src/release-blockers.ts'
 import { resolveChannel } from '../src/channels.ts'
@@ -1404,6 +1405,57 @@ describe('host-provided profile and package-operation seams', () => {
       const refused = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version })
       expect(refused.status, version).toBe(400)
       expect(String(refused.json.error), version).toContain('exact release')
+    }
+  })
+
+  it('suppresses dead-end self-update when dshmarket is bundled in host dsh.optionalBundles (#1439)', async () => {
+    const appDir = join(home, 'dsh-next-app.asar')
+    mkdirSync(appDir, { recursive: true })
+    writeFileSync(join(appDir, 'package.json'), JSON.stringify({
+      name: 'dsh-desktop-next',
+      version: '2.0.29-next',
+      dependencies: { dshmarket: '1.88.3' },
+      dsh: { optionalBundles: ['dsh-community-market', 'dshmarket'] },
+    }))
+    // Simulate a stale profile copy left behind in package.json + node_modules.
+    const dir = profileDir('web')
+    mkdirSync(join(dir, 'node_modules', 'dshmarket'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { dshmarket: '9.9.9' } }))
+    writeFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), JSON.stringify({ name: 'dshmarket', version: '9.9.9' }))
+    fake.npm.dshmarket = {
+      latest: '9.9.10',
+      versions: {
+        '9.9.10': { manifest: { name: 'dshmarket', version: '9.9.10', dsh: { bundle: {} } } },
+      },
+    }
+
+    const restoreAnchor = setLauncherInstallAnchorSource(() => join(appDir, 'package.json'))
+    try {
+      const status = await bed.dispatch('GET', '/dsh-market/status')
+      expect(status.status).toBe(200)
+      expect(status.json.selfManaged).toBe(false)
+      expect(status.json.selfHostBundled).toBe(true)
+
+      const updates = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+      expect(updates.status).toBe(200)
+      const selfStatus = (updates.json.updates as Record<string, Record<string, unknown>>).dshmarket
+      expect(selfStatus).toMatchObject({
+        kind: 'generation',
+        version: marketVersion(),
+        current: marketVersion(),
+        latest: null,
+        updateAvailable: false,
+      })
+
+      const updateRefused = await bed.dispatch('POST', '/dsh-market/update', { name: 'dshmarket' })
+      expect(updateRefused.status).toBe(400)
+      expect(String(updateRefused.json.error)).toContain('bundled with the desktop app')
+
+      const uninstallRefused = await bed.dispatch('POST', '/dsh-market/self-uninstall', { confirm: true })
+      expect(uninstallRefused.status).toBe(400)
+      expect(String(uninstallRefused.json.error)).toContain('bundled with the desktop app')
+    } finally {
+      setLauncherInstallAnchorSource(restoreAnchor)
     }
   })
 

@@ -25,7 +25,7 @@ const t = (key: string): string => (en as Record<string, string>)[key] ?? key
 let calls: Array<{ path: string; body: unknown }> = []
 
 function stubFetch(options: {
-  version?: string; restart?: boolean; latest?: string | null; restoreRequired?: boolean; removeOk?: boolean; error?: string; selfManaged?: boolean
+  version?: string; restart?: boolean; latest?: string | null; restoreRequired?: boolean; removeOk?: boolean; error?: string; selfManaged?: boolean; selfHostBundled?: boolean
   kind?: string
   updateStatus?: UpdateStatus
   channel?: string; channelSwitch?: string; channelError?: string
@@ -59,6 +59,7 @@ function stubFetch(options: {
         githubProxyCustom,
         githubProxyManaged: options.githubProxyManaged === true,
         selfManaged: options.selfManaged !== false,
+        selfHostBundled: options.selfHostBundled === true,
         buildEnv: options.buildEnv ?? {},
         ...(options.anonymousCount === undefined ? {} : { anonymousCount: options.anonymousCount }),
       })
@@ -140,6 +141,17 @@ describe('SettingsCard', () => {
     fireEvent.click(screen.getByRole('button', { expanded: false }))
     await waitFor(() => { expect(screen.getByText(t('setRegion'), { selector: 'div' })).toBeTruthy() })
     expect(screen.queryByText(t('setSelfUpToDate'))).toBeNull()
+    expect(screen.queryByText(t('setChannel'), { selector: 'div' })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('setSelfUpdate') })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('setSelfRemove') })).toBeNull()
+  })
+
+  it('explains desktop-bundled markets without offering self-update or remove (#1439)', async () => {
+    stubFetch({ selfManaged: false, selfHostBundled: true, latest: '1.13.0' })
+    render(<SettingsCard t={t} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    await waitFor(() => { expect(screen.getByText(t('setSelfBundled'))).toBeTruthy() })
+    expect(screen.getByText(t('setSelfBundledHint'))).toBeTruthy()
     expect(screen.queryByText(t('setChannel'), { selector: 'div' })).toBeNull()
     expect(screen.queryByRole('button', { name: t('setSelfUpdate') })).toBeNull()
     expect(screen.queryByRole('button', { name: t('setSelfRemove') })).toBeNull()

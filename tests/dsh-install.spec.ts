@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import {
   dshHostInfo,
   findDshInstallDir,
+  hostBundledOptionalBundles,
   hostInfoFromAnchor,
   setLauncherInstallAnchorSource,
 } from '../src/dsh-install.ts'
@@ -121,5 +122,28 @@ describe('the launcher install anchor (embedded hosts)', () => {
     }
 
     expect(hostInfoFromAnchor(join(app, 'package.json'))).toEqual({ version: '0.2.0-rc.2', directory: app })
+  })
+
+  it('reads dsh.optionalBundles from the host installation manifest (#1439)', () => {
+    const appAsar = writeManifest(join(tmp, 'Resources', 'app.asar'), {
+      name: 'dsh-desktop-next',
+      version: '2.0.29-next',
+      dependencies: { dshmarket: '1.88.3' },
+      dsh: { optionalBundles: ['dsh-community-market', 'dshmarket'] },
+    })
+    const nestedDsh = writeDsh(join(appAsar, 'node_modules', '@deepseek-ai', 'dsh'), '0.3.0-rc.3')
+
+    // Discovered via dshInstallDir ancestor walk.
+    const fromDir = hostBundledOptionalBundles(nestedDsh, null)
+    expect(fromDir.has('dshmarket')).toBe(true)
+    expect(fromDir.has('dsh-community-market')).toBe(true)
+
+    // Discovered via launcher installAnchor even when dshInstallDir is null.
+    const fromAnchor = hostBundledOptionalBundles(null, join(appAsar, 'package.json'))
+    expect(fromAnchor.has('dshmarket')).toBe(true)
+
+    // Plain host without dsh.optionalBundles reports empty.
+    const plain = writeDsh(join(tmp, 'plain-cli'), '0.3.0-rc.3')
+    expect(hostBundledOptionalBundles(plain, null).size).toBe(0)
   })
 })

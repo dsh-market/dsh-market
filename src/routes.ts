@@ -33,7 +33,7 @@ import {
   type BrokenReason, type MarketState,
 } from './hot.ts'
 import { createGroup, deleteGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
-import { dshHostInfo, findDshInstallDir } from './dsh-install.ts'
+import { dshHostInfo, findDshInstallDir, hostBundledOptionalBundles } from './dsh-install.ts'
 import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, manifestFacts, type HostCompatibility } from './discovery-compatibility.ts'
 import { configurePersistentLog, exportLogs, logEvent, readPersistentLog } from './log.ts'
 import { marketFetch } from './net.ts'
@@ -900,6 +900,11 @@ export function mountMarketRoutes(
   // composed, which is only ever a default.
   if (marketState.channel !== undefined) config.channel = marketState.channel
   const activeChannel = (): Channel => resolveChannel(config.channel, marketVersion())
+  const selfBundledByHost = (): boolean => {
+    const bundled = hostBundledOptionalBundles(dshHostInfo()?.directory ?? null)
+    for (const name of SELF_NAMES) if (bundled.has(name)) return true
+    return false
+  }
   // The card-saved build environment (issue #336) outranks the composition,
   // the same way a hand-picked channel does. `composedBuildEnv` is kept so
   // clearing the card can inherit the composition again without a restart;
@@ -3694,8 +3699,10 @@ export function mountMarketRoutes(
       if (Object.keys(installed).length === 0) return { updates: {} }
       const { channelFor, onlineSourceFor, catalogNpmByRepo, releaseSources, sourceMigrationFor, lookupFailed } = await updateCheckInputs()
       const runtime = dshHostInfo()
+      const selfBundled = selfBundledByHost()
       const checked = await checkUpdates(config.profile, force, activeProfileDir, channelFor, onlineSourceFor, catalogNpmByRepo, {
         holdYoungReleases: config.desktopHost === true, releaseSources,
+        ...(selfBundled ? { hostBundledSelf: { runningVersion: marketVersion() } } : {}),
         ...(runtime?.version == null ? {} : { hostCompatibility: {
           version: runtime.version,
           packages: corePackageNames(runtime.directory ?? null),
@@ -6722,7 +6729,8 @@ export function mountMarketRoutes(
           // Same door, one notch wider for the desktop proxy (#903): the
           // card hides a remove button that could only ever answer 403.
           selfUninstallReachable: selfUninstallReachableFrom(request),
-          selfManaged: installed.dshmarket !== undefined || installed['dsh-market'] !== undefined,
+          selfManaged: !selfBundledByHost() && (installed.dshmarket !== undefined || installed['dsh-market'] !== undefined),
+          selfHostBundled: selfBundledByHost(),
           // Whether POST /dsh-market/reload-self can swap a newer build of the
           // market in without restarting DSH. The page that has just loaded a
           // newer client than this server reads it to choose between "reload
@@ -7305,6 +7313,13 @@ export function mountMarketRoutes(
             if (SELF_NAMES.has(name) && !policy.selfUpdate) {
               logEvent('warn', 'update-rejected', `${name}: self-update disabled by policy`)
               sendJson(response, 403, { error: '你的组织已关闭插件市场自更新 / your organization has disabled plugin market self-updates' })
+              return
+            }
+            if (SELF_NAMES.has(name) && selfBundledByHost()) {
+              logEvent('info', 'update-rejected', `${name}: bundled in host installation (dsh.optionalBundles)`)
+              sendJson(response, 400, {
+                error: '当前插件市场由桌面端安装包内置，升级桌面端时会一起更新；即使装进 profile 也会在下次启动时被移除，所以没有改动。 / This market is bundled with the desktop app and updates with it; a copy installed into the profile would be removed on next launch, so nothing was changed.',
+              })
               return
             }
             if (policy.allow !== null && policy.allow.length === 0) {
@@ -9346,6 +9361,12 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'self-uninstall requires an explicit confirmation' })
               return
             }
+            if (selfBundledByHost()) {
+              sendJson(response, 400, {
+                error: '当前插件市场由桌面端安装包内置，不能从 profile 卸载；请在桌面端的插件设置里关闭它。 / This market is bundled with the desktop app and cannot be removed from the profile; turn it off in the desktop app plugin settings.',
+              })
+              return
+            }
             const installed = readInstalled(config.profile, activeProfileDir)
             const selfName = ['dshmarket', 'dsh-market'].find(candidate => installed[candidate] !== undefined)
             if (selfName === undefined) {
@@ -10278,6 +10299,13 @@ export function mountMarketRoutes(
             if (!entryAllowed(entry, installPolicy.allow, installPolicy.deny)) {
               logEvent('warn', 'install-rejected', `not allowed by policy: ${entry.name}`)
               sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
+              return
+            }
+            if (((typeof entry.npm === 'string' && SELF_NAMES.has(entry.npm)) || SELF_NAMES.has(entry.name)) && selfBundledByHost()) {
+              logEvent('info', 'install-rejected', `${entry.name}: bundled in host installation (dsh.optionalBundles)`)
+              sendJson(response, 400, {
+                error: '当前插件市场由桌面端安装包内置，升级桌面端时会一起更新；即使装进 profile 也会在下次启动时被移除，所以没有改动。 / This market is bundled with the desktop app and updates with it; a copy installed into the profile would be removed on next launch, so nothing was changed.',
+              })
               return
             }
             // The organization fixed this package's version: that exact release

@@ -93,6 +93,8 @@ interface SelfStatus {
   githubProxyManaged: boolean
   /** Whether the profile package manager owns this market installation. */
   selfManaged: boolean
+  /** True when the desktop installer bundles the market as an optional bundle (#1439). */
+  selfHostBundled: boolean
   /**
    * Whether a remove request from this page could pass the market's own
    * fence (#903). False behind a reverse proxy or a remote host, where the
@@ -124,6 +126,7 @@ interface StatusBody {
   githubProxyCustom?: string | null
   githubProxyManaged?: boolean
   selfManaged?: boolean
+  selfHostBundled?: boolean
   buildEnv?: Record<string, string>
   anonymousCount?: boolean
   anonymousCountLocked?: boolean
@@ -201,6 +204,7 @@ function readStatus(body: StatusBody): SelfStatus {
     githubProxyCustom: typeof body.githubProxyCustom === 'string' ? body.githubProxyCustom : null,
     githubProxyManaged: body.githubProxyManaged === true,
     selfManaged: body.selfManaged !== false,
+    selfHostBundled: body.selfHostBundled === true,
     selfUninstallReachable: body.selfUninstallReachable !== false,
     buildEnv: body.buildEnv ?? {},
     anonymousCount: typeof body.anonymousCount === 'boolean' ? body.anonymousCount : null,
@@ -352,7 +356,7 @@ export function SettingsCard({ t, locale, onRemoved, sidebar, entries }: Setting
           setStatus({
             version: null, restart: false, channel: 'stable', channels: ['stable', 'beta'],
             region: 'global', regions: REGIONS, regionAuto: false,
-            githubProxyCustom: null, githubProxyManaged: false, selfManaged: true, selfUninstallReachable: true, buildEnv: {}, anonymousCount: null,
+            githubProxyCustom: null, githubProxyManaged: false, selfManaged: true, selfHostBundled: false, selfUninstallReachable: true, buildEnv: {}, anonymousCount: null,
             anonymousCountLocked: false, githubProxyByPolicy: false,
           })
         }
@@ -774,7 +778,7 @@ export function SettingsCard({ t, locale, onRemoved, sidebar, entries }: Setting
               : update?.channelSwitch != null
                 ? h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => onUpdate() }, t('setChannelSwitch'))
                 : null,
-        ) : null,
+        ) : status?.selfHostBundled === true ? row(t('setSelfBundled'), t('setSelfBundledHint'), null) : null,
         status?.selfManaged === true && restoreConfirming
           ? h('div', { className: css.setConfirm },
               h('div', { className: css.setHint }, t('restoreHint')),

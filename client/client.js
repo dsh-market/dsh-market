@@ -230,6 +230,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfUpToDateHint: "",
 			setSelfChangedHint: "上次检查后有插件被安装或移除。请打开「插件市场 → 已安装 → 更新检查」，点「立即检查」刷新结果。",
 			setSelfHostManagedHint: "这份市场由桌面端安装，新版本请在桌面端更新。",
+			setSelfBundled: "插件市场随桌面端更新",
+			setSelfBundledHint: "当前由桌面端安装包内置，升级桌面端时会一起更新。",
 			setSelfUpdate: "更新",
 			setSelfUpdatedHint: "已下载完成。重启 DeepSeek Harness 后新版本才会生效——页面会先显示新版本号。",
 			setSidebar: "侧栏入口",
@@ -1287,6 +1289,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfUpToDateHint: "",
 			setSelfChangedHint: "A plugin was installed or removed after the last check. Open Plugin Market → Installed → Update checks and select Check now to refresh the results.",
 			setSelfHostManagedHint: "This copy was installed by the desktop app; update it from there.",
+			setSelfBundled: "Updated with the desktop app",
+			setSelfBundledHint: "Bundled with the desktop app installer; update the desktop app to get newer versions.",
 			setSelfUpdate: "Update",
 			setSelfUpdatedHint: "Downloaded. Restart DeepSeek Harness for it to take effect — the page will already show the new version.",
 			setSidebar: "Sidebar shortcut",
@@ -2343,6 +2347,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfUpToDateHint: "",
 			setSelfChangedHint: "前回の確認後にプラグインが追加または削除されました。「プラグインマーケット → インストール済み → 更新の確認」で「今すぐ確認」を選択してください。",
 			setSelfHostManagedHint: "このマーケットはデスクトップアプリがインストールしたものです。新しいバージョンへの更新はデスクトップアプリで行ってください。",
+			setSelfBundled: "デスクトップアプリと一緒に更新されます",
+			setSelfBundledHint: "デスクトップアプリに同梱されています。デスクトップアプリを更新すると新しいバージョンになります。",
 			setSelfUpdate: "更新",
 			setSelfUpdatedHint: "ダウンロードが完了しました。新しいバージョンは DeepSeek Harness を再起動すると有効になります。ページには先に新しいバージョン番号が表示されます。",
 			setSidebar: "サイドバーの入口",
@@ -25954,6 +25960,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				githubProxyCustom: typeof body.githubProxyCustom === "string" ? body.githubProxyCustom : null,
 				githubProxyManaged: body.githubProxyManaged === true,
 				selfManaged: body.selfManaged !== false,
+				selfHostBundled: body.selfHostBundled === true,
 				selfUninstallReachable: body.selfUninstallReachable !== false,
 				buildEnv: body.buildEnv ?? {},
 				anonymousCount: typeof body.anonymousCount === "boolean" ? body.anonymousCount : null,
@@ -26088,6 +26095,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							githubProxyCustom: null,
 							githubProxyManaged: false,
 							selfManaged: true,
+							selfHostBundled: false,
 							selfUninstallReachable: true,
 							buildEnv: {},
 							anonymousCount: null,
@@ -26438,7 +26446,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				size: "sm",
 				disabled: busy,
 				onClick: () => onUpdate()
-			}, t("setChannelSwitch")) : null) : null, status?.selfManaged === true && restoreConfirming ? (0, react.createElement)("div", { className: Market_module_css_default.setConfirm }, (0, react.createElement)("div", { className: Market_module_css_default.setHint }, t("restoreHint")), (0, react.createElement)("div", { className: Market_module_css_default.setActions }, (0, react.createElement)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			}, t("setChannelSwitch")) : null) : status?.selfHostBundled === true ? row(t("setSelfBundled"), t("setSelfBundledHint"), null) : null, status?.selfManaged === true && restoreConfirming ? (0, react.createElement)("div", { className: Market_module_css_default.setConfirm }, (0, react.createElement)("div", { className: Market_module_css_default.setHint }, t("restoreHint")), (0, react.createElement)("div", { className: Market_module_css_default.setActions }, (0, react.createElement)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				variant: "ghost",
 				size: "sm",
 				onClick: () => {
