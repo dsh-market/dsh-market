@@ -1396,6 +1396,17 @@ describe('host-provided profile and package-operation seams', () => {
     expect(result.json).toMatchObject({ ok: false, busy: true })
   })
 
+  it('refuses a version that is not an exact release instead of quietly installing latest (#1404)', async () => {
+    // `next`, `^0.3.0` and `*` all fail the exact-release pattern. Falling back
+    // to `latest` there is silent and wrong: the caller asked for a prerelease
+    // and would get a stable release recorded in the profile, with a 200.
+    for (const version of ['next', '^0.3.0', '*', '1.x']) {
+      const refused = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version })
+      expect(refused.status, version).toBe(400)
+      expect(String(refused.json.error), version).toContain('exact release')
+    }
+  })
+
   it('writes build approvals and git keys only in the host-authoritative Desktop profile', async () => {
     bed.dispose()
     const explicitDir = join(home, 'desktop-owned-profile')
