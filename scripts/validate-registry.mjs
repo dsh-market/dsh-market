@@ -64,7 +64,7 @@ const NPM_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/
 const GITHUB_URL_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)(\/tree\/[^/]+\/(.+))?$/
 const PAGE_RE = /^https:\/\/awesome-dsh-plugin\.com\/p\//
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const INSTALL_RE = /^dsh plugin --profile \S+ add (.+)$/
+const INSTALL_RE = /^dsh plugin --profile \S+ add (?:(?:-w|--workspace-root)\s+)?(.+)$/
 
 const now = new Date()
 

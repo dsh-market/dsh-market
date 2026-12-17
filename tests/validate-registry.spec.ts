@@ -99,6 +99,16 @@ describe('validate-registry install identities', () => {
     expect(run.output).toContain('registry ok')
   })
 
+  it('accepts workspace-root -w flag in install commands', () => {
+    const withWorkspaceFlag = {
+      ...formatter,
+      install: formatter.install.replace(' add ', ' add -w '),
+    }
+    const run = runCatalog([notifier, withWorkspaceFlag])
+    expect(run.status, run.output).toBe(0)
+    expect(run.output).toContain('registry ok')
+  })
+
   it('rejects two repositories that claim the same npm package', () => {
     const alias = { ...notifier, name: 'other-notifier', url: 'https://github.com/example/other-notifier' }
     const run = runCatalog([notifier, alias])
