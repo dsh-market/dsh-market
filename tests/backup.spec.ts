@@ -170,6 +170,32 @@ describe('profile backup and restore', () => {
     expect(() => createProfileBackup('web')).toThrow(/Include config files/)
   })
 
+  it('names the biggest entries when a non-config directory pushes the whole profile over the cap', () => {
+    // A desktop extraction dir (`_asar`) and a log dir are not hidden and not
+    // named caches, so the exporter reads them as configuration. "Too large"
+    // alone leaves the user with nothing to act on.
+    const dir = profileDir('web')
+    mkdirSync(join(dir, '_asar', 'probe'), { recursive: true })
+    mkdirSync(join(dir, 'logs'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{"dependencies":{"demo":"1.0.0"}}')
+    writeFileSync(join(dir, 'cordis.patch.yml'), '- config: true')
+    writeFileSync(join(dir, '_asar', 'index.txt'), 'x'.repeat(3 * 1024 * 1024))
+    writeFileSync(join(dir, 'logs', 'a.log'), 'x'.repeat(1024 * 1024))
+    writeFileSync(join(dir, 'logs', 'b.log'), 'x'.repeat(1024 * 1024))
+
+    const whole = () => createProfileBackup('web')
+    expect(whole).toThrow(/整份备份放不下/)
+    expect(whole).toThrow(/_asar \(3\.0 MB\)/)
+    // Sizes are summed per top-level entry, not reported per file.
+    expect(whole).toThrow(/logs \(2\.0 MB\)/)
+    expect(whole).toThrow(/不是你特意保存的配置/)
+    expect(whole).toThrow(/not settings you put there on purpose/i)
+
+    // Selected plugins WITH config files walks the same tree and hits the
+    // same cap, so it has to name the same culprit.
+    expect(() => createProfileBackup('web', undefined, { includeDeps: ['demo'], includeConfig: true })).toThrow(/_asar \(3\.0 MB\)/)
+  })
+
   it('skips a non-hidden cache directory instead of calling it configuration (#1064)', () => {
     // `<profile>/cache` is written by another component, not by the market
     // (its own cache is `.dsh-market`). It is not hidden, so the #972 rule
