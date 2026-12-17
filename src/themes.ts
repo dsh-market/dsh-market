@@ -139,7 +139,17 @@ export function createThemeManager(
     try {
       const registry = await loadRegistry()
       const themeEntries = registry.plugins.filter(p => pluginCategories(p).includes('theme'))
-      const themeNames = new Set(themeEntries.map(p => p.name))
+      // The name a dependency carries in the profile is its npm package name,
+      // not necessarily the catalog's display name: a scoped package lists as
+      // `dsh-theme-prts` but installs as `@ash-qw/dsh-theme-prts`, so keying
+      // only on `name` left the installed package unrecognised and `use-skin`
+      // answered `not an installed theme` (#1433). Both spellings identify the
+      // entry; entries with no `npm` admit only the display name as before.
+      const themeNames = new Set(
+        themeEntries.flatMap(p => typeof p.npm === 'string' && p.npm !== ''
+          ? [p.name.toLowerCase(), p.npm.toLowerCase()]
+          : [p.name.toLowerCase()]),
+      )
       // Repo → the subdirectories its catalog entries point at, plus whether
       // any entry is the repo itself. One repository can ship several PACKAGES
       // — a skin manager and its skins — and matching by repo alone made every
@@ -156,7 +166,7 @@ export function createThemeManager(
         themeRepos.set(key, record)
       }
       for (const [name, spec] of Object.entries(readInstalled(profile, activeProfileDir))) {
-        if (themeNames.has(name)) {
+        if (themeNames.has(name.toLowerCase())) {
           names.add(name)
           continue
         }
