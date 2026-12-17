@@ -20,7 +20,7 @@
 <!-- sponsors:start -->
 ## 赞助商
 
-> [想出现在这里？](mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship)
+> [想出现在这里？](mailto:sponsor@dshmarket.com?subject=dsh-market%20Sponsorship)
 
 <details open>
 <summary>点击折叠</summary>
@@ -48,7 +48,7 @@
 </tr>
 <tr>
 <td width="180" align="center"><a href="https://subrouter.ai/register?aff=DXAy&lang=zh"><img src="assets/partners/subrouter.png" alt="SubRouter" width="150"></a></td>
-<td>SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。<br><a href="https://subrouter.ai/register?aff=DXAy&lang=zh">https://subrouter.ai/register?aff=DXAy&lang=zh</a></td>
+<td>特别感谢 SubRouter，新用户注册就赠送百万 Token。Claude、GPT-6.3 Astra、Gemini、DeepSeek、Grok 等几百个模型，一个密钥任意调用，价格优惠、余额不过期。Claude Code、Cursor、DeepSeek Harness 等工具一键接入，把更多时间留给创造。<br><a href="https://subrouter.ai/register?aff=DXAy&lang=zh">https://subrouter.ai/register?aff=DXAy&lang=zh</a></td>
 </tr>
 </table>
 

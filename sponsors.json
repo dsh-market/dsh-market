@@ -150,8 +150,8 @@
       "ja": "SubRouter"
     },
     "scope": {
-      "zh": "一个密钥一键接入，按量付费",
-      "en": "One key, one click. Pay as you go.",
+      "zh": "Claude、GPT-6.3、Gemini 一键接入。",
+      "en": "Claude, GPT-6.3 & Gemini, one-click integration.",
       "ja": "1つのキーでワンクリック接続、従量課金"
     },
     "url": "https://subrouter.ai/register?aff=DXAy&lang=zh",
@@ -159,8 +159,8 @@
     "mark": "assets/partners/subrouter-mark.png",
     "site": "site/assets/subrouter.png",
     "readme": {
-      "zh": "SubRouter：Claude、GPT、Gemini、DeepSeek、Grok 一个密钥一键接入，按量付费、无需订阅。<br><a href=\"{url}\">{url}</a>",
-      "en": "SubRouterClaude, GPT, Gemini — one key, one click. Pay as you go.<br><a href=\"{url}\">{url}</a>"
+      "zh": "特别感谢 SubRouter，新用户注册就赠送百万 Token。Claude、GPT-6.3 Astra、Gemini、DeepSeek、Grok 等几百个模型，一个密钥任意调用，价格优惠、余额不过期。Claude Code、Cursor、DeepSeek Harness 等工具一键接入，把更多时间留给创造。<br><a href=\"{url}\">{url}</a>",
+      "en": "Special thanks to SubRouter: new users receive one million tokens for signing up. With a single API key, you can call hundreds of models—including Claude, GPT-6.3 Astra, Gemini, DeepSeek, and Grok—at great prices, with no expiration on your balance. Tools such as Claude Code, Cursor, and DeepSeek Harness can be integrated with one click, freeing up more time for creation.<br><a href=\"{url}\">{url}</a>"
     },
     "until": null
   }

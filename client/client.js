@@ -13588,8 +13588,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					"ja": "SubRouter"
 				},
 				"scope": {
-					"zh": "一个密钥一键接入，按量付费",
-					"en": "One key, one click. Pay as you go.",
+					"zh": "Claude、GPT-6.3、Gemini 一键接入。",
+					"en": "Claude, GPT-6.3 & Gemini, one-click integration.",
 					"ja": "1つのキーでワンクリック接続、従量課金"
 				},
 				"url": "https://subrouter.ai/register?aff=DXAy&lang=zh",

@@ -19,7 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const SPONSOR_MAILTO = 'mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship'
+const SPONSOR_MAILTO = 'mailto:sponsor@dshmarket.com?subject=dsh-market%20Sponsorship'
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
 export function loadSponsors(file = process.env.SPONSORS_FILE ?? 'sponsors.json', today = new Date().toISOString().slice(0, 10)) {
