@@ -96,7 +96,8 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
     const subrouter = SPONSORS[SPONSORS.length - 1]!
     expect(subrouter.id).toBe('subrouter')
     expect(subrouter.url).toBe('https://subrouter.ai/register?aff=DXAy&lang=zh')
-    expect(subrouter.scope.zh).toBe('一个密钥一键接入，按量付费')
+    expect(subrouter.scope.zh).toBe('Claude、GPT-6.3、Gemini 一键接入。')
+    expect(subrouter.scope.en).toBe('Claude, GPT-6.3 & Gemini, one-click integration.')
     expect(subrouter.plugins).toEqual([])
     expect(subrouter.logo).toMatch(/^data:image\/png;base64,/)
   })
