@@ -10284,6 +10284,23 @@ export function mountMarketRoutes(
             // installs, whatever the page asked for.
             const orgPin = typeof entry.npm === 'string' ? pinnedVersion(entry.npm) : undefined
             if (orgPin !== undefined) requestedVersion = orgPin
+            // A caller that named a version must not silently get `latest`.
+            // `body.version` only survives the pattern above when it is an
+            // exact release; a dist-tag (`next`), a range (`^0.3.0`) or a
+            // wildcard falls out as null and the install then resolves the
+            // package name on its own. That is the worst of the three possible
+            // answers: the page said prerelease, the profile records `latest`,
+            // and nothing anywhere says the request was not honoured (#1404).
+            // The organization pin above is the one legitimate override, so
+            // the refusal sits after it and only fires when nothing else
+            // supplied a version.
+            if (requestedVersion === null && typeof body.version === 'string' && body.version.trim() !== '') {
+              logEvent('warn', 'install-rejected', `version is not an exact release: ${body.version.slice(0, 60)}`)
+              sendJson(response, 400, {
+                error: 'version must be an exact release such as 1.2.3 or 1.2.3-rc.1 — a dist-tag or range would install latest instead / version 必须是精确版本',
+              })
+              return
+            }
             const plainTarget = installTargetFor(entry)
             if (plainTarget === null) {
               sendJson(response, 400, { error: 'unsupported source url' })
