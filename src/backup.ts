@@ -116,6 +116,39 @@ function profileFiles(root: string, dir = root): string[] {
   return files
 }
 
+function formatEntrySize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
+/**
+ * The heaviest top-level entries the whole-profile exporter would read.
+ *
+ * Skipping a cache by name only helps the names we know. When a profile still
+ * exceeds the cap because something else lives there (a desktop extraction
+ * dir such as `_asar`), "too large" alone leaves the user guessing — and the
+ * largest entry is the only thing to give them that they can act on.
+ */
+function largestProfileEntries(root: string, limit = 3): string[] {
+  const totals = new Map<string, number>()
+  for (const path of profileFiles(root)) {
+    const [top = path] = path.split('/')
+    totals.set(top, (totals.get(top) ?? 0) + lstatSync(resolve(root, path)).size)
+  }
+  return [...totals.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, limit)
+    .map(([name, bytes]) => `${name} (${formatEntrySize(bytes)})`)
+}
+
+/** Size cap with the heaviest entries named, so the user knows what to move. */
+function backupTooLargeError(root: string): Error {
+  const entries = largestProfileEntries(root)
+  if (entries.length === 0) return new Error(BACKUP_TOO_LARGE)
+  return new Error(`${BACKUP_TOO_LARGE} 占空间最多的是：${entries.join('、')}。要是这些不是你特意保存的配置，把它们移出 profile 文件夹后再试整份备份。 / The largest entries are: ${entries.join(', ')}. If these are not settings you put there on purpose, move them out of the profile folder and try the whole-profile backup again.`)
+}
+
 /** Serialize every profile file except dependencies, lock state, and market cache. */
 export interface BackupOptions {
   /** Partial export: only these plugins (dependency names) are kept. */
@@ -172,7 +205,7 @@ export function createProfileBackup(profile: string, explicitDir?: string, opts?
       }
     }
     const partial: ProfileBackup = { format: BACKUP_FORMAT, version: 0.2, createdAt: new Date().toISOString(), profile, files }
-    if (Buffer.byteLength(JSON.stringify(partial)) > MAX_BACKUP_BYTES) throw new Error(BACKUP_TOO_LARGE)
+    if (Buffer.byteLength(JSON.stringify(partial)) > MAX_BACKUP_BYTES) throw backupTooLargeError(root)
     return partial
   }
 
@@ -184,7 +217,7 @@ export function createProfileBackup(profile: string, explicitDir?: string, opts?
   })
   if (!files.some(file => file.path === 'package.json')) throw new Error('profile package.json is missing')
   const backup: ProfileBackup = { format: BACKUP_FORMAT, version: 0.2, createdAt: new Date().toISOString(), profile, files }
-  if (Buffer.byteLength(JSON.stringify(backup)) > MAX_BACKUP_BYTES) throw new Error(BACKUP_TOO_LARGE)
+  if (Buffer.byteLength(JSON.stringify(backup)) > MAX_BACKUP_BYTES) throw backupTooLargeError(root)
   return backup
 }
 
