@@ -7057,6 +7057,29 @@ describe('theme flow', () => {
     expect((await bed.dispatch('POST', '/dsh-market/use-skin', { name: 'dsh-loop' })).status).toBe(400)
     expect((await bed.dispatch('POST', '/dsh-market/use-skin', { name: 'ghost' })).status).toBe(400)
   })
+
+  it('accepts use-skin for a scoped theme the catalog lists under a bare display name (#1433)', async () => {
+    const scoped = {
+      name: 'scoped-theme', owner: 'o', url: 'https://github.com/o/scoped-theme',
+      category: 'theme', npm: '@o/scoped-theme', description: {}, install: '', added: '',
+    }
+    registryModule.loadRegistry.mockImplementation(() => Promise.resolve({ ...REGISTRY, plugins: [...REGISTRY.plugins, scoped] }))
+    try {
+      fake.npm['@o/scoped-theme'] = {
+        latest: '1.0.0',
+        versions: { '1.0.0': { manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] } },
+      }
+      const added = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/scoped-theme' })
+      expect(added.status).toBe(200)
+      // The profile key is the npm package name, which is what the client sends.
+      expect(installedSpec('@o/scoped-theme')).toBe('^1.0.0')
+      const r = await bed.dispatch('POST', '/dsh-market/use-skin', { name: '@o/scoped-theme' })
+      expect(r.status).toBe(200)
+      expect(hot.mounts).toEqual(['@o/scoped-theme'])
+    } finally {
+      registryModule.loadRegistry.mockImplementation(() => Promise.resolve(REGISTRY))
+    }
+  })
 })
 
 describe('local-dev restore flow', () => {
