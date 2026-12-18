@@ -205,6 +205,23 @@ function animationValues(selector: string): string[] {
     .filter((value): value is string => value !== undefined)
 }
 
+describe('a category chip keeps its type size when it is a button', () => {
+  it('restates the chip metrics after the font shorthand', () => {
+    // `font` on `button.tag` is more specific than `.tag` and resets size,
+    // weight, and line-height. The longhands have to come back after it.
+    const chip = /^\.tag\{([^}]*)\}/m.exec(CSS)
+    const button = /^button\.tag\{([^}]*)\}/m.exec(CSS)
+    expect(chip, '.tag is missing').not.toBeNull()
+    expect(button, 'button.tag is missing').not.toBeNull()
+    const shorthand = button![1]!.indexOf('font:inherit')
+    expect(shorthand).toBeGreaterThanOrEqual(0)
+    for (const declaration of ['font-size:11px', 'line-height:17px', 'font-weight:500']) {
+      expect(chip![1]).toContain(declaration)
+      expect(button![1]!.indexOf(declaration)).toBeGreaterThan(shorthand)
+    }
+  })
+})
+
 describe('the animated mark keeps both halves on one clock', () => {
   const halves = ['logoCell', 'logoPlug'] as const
 
