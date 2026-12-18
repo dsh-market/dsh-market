@@ -23,7 +23,7 @@ import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
 import { clientPolicy, getPolicy, pinnedVersion, type Policy } from './policy.ts'
-import { setNpmrcProfileDir } from './npmrc.ts'
+import { registryFor, setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
 import {
@@ -69,7 +69,7 @@ import { checkoutSourceExists, detachCheckoutLink, failureDetail, groupConflicts
 import { classifyPnpmFailure } from './pnpm-compat.ts'
 import { asChannel, CHANNELS, DIST_TAG, resolveChannel, type Channel } from './channels.ts'
 import {
-  asRegion, githubProxyByPolicy, githubProxyManaged, normalizeGithubProxy, REGIONS, routesFor, setActiveRegion,
+  activeRegion, asRegion, githubProxyByPolicy, githubProxyManaged, normalizeGithubProxy, REGIONS, routesFor, setActiveRegion,
   setCustomGithubProxy, type Region,
 } from './regions.ts'
 import { resolveRegion } from './region-probe.ts'
@@ -126,6 +126,46 @@ export type { LoaderEntry } from './themes.ts'
 export type { UpdateStatus } from './updates.ts'
 
 const DISCOVERY_RETRY_MS = 30_000
+
+/** An exact published release, the only shape the gate can pin. */
+const EXACT_RELEASE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/**
+ * A dist-tag name: a word, never a version and never a range.
+ *
+ * `next`, `beta`, `canary` are tags a package publishes; `^0.3.0`, `*` and
+ * `1.x` are ranges that name no release at all. Only the first shape is worth
+ * asking the registry about (#1404).
+ */
+const DIST_TAG_NAME = /^[a-z][a-z0-9._-]*$/iu
+
+/**
+ * Resolve a dist-tag to the exact release it names.
+ *
+ * `GET /<pkg>/<tag>` answers with that tag's manifest, so this costs one small
+ * request and no packument. A tag the package does not publish is a 404, and
+ * every failure — 404, timeout, an answer without a usable version — collapses
+ * to null: the caller then refuses the request rather than installing
+ * `latest`, which is the whole point of #1436.
+ *
+ * The registry is the one `.npmrc` routes this package to, so a private scope
+ * resolves on the registry its users actually install from.
+ */
+async function resolveDistTag(npmName: string, tag: string): Promise<string | null> {
+  const registry = registryFor(npmName, routesFor(activeRegion()).npmRegistry)
+  try {
+    const response = await marketFetch(`${registry}/${encodeURIComponent(npmName)}/${encodeURIComponent(tag)}`, {
+      signal: AbortSignal.timeout(8000),
+      headers: { accept: 'application/json', 'user-agent': 'dsh-market' },
+    })
+    if (!response.ok) return null
+    const body = (await response.json()) as { version?: unknown }
+    const version = typeof body.version === 'string' ? body.version : null
+    return version !== null && EXACT_RELEASE.test(version) ? version : null
+  } catch {
+    return null
+  }
+}
 
 type DiscoveryVerdict = HostCompatibility & { retryAfterMs?: number; catalogChanged?: true }
 type DiscoveryPlugin = RegistryPlugin & { compatibilityRevision?: string }
@@ -10323,11 +10363,25 @@ export function mountMarketRoutes(
             // the refusal sits after it and only fires when nothing else
             // supplied a version.
             if (requestedVersion === null && typeof body.version === 'string' && body.version.trim() !== '') {
-              logEvent('warn', 'install-rejected', `version is not an exact release: ${body.version.slice(0, 60)}`)
-              sendJson(response, 400, {
-                error: 'version must be an exact release such as 1.2.3 or 1.2.3-rc.1 — a dist-tag or range would install latest instead / version 必须是精确版本',
-              })
-              return
+              const wanted = body.version.trim()
+              // Not an exact release: either a dist-tag the registry can
+              // resolve, or something that names no release at all. A tag is
+              // resolved here and from then on treated as the exact version it
+              // named, so it goes through the same compatibility gate below
+              // (#1404). Anything else is refused — never quietly installed as
+              // `latest` (#1436).
+              const resolved = DIST_TAG_NAME.test(wanted) && typeof entry.npm === 'string' && entry.npm !== ''
+                ? await resolveDistTag(entry.npm, wanted)
+                : null
+              if (resolved === null) {
+                logEvent('warn', 'install-rejected', `version is not an exact release or a known dist-tag: ${wanted.slice(0, 60)}`)
+                sendJson(response, 400, {
+                  error: 'version must be an exact release such as 1.2.3 or 1.2.3-rc.1, or a dist-tag this package publishes such as next / version 必须是精确版本，或该包确实发布的 dist-tag',
+                })
+                return
+              }
+              logEvent('info', 'install', `${entry.name}: dist-tag ${wanted} resolves to ${resolved}`)
+              requestedVersion = resolved
             }
             const plainTarget = installTargetFor(entry)
             if (plainTarget === null) {

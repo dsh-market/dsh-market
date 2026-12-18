@@ -1408,6 +1408,66 @@ describe('host-provided profile and package-operation seams', () => {
     }
   })
 
+  it('resolves a dist-tag to the exact release it names before installing (#1404)', async () => {
+    // The other half of #1436: a name like `next` is a real thing to ask for,
+    // and the registry answers `/<pkg>/<tag>` with that tag's manifest. The
+    // resolved release is then pinned exactly as if the caller had typed it.
+    // latest is 1.0.0 while the `next` tag points at 1.2.0: a silent fallback
+    // to latest would be visible as a different installed version.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: {
+      '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+    } }
+    vi.stubGlobal('fetch', vi.fn((input: unknown) => {
+      const u = String(input)
+      if (/\/dsh-loop\/next$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: '1.2.0' }), { status: 200 }))
+      if (/\/latest$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: fake.npm['dsh-loop'].latest }), { status: 200 }))
+      return Promise.reject(new TypeError(`unit lane is offline: no stub answers ${u}`))
+    }))
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
+    expect(result.status).toBe(200)
+  })
+
+  it('refuses a dist-tag the package does not publish, instead of installing latest (#1404)', async () => {
+    // latest is 1.0.0 while the `next` tag points at 1.2.0: a silent fallback
+    // to latest would be visible as a different installed version.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: {
+      '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+    } }
+    // The registry answers 404 for a tag that does not exist. That must reach
+    // the caller as a refusal: falling back to `latest` here would be the same
+    // silent substitution #1436 removed, only one step further away.
+    vi.stubGlobal('fetch', vi.fn((input: unknown) => {
+      const u = String(input)
+      if (/\/dsh-loop\/next$/.test(u)) return Promise.resolve(new Response('{"error":"version not found: next"}', { status: 404 }))
+      if (/\/latest$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: fake.npm['dsh-loop'].latest }), { status: 200 }))
+      return Promise.reject(new TypeError(`unit lane is offline: no stub answers ${u}`))
+    }))
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
+    expect(result.status).toBe(400)
+    expect(String(result.json.error)).toContain('dist-tag')
+  })
+
+  it('refuses a dist-tag answer that is not an exact release (#1404)', async () => {
+    // latest is 1.0.0 while the `next` tag points at 1.2.0: a silent fallback
+    // to latest would be visible as a different installed version.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: {
+      '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+    } }
+    // A mirror or a proxy can answer with something that is not a version at
+    // all. That is not a licence to install whatever `latest` is.
+    vi.stubGlobal('fetch', vi.fn((input: unknown) => {
+      const u = String(input)
+      if (/\/dsh-loop\/next$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: 'not-a-version' }), { status: 200 }))
+      if (/\/latest$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: fake.npm['dsh-loop'].latest }), { status: 200 }))
+      return Promise.reject(new TypeError(`unit lane is offline: no stub answers ${u}`))
+    }))
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
+    expect(result.status).toBe(400)
+  })
+
   it('suppresses dead-end self-update when dshmarket is bundled in host dsh.optionalBundles (#1439)', async () => {
     const appDir = join(home, 'dsh-next-app.asar')
     mkdirSync(appDir, { recursive: true })
