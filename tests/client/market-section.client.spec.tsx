@@ -144,7 +144,13 @@ describe('Issue #991 approval target and queue feedback', () => {
       render(<MarketSection {...props()} />)
     }
     fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
-    await screen.findByRole('button', { name: 'Update v1.2.0' })
+    if (entry === 'reloaded panel') {
+      await screen.findByRole('button', { name: 'Update v1.2.0' })
+    } else {
+      // Opening Installed only rereads the local list (#1441). The held approval
+      // keeps its original target until the host rejects it and the page refreshes.
+      expect(screen.getByRole('button', { name: 'Update v1.1.0' })).toBeTruthy()
+    }
     const refreshes = fetchCalls.filter(call => call.path === '/dsh-market/updates').length
     if (entry === 'banner') {
       const banner = screen.getByText(re(en.buildsSkipped)).parentElement!
@@ -162,6 +168,7 @@ describe('Issue #991 approval target and queue feedback', () => {
       expect(fetchCalls.filter(call => call.path === '/dsh-market/updates').length).toBeGreaterThan(refreshes)
       expect(JSON.parse(localStorage.getItem('dshm-settled-v1') ?? '[]').at(-1)).toMatchObject({ state: 'failed' })
     })
+    await screen.findByRole('button', { name: 'Update v1.2.0' })
     expect(screen.getAllByText('The eligible update target changed. Refresh and choose again.').length).toBeGreaterThan(0)
     expect(localStorage.getItem('dshm-queue-v1')).toBeNull()
   })
@@ -1628,8 +1635,7 @@ describe('MarketSection (jsdom)', () => {
       '/dsh-market/updates': () => fail ? { error: 'check failed', __status: 500 } : {
         updates: { 'dsh-loop': { kind: 'npm', version: '1.0.0', latest: '1.1.0', updateAvailable: true } },
       },
-      // Opening Installed re-checks too: it fails while the check is failing,
-      // and only the explicit retry finds the genuinely empty answer.
+      // Only the explicit retry re-checks, and it finds the genuinely empty answer.
       '/dsh-market/updates?force=1': () => fail ? { error: 'check failed', __status: 500 }
         : retried ? { updates: {} }
           : { updates: { 'dsh-loop': { kind: 'npm', version: '1.0.0', latest: '1.1.0', updateAvailable: true } } },
@@ -1696,8 +1702,8 @@ describe('MarketSection (jsdom)', () => {
     })
     render(<MarketSection {...props()} surface="plugins" />)
 
-    // Update all lives on Installed, and opening that tab re-checks. Stay on
-    // Discover until the retry, so the first load is what gets retried.
+    // Update all lives on Installed; opening that tab no longer re-checks
+    // (#1441). Stay on Discover until the explicit retry.
     expect(await screen.findByText('Could not check for updates')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry update check' }))
     await openInstalled()
@@ -1737,21 +1743,42 @@ describe('MarketSection (jsdom)', () => {
   it('ignores a late failure after a newer forced check succeeded (#1200)', async () => {
     let settleOld!: (response: Response) => void
     const old = new Promise<Response>(resolve => { settleOld = resolve })
-    const fetchMock = stubFetch({
-      '/dsh-market/installed': { installed: { 'dsh-loop': '^1.0.0' } },
-      '/dsh-market/updates?force=1': {
-        updates: { 'dsh-loop': { kind: 'npm', version: '1.0.0', latest: '1.1.0', updateAvailable: true } },
-      },
-    })
+    const fetchMock = stubFetch({ '/dsh-market/installed': { installed: { 'dsh-loop': '^1.0.0' } } })
     const defaultFetch = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((url, init) => url === '/dsh-market/updates' ? old : defaultFetch(url, init))
+    let checkCalls = 0
+    let oldSettled = false
+    const available = { updates: { 'dsh-loop': { kind: 'npm', version: '1.0.0', latest: '1.1.0', updateAvailable: true } } }
+    fetchMock.mockImplementation((url, init) => {
+      if (url === '/dsh-market/updates') {
+        checkCalls += 1
+        if (checkCalls === 1) return old
+        return oldSettled
+          ? Promise.resolve(new Response(JSON.stringify(available)))
+          : Promise.resolve(new Response(JSON.stringify({ error: 'check failed' }), { status: 500 }))
+      }
+      if (url === '/dsh-market/updates?force=1') return Promise.resolve(new Response(JSON.stringify(available)))
+      return defaultFetch(url, init)
+    })
     const first = render(<MarketSection {...props()} />)
-    fireEvent.click(screen.getByRole('button', { name: re(en.tabInstalled) }))
-    expect(await screen.findByRole('button', { name: 'Update all (1)' })).toBeTruthy()
+    const second = render(<MarketSection {...props()} surface="sidebar" />)
+    // The second surface's failed check offers the explicit retry; the first
+    // surface's older read is still pending.
+    const retries = await screen.findAllByRole('button', { name: 'Retry update check' })
+    // The first surface is still checking, so only the second surface's retry
+    // becomes available once its failed read settles.
+    await waitFor(() => { expect(retries.some(button => !(button as HTMLButtonElement).disabled)).toBe(true) })
+    const retry = within(second.container).getByRole('button', { name: 'Retry update check' })
+    await waitFor(() => { expect((retry as HTMLButtonElement).disabled).toBe(false) })
+    fireEvent.click(retry)
+    fireEvent.click(within(first.container).getByRole('button', { name: /^Installed/ }))
+    fireEvent.click(within(second.container).getByRole('button', { name: /^Installed/ }))
+    expect(await screen.findAllByRole('button', { name: 'Update all (1)' })).toHaveLength(2)
+    oldSettled = true
     await act(async () => { settleOld(new Response(JSON.stringify({ error: 'old failure' }), { status: 500 })) })
-    expect(screen.getByRole('button', { name: 'Update all (1)' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Update all (1)' })).toHaveLength(2)
     expect(screen.queryByText('Could not check for updates')).toBeNull()
     first.unmount()
+    second.unmount()
     render(<MarketSection {...props()} surface="sidebar" />)
     await openInstalled()
     expect(screen.getByRole('button', { name: 'Update all (1)' })).toBeTruthy()
@@ -3935,12 +3962,14 @@ describe('MarketSection (jsdom)', () => {
         } },
         '/dsh-market/update': { ok: true },
       })
-      render(<MarketSection {...props()} />)
-      // Update all lives on Installed (1.74). Let the first read land, then
-      // make the check that opening the Installed tab triggers fail.
+      const first = render(<MarketSection {...props()} />)
+      // Let the first read land, then have a fresh surface's check fail.
+      // Opening Installed only rereads the local list (#1441).
       await waitFor(() => expect(fetchCalls.some(call => call.path === '/dsh-market/updates')).toBe(true))
       await waitFor(() => expect(fetchCalls.some(call => call.path === '/dsh-market/installed')).toBe(true))
       fail = true
+      first.unmount()
+      render(<MarketSection {...props()} surface="sidebar" />)
       fireEvent.click(screen.getByRole('button', { name: /^Installed/ }))
       expect(await screen.findByText(en.updateCheckFailed)).toBeTruthy()
       expect(screen.getByText(en.profileBlockedBeside)).toBeTruthy()
