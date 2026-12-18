@@ -666,8 +666,10 @@ export function marketUiLocale(active: string): 'zh-CN' | 'en' | 'ja' {
 
 /** Release versions get a prefix and commit targets get a short SHA. */
 export function displayLatest(latest: string): string {
-  if (/^\d/.test(latest)) return 'v' + latest
+  // Check the commit shape first: a git-sourced update's `latest` is the 40-char
+  // HEAD sha, and 10 of 16 shas start with a digit (#1449).
   if (/^[0-9a-f]{12,40}$/i.test(latest)) return latest.slice(0, 7)
+  if (/^\d/.test(latest)) return 'v' + latest
   return latest
 }
 

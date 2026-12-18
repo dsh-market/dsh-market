@@ -4276,8 +4276,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		/** Release versions get a prefix and commit targets get a short SHA. */
 		function displayLatest(latest) {
-			if (/^\d/.test(latest)) return "v" + latest;
 			if (/^[0-9a-f]{12,40}$/i.test(latest)) return latest.slice(0, 7);
+			if (/^\d/.test(latest)) return "v" + latest;
 			return latest;
 		}
 		/** A time is shown only when a future eligibility deadline is known. */

@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  displayLatest,
   entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
 import { imageAllowed, orgPolicy, setOrgPolicy } from '../src/client/org-policy.ts'
 import type { RegistryPlugin, ScreenshotCandidate, ScreenshotRejection } from '../src/client/market-data.ts'
@@ -1554,5 +1555,28 @@ describe('installedRowCompatibility (#1406)', () => {
     expect(installedRowCompatibility({}, 'ghost', null, {})).toBeUndefined()
     // A verdict for some other package is not this row's answer.
     expect(installedRowCompatibility({ other: diskVerdict }, 'ghost', null, { other: scanVerdict })).toBeUndefined()
+  })
+})
+
+describe('displayLatest (#1449)', () => {
+  it('shortens a commit sha that starts with a digit instead of prefixing it as a version', () => {
+    // The reported value: a git-sourced plugin offered HEAD 8e64111…; the
+    // leading digit made the version branch win and printed all 40 chars.
+    expect(displayLatest('8e64111000a34cbf507aba881681e0a3acfaa02a')).toBe('8e64111')
+    expect(displayLatest('0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6')).toBe('0f1e2d3')
+  })
+
+  it('still shortens hex shas that start with a letter', () => {
+    expect(displayLatest('be4c6faa00000000000000000000000000000000')).toBe('be4c6fa')
+  })
+
+  it('keeps prefixing release versions with v', () => {
+    expect(displayLatest('0.2.4')).toBe('v0.2.4')
+    expect(displayLatest('0.2.4-rc.1')).toBe('v0.2.4-rc.1')
+    expect(displayLatest('2.0.0')).toBe('v2.0.0')
+  })
+
+  it('leaves names that are neither a version nor a sha untouched', () => {
+    expect(displayLatest('nightly')).toBe('nightly')
   })
 })
