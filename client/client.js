@@ -20508,7 +20508,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								className: tab === "installed" ? `${Market_module_css_default.tab} ${Market_module_css_default.on}` : Market_module_css_default.tab,
 								onClick: () => {
 									setTab("installed");
-									refreshInstalled(true);
+									refreshInstalled(notificationSnapshot.enabled === true);
 								},
 								children: [t("tabInstalled") + (installedOtherCount > 0 ? " (" + installedOtherCount + ")" : ""), (hasUpdates || showMarketOffer || tab !== "installed" && pendingRestart > restartClosedAt) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
 									state: "error",
