@@ -10752,7 +10752,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		let updateCheckBoot = null;
 		let updateCheckRequest = 0;
 		let updateCheckCommitted = 0;
-		let installedCheckCommitted = 0;
+		let installedReadSequence = 0;
+		let installedReadCommitted = 0;
 		const updateCheckListeners = /* @__PURE__ */ new Set();
 		/** A manual check on either surface fences older background samples on both. */
 		const pendingUpdateNotificationReads = /* @__PURE__ */ new Set();
@@ -10776,7 +10777,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			pendingUpdateNotificationReads.clear();
 			updateCheckBoot = boot;
 			updateCheckCommitted = ++updateCheckRequest;
-			installedCheckCommitted = updateCheckRequest;
+			installedReadCommitted = ++installedReadSequence;
 			publishUpdateCheck(emptyUpdateCheck);
 		}
 		function observeUpdateCheckBoot(boot, previous) {
@@ -11797,6 +11798,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const drainingRef = (0, react.useRef)(false);
 			const mounted = (0, react.useRef)(false);
 			const refreshRequest = (0, react.useRef)(0);
+			const localRefreshRequest = (0, react.useRef)(0);
+			const installedViewRequest = (0, react.useRef)(0);
 			const refreshInFlight = (0, react.useRef)(false);
 			const bridgedNotification = (0, react.useRef)(null);
 			const notificationReads = (0, react.useRef)(/* @__PURE__ */ new Set());
@@ -11806,25 +11809,32 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				return () => {
 					mounted.current = false;
 					refreshRequest.current = 0;
+					localRefreshRequest.current = 0;
+					installedViewRequest.current = 0;
 					refreshInFlight.current = false;
 					for (const request of notificationReads.current) releaseUpdateNotificationRead(request);
 					notificationReads.current.clear();
 				};
 			}, []);
-			const refreshInstalled = (0, react.useCallback)((force, notification) => {
+			const refreshInstalled = (0, react.useCallback)((force, notification, listOnly = false) => {
 				if (!mounted.current) return;
-				const request = ++updateCheckRequest;
+				const request = listOnly ? ++localRefreshRequest.current : ++updateCheckRequest;
+				const installedView = ++installedViewRequest.current;
+				const installedSequence = ++installedReadSequence;
 				const boot = updateCheckBoot;
-				refreshRequest.current = request;
-				refreshInFlight.current = true;
-				if (notification === void 0) {
-					bridgedNotification.current = latestNotification.current;
-					notificationReads.current.add(request);
-					pendingUpdateNotificationReads.add(request);
+				if (!listOnly) {
+					refreshRequest.current = request;
+					refreshInFlight.current = true;
+					if (notification === void 0) {
+						bridgedNotification.current = latestNotification.current;
+						notificationReads.current.add(request);
+						pendingUpdateNotificationReads.add(request);
+					}
 				}
-				const ownsRefresh = () => mounted.current && refreshRequest.current === request;
-				const isCurrent = () => ownsRefresh() && (boot === null || boot === updateCheckBoot) && (notification === void 0 || updateCheckBoot === null || notification.boot === updateCheckBoot);
-				setCheckingUpdates(true);
+				const ownsRefresh = () => mounted.current && (listOnly ? localRefreshRequest.current === request : refreshRequest.current === request);
+				const isCurrent = () => ownsRefresh() && (listOnly || (boot === null || boot === updateCheckBoot) && (notification === void 0 || updateCheckBoot === null || notification.boot === updateCheckBoot));
+				const ownsInstalledRead = () => mounted.current && installedViewRequest.current === installedView;
+				if (!listOnly) setCheckingUpdates(true);
 				const requestOptions = {
 					cache: "no-store",
 					signal: AbortSignal.timeout(UPDATE_CHECK_REQUEST_MS)
@@ -11835,9 +11845,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				}).then((body) => {
 					if (!isCurrent() || !isInstalledSnapshot(body?.installed)) return null;
 					const installed = body.installed;
-					if (request >= installedCheckCommitted) {
+					if (!ownsInstalledRead()) return installed;
+					if (installedSequence >= installedReadCommitted) {
 						cachedInstalled = installed;
-						installedCheckCommitted = request;
+						installedReadCommitted = installedSequence;
 					}
 					setInstalledState((prev) => {
 						const prevKeys = Object.keys(prev);
@@ -11846,7 +11857,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						return installed;
 					});
 					if (body.installedCompatibility !== null && typeof body.installedCompatibility === "object" && !Array.isArray(body.installedCompatibility)) setInstalledCompatibility(body.installedCompatibility);
-					if (notification !== void 0) {
+					if (!listOnly && notification !== void 0) {
 						cachedInstalledReady = true;
 						setInstalledReady(true);
 						return installed;
@@ -11907,6 +11918,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					setInstalledReady(true);
 					return installed;
 				}).catch(() => null);
+				if (listOnly) return;
 				const updateRead = notification !== void 0 ? Promise.resolve(notification.updates) : fetch(api("/dsh-market/updates") + (force === true ? "?force=1" : ""), requestOptions).then((res) => {
 					if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
 					return res.json();
@@ -20508,7 +20520,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								className: tab === "installed" ? `${Market_module_css_default.tab} ${Market_module_css_default.on}` : Market_module_css_default.tab,
 								onClick: () => {
 									setTab("installed");
-									refreshInstalled(true);
+									refreshInstalled(void 0, void 0, true);
 								},
 								children: [t("tabInstalled") + (installedOtherCount > 0 ? " (" + installedOtherCount + ")" : ""), (hasUpdates || showMarketOffer || tab !== "installed" && pendingRestart > restartClosedAt) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
 									state: "error",

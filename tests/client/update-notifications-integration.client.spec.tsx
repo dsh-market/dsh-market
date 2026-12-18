@@ -172,10 +172,93 @@ describe('update notification page integration', () => {
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).split('?')[0] === '/dsh-market/updates')).toHaveLength(checkCount)
   })
 
+  it('does not start an update check when opening the Installed tab with automatic checks off (#1441)', async () => {
+    current = { ...current, enabled: false, nextCheckAt: null }
+    await updateNotifications.refreshAfterChange()
+    const updateReads = () => vi.mocked(fetch).mock.calls
+      .map(([url]) => String(url))
+      .filter(url => url.split('?')[0] === '/dsh-market/updates')
+    const installedReads = () => vi.mocked(fetch).mock.calls
+      .filter(([url]) => String(url) === '/dsh-market/installed')
+      .length
+    render(<MarketSection {...props} />)
+    await waitFor(() => { expect(updateReads().length).toBeGreaterThan(0) })
+    const before = updateReads()
+    const installedBefore = installedReads()
+    fireEvent.click(await screen.findByRole('button', { name: /Installed/ }))
+    await waitFor(() => { expect(installedReads()).toBeGreaterThan(installedBefore) })
+    await screen.findByRole('button', { name: 'Update v1.2.0' })
+    expect(updateReads()).toEqual(before)
+    expect(before.some(url => url.includes('force=1'))).toBe(false)
+  })
+
+  it('rereads the local Installed list while an update check is still running (#1441)', async () => {
+    current = { ...current, enabled: false, nextCheckAt: null }
+    await updateNotifications.refreshAfterChange()
+    const original = vi.mocked(fetch).getMockImplementation()!
+    let finishUpdates!: (response: Response) => void
+    const updates = new Promise<Response>(resolve => { finishUpdates = resolve })
+    let finishLocal!: (response: Response) => void
+    const local = new Promise<Response>(resolve => { finishLocal = resolve })
+    let updateReads = 0
+    let installedReads = 0
+    let holdLocal = false
+    const olderInstalled: Array<{ promise: Promise<Response>; resolve: (response: Response) => void }> = []
+    const holdInstalled = () => {
+      let resolve!: (response: Response) => void
+      const promise = new Promise<Response>(done => { resolve = done })
+      return { promise, resolve }
+    }
+    vi.mocked(fetch).mockImplementation((input, options) => {
+      const path = String(input)
+      if (path === '/dsh-market/updates') { updateReads += 1; return updates }
+      if (path === '/dsh-market/installed') {
+        installedReads += 1
+        if (holdLocal) return local
+        const pending = holdInstalled()
+        olderInstalled.push(pending)
+        return pending.promise
+      }
+      return original(input, options)
+    })
+    render(<MarketSection {...props} />)
+    await waitFor(() => { expect(updateReads).toBe(1) })
+    await waitFor(() => { expect(installedReads).toBeGreaterThan(0) })
+    holdLocal = true
+    const before = installedReads
+    fireEvent.click(await screen.findByRole('button', { name: /Installed/ }))
+    await waitFor(() => { expect(installedReads).toBeGreaterThan(before) })
+    await act(async () => {
+      finishLocal(new Response(JSON.stringify({ installed: { 'dsh-loop': '^1.0.0', 'dsh-local-only': '^2.0.0' } })))
+    })
+    await screen.findByText('dsh-local-only')
+    expect(updateReads).toBe(1)
+    // The check's older inventory read settles last. It still supplies the
+    // paired update result, but must not replace the newer local list.
+    await act(async () => {
+      for (const pending of olderInstalled) {
+        pending.resolve(new Response(JSON.stringify({ installed: { 'dsh-loop': '^1.0.0' } })))
+      }
+    })
+    expect(screen.getByText('dsh-local-only')).toBeTruthy()
+    await act(async () => {
+      finishUpdates(new Response(JSON.stringify({ updates: current.updates })))
+      await Promise.resolve()
+    })
+    await screen.findByRole('button', { name: 'Update v1.2.0' })
+  })
+
   it.each([{ readFails: false, surfaces: 1 }, { readFails: true, surfaces: 1 }, { readFails: false, surfaces: 2 }, { readFails: true, surfaces: 2 }])('does not replay a notification sampled during a newer manual check ($surfaces surfaces, trailing read fails: $readFails)', async ({ readFails, surfaces }) => {
+    const original = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, options) => {
+      const path = String(input)
+      return path === '/dsh-market/updates' || path === '/dsh-market/update-notifications'
+        ? Promise.resolve(new Response('', { status: 503 }))
+        : original(input, options)
+    })
     render(<><MarketSection {...props} />{surfaces === 2 && <MarketSection {...props} />}</>)
     fireEvent.click((await screen.findAllByRole('button', { name: /Installed/ }))[0]!)
-    await screen.findByRole('button', { name: 'Update v1.2.0' })
+    const retry = (await screen.findAllByRole('button', { name: en.updateCheckRetry }))[0]!
     await act(async () => { await updateNotifications.refreshAfterChange() })
     const old = current
     const fresh = { ...current, checkedAt: 102, updates: {
@@ -190,7 +273,6 @@ describe('update notification page integration', () => {
     const manual = deferred()
     const oldRead = deferred()
     const freshRead = deferred()
-    const original = vi.mocked(fetch).getMockImplementation()!
     let notificationReads = 0
     let manualStarted = false
     vi.mocked(fetch).mockImplementation((input, options) => {
@@ -206,7 +288,7 @@ describe('update notification page integration', () => {
       }
       return original(input, options)
     })
-    fireEvent.click(screen.getAllByRole('button', { name: /Installed/ })[0]!)
+    fireEvent.click(retry)
     await waitFor(() => { expect(manualStarted).toBe(true) })
     const polling = updateNotifications.refresh()
     await act(async () => { manual.resolve(new Response(JSON.stringify({ updates: fresh.updates }))); await Promise.resolve() })
