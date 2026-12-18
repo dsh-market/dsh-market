@@ -89,6 +89,39 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
     return landMarketBuild(scaffold, counter, options)
   }
 
+  /**
+   * The market's own log, last lines. A reload answer says what the market
+   * thought; this says why. Kept short so a failing run prints one block.
+   */
+  const logTail = (lines = 12): string => {
+    const file = join(profileDir(), '.dsh-market', 'log.ndjson')
+    if (!existsSync(file)) return '(no market log yet)'
+    return readFileSync(file, 'utf8').trim().split('\n').slice(-lines).join('\n')
+  }
+
+  /**
+   * A reload, with the market's answer ready to quote.
+   *
+   * `POST /dsh-market/reload-self` answers 200 / 422 / 502, and 502 alone has
+   * two very different meanings (`restart-needed`: the old build keeps serving,
+   * and `failed`: nothing is serving). A bare `expected 502 to be 200` costs a
+   * CI round-trip to tell them apart — and this test has already failed that way
+   * on Windows for several contributors, with no way to see which one it was.
+   * So every status assertion below quotes `answer` as its failure message.
+   */
+  const reload = async (): Promise<{ res: Response; body: Record<string, unknown>; answer: string }> => {
+    const res = await post('/dsh-market/reload-self')
+    let body: Record<string, unknown> = {}
+    try {
+      body = await res.json() as Record<string, unknown>
+    } catch {
+      // No JSON body: the host answered, not the market (its routes were gone).
+    }
+    const head = `status=${String(res.status)} outcome=${String(body.outcome)} detail=${String(body.detail ?? body.reason ?? '')}`
+    const answer = res.status < 400 ? head : `${head}\n--- market log (last 12) ---\n${logTail()}`
+    return { res, body, answer }
+  }
+
   const routeAnswers = async (path: string): Promise<string | null> => {
     const res = await scaffold.api(path)
     return res.status === 200 ? await res.text() : null
@@ -120,14 +153,14 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
   }, 300_000)
 
   it('reload-self swaps the new server half in, in the same process', async () => {
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    const body = await res.json() as { ok: boolean; outcome: string; to: string }
-    expect(body).toMatchObject({ ok: true, outcome: 'reloaded' })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    const reply = body as { ok: boolean; outcome: string; to: string }
+    expect(reply).toMatchObject({ ok: true, outcome: 'reloaded' })
 
     const after = await status()
-    expect(after.version).toBe(body.to)
-    expect(await routeAnswers('/dsh-market/e2e-new-only')).toBe(`new-build ${body.to}`)
+    expect(after.version).toBe(reply.to)
+    expect(await routeAnswers('/dsh-market/e2e-new-only')).toBe(`new-build ${reply.to}`)
     // No restart: the same operating-system process answered both.
     expect(pidOf(after.boot)).toBe(pidOf(bootBefore))
     expect(after.selfReload).toBe(true)
@@ -144,16 +177,16 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
   }, 60_000)
 
   it('answers a second reload of the same files as already current', async () => {
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, outcome: 'current' })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    expect(body).toMatchObject({ ok: true, outcome: 'current' })
   }, 60_000)
 
   it('swaps a second time, from the build the first swap brought in', async () => {
     const version = await landBuild({ newRoute: '/dsh-market/e2e-newer-only' })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    expect(body).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
     expect(await routeAnswers('/dsh-market/e2e-newer-only')).toBe(`new-build ${version}`)
     expect((await status()).version).toBe(version)
     expect(pidOf((await status()).boot)).toBe(pidOf(bootBefore))
@@ -165,9 +198,9 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
   it('refuses a build that cannot load, and the running market keeps serving', async () => {
     servingVersion = (await status()).version
     const broken = await landBuild({ newRoute: '/dsh-market/e2e-never-seen', breakImport: true })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(422)
-    expect(await res.json()).toMatchObject({ ok: false, outcome: 'refused' })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(422)
+    expect(body).toMatchObject({ ok: false, outcome: 'refused' })
 
     // The old instance never stopped: same version, same routes, same process.
     const after = await status()
@@ -182,9 +215,9 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
 
   it('recovers: a good build after the refused one swaps in normally', async () => {
     const version = await landBuild({ newRoute: '/dsh-market/e2e-recovered' })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    expect(body).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
     expect(await routeAnswers('/dsh-market/e2e-recovered')).toBe(`new-build ${version}`)
     expect(pidOf((await status()).boot)).toBe(pidOf(bootBefore))
   }, 300_000)
@@ -194,9 +227,9 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
     // before it can learn that the new one will not start, and keeps no copy
     // of the old code. The answer must be the truth, not a success.
     await landBuild({ breakApply: true })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(502)
-    expect(await res.json()).toMatchObject({ ok: false, outcome: 'failed', serving: false })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(502)
+    expect(body).toMatchObject({ ok: false, outcome: 'failed', serving: false })
     expect((await scaffold.api('/dsh-market/status')).status, 'no market instance should be serving').not.toBe(200)
 
     // The host is still up and the other plugins are untouched.
@@ -224,14 +257,14 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
     const bootAtStart = (await status()).boot
 
     const version = await landBuild({ newRoute: '/dsh-market/e2e-client-only', keepIdentity: true })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    const body = await res.json() as { ok: boolean; outcome: string; to?: string }
-    expect(body.ok).toBe(true)
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    const reply = body as { ok: boolean; outcome: string; to?: string }
+    expect(reply.ok).toBe(true)
     // On hosts whose profile watcher reconciles during `landBuild({ keepIdentity: true })`,
     // the new build can already be serving when `/reload-self` arrives (`current`).
-    expect(['reloaded', 'current']).toContain(body.outcome)
-    if (body.outcome === 'reloaded') expect(body.to).toBe(version)
+    expect(['reloaded', 'current'], answer).toContain(reply.outcome)
+    if (reply.outcome === 'reloaded') expect(reply.to).toBe(version)
     expect((await status()).version).toBe(version)
     expect(await routeAnswers('/dsh-market/e2e-client-only')).toBe(`new-build ${version}`)
     expect(pidOf((await status()).boot)).toBe(pidOf(bootAtStart))
@@ -281,12 +314,12 @@ describe.skipIf(!HOST_CAN_SWAP).sequential('web e2e: the market reloads its own 
     const bootAtStart = (await status()).boot
 
     const version = await landBuild({ newRoute: '/dsh-market/e2e-live-mount', keepIdentity: true })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    const body = await res.json() as { ok: boolean; outcome: string; to?: string }
-    expect(body.ok).toBe(true)
-    expect(['reloaded', 'current']).toContain(body.outcome)
-    if (body.outcome === 'reloaded') expect(body.to).toBe(version)
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    const reply = body as { ok: boolean; outcome: string; to?: string }
+    expect(reply.ok).toBe(true)
+    expect(['reloaded', 'current'], answer).toContain(reply.outcome)
+    if (reply.outcome === 'reloaded') expect(reply.to).toBe(version)
     expect((await status()).version).toBe(version)
     expect(await routeAnswers('/dsh-market/e2e-live-mount')).toBe(`new-build ${version}`)
     expect(pidOf((await status()).boot)).toBe(pidOf(bootAtStart))
@@ -350,9 +383,9 @@ export function apply(ctx) {
     const bootBeforeSwap = before.boot
 
     const version = await landBuild({ newRoute: '/dsh-market/e2e-desktop-new' })
-    const res = await post('/dsh-market/reload-self')
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
+    const { res, body, answer } = await reload()
+    expect(res.status, answer).toBe(200)
+    expect(body).toMatchObject({ ok: true, outcome: 'reloaded', to: version })
     expect(await routeAnswers('/dsh-market/e2e-desktop-new')).toBe(`new-build ${version}`)
     const after = await status()
     expect(after.version).toBe(version)
