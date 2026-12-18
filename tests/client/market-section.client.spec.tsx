@@ -281,6 +281,11 @@ const UNDECLARED_GITHUB_COMPATIBILITY = {
 /** Every fetch the component made, for asserting request payloads. */
 let fetchCalls: Array<{ path: string; method: string; body: unknown }> = []
 
+const NOTIFICATIONS_ON = {
+  enabled: true, intervalHours: 6, checking: false, checkedAt: null, lastSuccessAt: null,
+  nextCheckAt: null, stale: false, error: null, boot: '', updateExempt: [], disabled: [], blocked: [], updates: {},
+}
+
 function stubFetch(overrides: Record<string, unknown> = {}, mountPath = '') {
   fetchCalls = []
   const mock = vi.fn((input: unknown, init?: RequestInit) => {
@@ -1659,6 +1664,7 @@ describe('MarketSection (jsdom)', () => {
     const firstInstalled = new Promise<Response>(resolve => { settleInstalled = resolve })
     const body = { installed: { 'dsh-loop': '^1.0.0' } }
     const fetchMock = stubFetch({
+      '/dsh-market/update-notifications': NOTIFICATIONS_ON,
       '/dsh-market/installed': body,
       '/dsh-market/updates': { error: 'check failed', __status: 500 },
       '/dsh-market/updates?force=1': { updates: { 'dsh-loop': { kind: 'npm', latest: '1.1.0', updateAvailable: true } } },
@@ -1681,7 +1687,8 @@ describe('MarketSection (jsdom)', () => {
   })
 
   it.each(['network', 'invalid JSON', 'invalid row'])('offers a first-load retry after %s (#1200)', async failure => {
-    const fetchMock = stubFetch({ '/dsh-market/installed': { installed: { 'dsh-loop': '^1.0.0' } } })
+    const fetchMock = stubFetch({
+      '/dsh-market/update-notifications': NOTIFICATIONS_ON, '/dsh-market/installed': { installed: { 'dsh-loop': '^1.0.0' } } })
     const defaultFetch = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((url, init) => {
       if (url === '/dsh-market/updates') {
@@ -1738,6 +1745,7 @@ describe('MarketSection (jsdom)', () => {
     let settleOld!: (response: Response) => void
     const old = new Promise<Response>(resolve => { settleOld = resolve })
     const fetchMock = stubFetch({
+      '/dsh-market/update-notifications': NOTIFICATIONS_ON,
       '/dsh-market/installed': { installed: { 'dsh-loop': '^1.0.0' } },
       '/dsh-market/updates?force=1': {
         updates: { 'dsh-loop': { kind: 'npm', version: '1.0.0', latest: '1.1.0', updateAvailable: true } },
