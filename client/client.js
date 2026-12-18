@@ -4276,8 +4276,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		/** Release versions get a prefix and commit targets get a short SHA. */
 		function displayLatest(latest) {
-			if (/^\d/.test(latest)) return "v" + latest;
 			if (/^[0-9a-f]{12,40}$/i.test(latest)) return latest.slice(0, 7);
+			if (/^\d/.test(latest)) return "v" + latest;
 			return latest;
 		}
 		/** A time is shown only when a future eligibility deadline is known. */
@@ -18159,22 +18159,23 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				...installed
 			};
 			/**
-			* Installed entries ordered for the list view: enabled plugins first
-			* (#745), then the user's chosen order (`default` preserves manifest order,
-			* `name` / `newest` / `oldest` sort within those two groups, #1142).
+			* Installed entries ordered for the list view:
+			* - `default` ("running first", #745): enabled plugins ahead of disabled
+			*   ones, preserving manifest order inside each group.
+			* - explicit sorts (`name`, `newest`, `oldest`, #1142/#1440): strictly by
+			*   the chosen field, so toggling a plugin on/off keeps it in place.
 			*
-			* Never re-sort when `/dsh-market/updates` arrives (#1437): `/installed` is
-			* a local read and `/updates` is a network probe over every package, so
-			* floating updatable rows to the top made the list jump under the user's
-			* pointer every time the Installed tab opened and overrode explicit Name /
-			* Install-time sorts. Update badges and the top-right "Update all" button
-			* appear in place instead.
+			* Never re-sort when `/dsh-market/updates` arrives (#1437): update badges
+			* and the top-right "Update all" button appear in place instead.
 			*/
 			const orderedInstalledEntries = (0, react.useMemo)(() => {
 				return Object.entries(displayedInstalled).filter(([name]) => name !== selfName).filter(([name]) => !dependencyOnlyNames.has(name)).sort(([nameA], [nameB]) => {
-					const aOn = effectiveDisabledSet.has(nameA) ? 0 : 1;
-					const bOn = effectiveDisabledSet.has(nameB) ? 0 : 1;
-					if (aOn !== bOn) return bOn - aOn;
+					if (installedSort === "default") {
+						const aOn = effectiveDisabledSet.has(nameA) ? 0 : 1;
+						const bOn = effectiveDisabledSet.has(nameB) ? 0 : 1;
+						if (aOn !== bOn) return bOn - aOn;
+						return 0;
+					}
 					return compareInstalledRows(installedSort, {
 						name: nameA,
 						installedAt: installTimes[nameA]?.installedAt

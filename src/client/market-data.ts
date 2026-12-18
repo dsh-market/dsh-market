@@ -666,8 +666,10 @@ export function marketUiLocale(active: string): 'zh-CN' | 'en' | 'ja' {
 
 /** Release versions get a prefix and commit targets get a short SHA. */
 export function displayLatest(latest: string): string {
-  if (/^\d/.test(latest)) return 'v' + latest
+  // Check commit SHAs before digit-leading versions (#1449): 10/16 of hex SHAs
+  // start with 0-9, and semver releases always carry dots so they never match.
   if (/^[0-9a-f]{12,40}$/i.test(latest)) return latest.slice(0, 7)
+  if (/^\d/.test(latest)) return 'v' + latest
   return latest
 }
 

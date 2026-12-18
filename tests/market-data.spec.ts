@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
+  displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
 import { imageAllowed, orgPolicy, setOrgPolicy } from '../src/client/org-policy.ts'
 import type { RegistryPlugin, ScreenshotCandidate, ScreenshotRejection } from '../src/client/market-data.ts'
 
@@ -1554,5 +1554,20 @@ describe('installedRowCompatibility (#1406)', () => {
     expect(installedRowCompatibility({}, 'ghost', null, {})).toBeUndefined()
     // A verdict for some other package is not this row's answer.
     expect(installedRowCompatibility({ other: diskVerdict }, 'ghost', null, { other: scanVerdict })).toBeUndefined()
+  })
+})
+
+describe('displayLatest (#1449)', () => {
+  it('shortens commit SHAs even when they begin with a digit', () => {
+    expect(displayLatest('8e64111000a34cbf507aba881681e0a3acfaa02a')).toBe('8e64111')
+    expect(displayLatest('deadbeefcafe')).toBe('deadbee')
+    expect(displayLatest('0123456789ab')).toBe('0123456')
+  })
+
+  it('prefixes numeric semver versions with v and leaves pre-prefixed or named strings alone', () => {
+    expect(displayLatest('0.2.4')).toBe('v0.2.4')
+    expect(displayLatest('0.2.4-rc.1')).toBe('v0.2.4-rc.1')
+    expect(displayLatest('v1.2.3')).toBe('v1.2.3')
+    expect(displayLatest('main')).toBe('main')
   })
 })

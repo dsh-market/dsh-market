@@ -8251,6 +8251,42 @@ describe('installed masonry layout (#273)', () => {
       .toEqual(['alpha', 'gamma', 'delta', 'beta'])
   })
 
+  it('keeps disabled plugins in alphabetical order when sorted by Name (#1440)', async () => {
+    const media = {
+      matches: false,
+      media: '(min-width: 681px)',
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => true),
+    }
+    vi.stubGlobal('matchMedia', vi.fn(() => media))
+    stubFetch({
+      '/dsh-market/installed': {
+        profile: 'web',
+        installed: { delta: '^1.0.0', beta: '^1.0.0', alpha: '^1.0.0', gamma: '^1.0.0' },
+        live: [],
+        disabled: ['beta'],
+      },
+      '/dsh-market/updates': { updates: {} },
+    })
+    const { container } = render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
+    await screen.findByText('delta')
+
+    fireEvent.click(screen.getByRole('button', { name: en.installedSort }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.installedSortName }))
+
+    const columns = [...container.querySelectorAll('[class*="masonryCol"]')] as HTMLElement[]
+    await waitFor(() => {
+      expect([...columns[0]!.querySelectorAll('[class*="irowNameText"]')].map(row => row.textContent?.trim()))
+        .toEqual(['alpha', 'beta', 'delta', 'gamma'])
+    })
+  })
+
   it('does not jump when the update check lands after first paint (#1437)', async () => {
     const media = {
       matches: false,

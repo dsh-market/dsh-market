@@ -124,30 +124,26 @@ export function useMarketRender(c: MarketRenderIn) {
   const pendingRestart = sessionPendingRestart > 0 ? sessionPendingRestart : (showHostPending ? hostPendingNames.length : 0)
   const displayedInstalled = pendingBackup === null ? installed : { ...pendingDependencies, ...installed }
   /**
-   * Installed entries ordered for the list view: enabled plugins first
-   * (#745), then the user's chosen order (`default` preserves manifest order,
-   * `name` / `newest` / `oldest` sort within those two groups, #1142).
+   * Installed entries ordered for the list view:
+   * - `default` ("running first", #745): enabled plugins ahead of disabled
+   *   ones, preserving manifest order inside each group.
+   * - explicit sorts (`name`, `newest`, `oldest`, #1142/#1440): strictly by
+   *   the chosen field, so toggling a plugin on/off keeps it in place.
    *
-   * Never re-sort when `/dsh-market/updates` arrives (#1437): `/installed` is
-   * a local read and `/updates` is a network probe over every package, so
-   * floating updatable rows to the top made the list jump under the user's
-   * pointer every time the Installed tab opened and overrode explicit Name /
-   * Install-time sorts. Update badges and the top-right "Update all" button
-   * appear in place instead.
+   * Never re-sort when `/dsh-market/updates` arrives (#1437): update badges
+   * and the top-right "Update all" button appear in place instead.
    */
   const orderedInstalledEntries = useMemo(() => {
     return Object.entries(displayedInstalled)
       .filter(([name]) => name !== selfName)
       .filter(([name]) => !dependencyOnlyNames.has(name))
       .sort(([nameA], [nameB]) => {
-        // The list reads as "what is running", so a plugin that is off sinks
-        // below every one that is on (#745).
-        const aOn = effectiveDisabledSet.has(nameA) ? 0 : 1
-        const bOn = effectiveDisabledSet.has(nameB) ? 0 : 1
-        if (aOn !== bOn) return bOn - aOn
-        // The chosen field applies INSIDE those two groups, not across them:
-        // "sorted by install time" must not float a plugin the user switched
-        // off above one that is running (#1142, and #745 above still holds).
+        if (installedSort === 'default') {
+          const aOn = effectiveDisabledSet.has(nameA) ? 0 : 1
+          const bOn = effectiveDisabledSet.has(nameB) ? 0 : 1
+          if (aOn !== bOn) return bOn - aOn
+          return 0
+        }
         return compareInstalledRows(
           installedSort,
           { name: nameA, installedAt: installTimes[nameA]?.installedAt },
