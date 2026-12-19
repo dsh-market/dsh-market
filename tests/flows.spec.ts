@@ -1426,6 +1426,21 @@ describe('host-provided profile and package-operation seams', () => {
     }))
     const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
     expect(result.status).toBe(200)
+    expect(installedSpec('dsh-loop')).toBe('^1.2.0')
+  })
+
+  it('does not substitute a mature release for an explicit version (#1404)', async () => {
+    fake.npm['dsh-loop'] = {
+      latest: '1.3.0',
+      versions: {
+        '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        '1.3.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    fake.releaseHold = { mature: '1.2.0', strict: true }
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: '1.3.0' })
+    expect(result.json.ok).toBe(false)
+    expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', 'dsh-loop@1.3.0']])
   })
 
   it('refuses a dist-tag the package does not publish, instead of installing latest (#1404)', async () => {

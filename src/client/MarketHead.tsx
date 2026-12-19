@@ -313,7 +313,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
               const plugin = record.url === undefined ? undefined : data?.plugins.find(p => p.url === record.url)
               if (plugin === undefined) return
               setRecords(list => drop(list, record.id))
-              doInstall(plugin, true)
+              doInstall(plugin, true, record.installVersion)
             }}
             onRunNow={runQueuedNow}
             onApproveBuilds={(record) => {
@@ -322,7 +322,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
               setRecords(list => drop(list, record.id))
               const plugin = record.url === undefined ? undefined : data?.plugins.find(p => p.url === record.url)
               approveAndRetry(names, () => {
-                if (plugin !== undefined) doInstall(plugin)
+                if (plugin !== undefined) doInstall(plugin, false, record.installVersion)
                 else doUpdate(record.name, record.updateOptions?.force, record.updateOptions?.restore, record.updateOptions?.compatVersion, false, record.updateOptions?.eligibleVersion, false, record.updateOptions?.compatibleVersion ?? null)
               })
             }}
@@ -603,7 +603,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
                 const { plugin, updateName, names, updateOptions } = buildsSkipped
                 setBuildsSkipped(null)
                 approveAndRetry(names, () => {
-                  if (plugin !== undefined) doInstall(plugin)
+                  if (plugin !== undefined) doInstall(plugin, false, buildsSkipped.installVersion)
                   else if (updateName !== undefined) doUpdate(updateName, updateOptions?.force, updateOptions?.restore, updateOptions?.compatVersion, false, updateOptions?.eligibleVersion, false, updateOptions?.compatibleVersion ?? null)
                 })
               }}

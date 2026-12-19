@@ -40,6 +40,7 @@ export interface OperationRecord {
   name: string
   /** Catalog url, present for installs — what a card is keyed by. */
   url?: string
+  installVersion?: string
   /** Original update options survive queueing and build approval; agent consent is never persisted. */
   updateOptions?: { force?: boolean; restore?: boolean; compatVersion?: string | undefined; eligibleVersion?: string; compatibleVersion?: string }
   /**
@@ -351,6 +352,7 @@ export function serializeSettled(
         id: record.id,
         kind: record.kind,
         name: record.name,
+        ...(record.installVersion === undefined ? {} : { installVersion: record.installVersion }),
         ...(record.url === undefined ? {} : { url: record.url }),
         state: record.state,
         ...(record.reason === undefined ? {} : { reason: record.reason }),
@@ -431,6 +433,7 @@ function restoreSettledRecord(value: unknown): OperationRecord | null {
     kind,
     name,
     ...(url === undefined ? {} : { url }),
+    ...(kind === 'install' && typeof row.installVersion === 'string' ? { installVersion: row.installVersion } : {}),
     state,
     ...(reason === undefined ? {} : { reason }),
     ...(detail === undefined ? {} : { detail }),

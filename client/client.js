@@ -781,6 +781,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			backTop: "回到顶部",
 			confirm: "确认",
 			confirmInstall: "确认安装",
+			installVersion: "版本号或标签",
+			installVersionHint: "留空使用默认版本，或输入 next、beta、1.2.3",
 			cmdDetails: "安装命令",
 			cmdCopy: "复制安装命令",
 			cmdDesktopUnavailable: "桌面端的插件由应用自己安装（用上面的「安装」按钮）；`dsh plugin` 不接受桌面端这个 profile。",
@@ -1839,6 +1841,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			backTop: "Back to top",
 			confirm: "Confirm",
 			confirmInstall: "Confirm install",
+			installVersion: "Version or tag",
+			installVersionHint: "Default, or enter next, beta, or 1.2.3",
 			cmdDetails: "Install command",
 			cmdCopy: "Copy install command",
 			cmdDesktopUnavailable: "The desktop app installs plugins itself — use the Install button above; `dsh plugin` refuses this profile.",
@@ -2897,6 +2901,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			backTop: "トップへ戻る",
 			confirm: "確認",
 			confirmInstall: "インストールを確認",
+			installVersion: "バージョンまたはタグ",
+			installVersionHint: "空欄で既定値。例：next、beta、1.2.3",
 			cmdDetails: "インストールコマンド",
 			cmdCopy: "インストールコマンドをコピー",
 			cmdDesktopUnavailable: "デスクトップアプリはプラグインを自分でインストールします（上の「インストール」ボタンを使ってください）。`dsh plugin` はデスクトップアプリのこの profile を受け付けません。",
@@ -9877,6 +9883,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					id: record.id,
 					kind: record.kind,
 					name: record.name,
+					...record.installVersion === void 0 ? {} : { installVersion: record.installVersion },
 					...record.url === void 0 ? {} : { url: record.url },
 					state: record.state,
 					...record.reason === void 0 ? {} : { reason: record.reason },
@@ -9952,6 +9959,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				kind,
 				name,
 				...url === void 0 ? {} : { url },
+				...kind === "install" && typeof row.installVersion === "string" ? { installVersion: row.installVersion } : {},
 				state,
 				...reason === void 0 ? {} : { reason },
 				...detail === void 0 ? {} : { detail },
@@ -11112,20 +11120,20 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					});
 					if (verdict !== null) return stale(verdict === "target-changed" ? t("updateTargetChanged") : verdict === "gone" ? t("agentQueueStaleGone") : t("agentQueueStaleNoUpdate"));
 					if (kind === "install" && url === void 0) return [];
-					const updateOptions = kind === "update" ? {
-						force: options.force === true,
-						restore: options.restore === true,
-						...typeof options.compatVersion === "string" ? { compatVersion: options.compatVersion } : {},
-						...typeof options.eligibleVersion === "string" ? { eligibleVersion: options.eligibleVersion } : {},
-						...typeof options.compatibleVersion === "string" ? { compatibleVersion: options.compatibleVersion } : {}
-					} : void 0;
 					return [{
 						ok: true,
 						row: {
 							kind,
 							name,
+							updateOptions: kind === "update" ? {
+								force: options.force === true,
+								restore: options.restore === true,
+								...typeof options.compatVersion === "string" ? { compatVersion: options.compatVersion } : {},
+								...typeof options.eligibleVersion === "string" ? { eligibleVersion: options.eligibleVersion } : {},
+								...typeof options.compatibleVersion === "string" ? { compatibleVersion: options.compatibleVersion } : {}
+							} : void 0,
 							...url === void 0 ? {} : { url },
-							updateOptions
+							...kind === "install" && typeof row.installVersion === "string" ? { installVersion: row.installVersion } : {}
 						}
 					}];
 				});
@@ -11142,6 +11150,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							kind: entry.kind,
 							name: entry.name,
 							...entry.url === void 0 ? {} : { url: entry.url },
+							...entry.installVersion === void 0 ? {} : { installVersion: entry.installVersion },
 							...entry.updateOptions === void 0 ? {} : { updateOptions: entry.updateOptions },
 							state: "queued",
 							reason: t("agentBusyQueued")
@@ -11173,11 +11182,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			(0, react.useEffect)(() => {
 				if (!queueRestoredRef.current) return;
 				try {
-					const queued = records.filter((record) => record.state === "queued" && record.hostOperationId === void 0).map((record) => ({
-						kind: record.kind,
-						name: record.name,
-						...record.url === void 0 ? {} : { url: record.url },
-						...record.updateOptions === void 0 ? {} : { updateOptions: record.updateOptions }
+					const queued = records.filter((record) => record.state === "queued" && record.hostOperationId === void 0).map(({ kind, name, url, installVersion, updateOptions }) => ({
+						kind,
+						name,
+						url,
+						installVersion,
+						updateOptions
 					}));
 					if (queued.length === 0) localStorage.removeItem("dshm-queue-v1");
 					else localStorage.setItem("dshm-queue-v1", JSON.stringify(queued));
@@ -14321,7 +14331,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					kind: "install",
 					name: plugin.name,
 					url: plugin.url,
-					state: "running"
+					state: "running",
+					...version === void 0 ? {} : { installVersion: version }
 				}));
 				sessionStorage.setItem("dshm-pending", JSON.stringify({
 					url: plugin.url,
@@ -14477,6 +14488,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							setRecords((list) => drop(list, recordId));
 							setHostIncompatible({
 								kind: "install",
+								...version === void 0 ? {} : { installVersion: version },
 								name: String(notice.name ?? plugin.name),
 								version: String(notice.version ?? ""),
 								requirement: typeof notice.requirement === "string" ? notice.requirement : null,
@@ -14489,7 +14501,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						const blocked = Array.isArray(body.ignoredBuilds) ? body.ignoredBuilds.map(String) : [];
 						if (blocked.length > 0) setBuildsSkipped({
 							plugin,
-							names: blocked
+							names: blocked,
+							...version === void 0 ? {} : { installVersion: version }
 						});
 						const orphans = Array.isArray(body.orphanBundles) ? body.orphanBundles.map(String) : [];
 						const failure = failureText(body);
@@ -14558,7 +14571,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					}
 					setRecords((list) => drop(list, record.id));
 					refreshInstalled();
-					doInstall(plugin);
+					doInstall(plugin, false, record.installVersion);
 				}, [
 					doInstall,
 					refreshInstalled,
@@ -16038,7 +16051,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						return;
 					}
 					setRecords((prev) => drop(prev, record.id));
-					doInstall(plugin);
+					doInstall(plugin, false, record.installVersion);
 				} else if (record.kind === "update") {
 					setRecords((prev) => drop(prev, record.id));
 					doUpdate(record.name, record.updateOptions?.force, record.updateOptions?.restore, record.updateOptions?.compatVersion, confirmAgentsRunning, record.updateOptions?.eligibleVersion, false, record.updateOptions?.compatibleVersion ?? null);
@@ -20614,7 +20627,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									const plugin = record.url === void 0 ? void 0 : data?.plugins.find((p) => p.url === record.url);
 									if (plugin === void 0) return;
 									setRecords((list) => drop(list, record.id));
-									doInstall(plugin, true);
+									doInstall(plugin, true, record.installVersion);
 								},
 								onRunNow: runQueuedNow,
 								onApproveBuilds: (record) => {
@@ -20623,7 +20636,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									setRecords((list) => drop(list, record.id));
 									const plugin = record.url === void 0 ? void 0 : data?.plugins.find((p) => p.url === record.url);
 									approveAndRetry(names, () => {
-										if (plugin !== void 0) doInstall(plugin);
+										if (plugin !== void 0) doInstall(plugin, false, record.installVersion);
 										else doUpdate(record.name, record.updateOptions?.force, record.updateOptions?.restore, record.updateOptions?.compatVersion, false, record.updateOptions?.eligibleVersion, false, record.updateOptions?.compatibleVersion ?? null);
 									});
 								}
@@ -21001,7 +21014,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									const { plugin, updateName, names, updateOptions } = buildsSkipped;
 									setBuildsSkipped(null);
 									approveAndRetry(names, () => {
-										if (plugin !== void 0) doInstall(plugin);
+										if (plugin !== void 0) doInstall(plugin, false, buildsSkipped.installVersion);
 										else if (updateName !== void 0) doUpdate(updateName, updateOptions?.force, updateOptions?.restore, updateOptions?.compatVersion, false, updateOptions?.eligibleVersion, false, updateOptions?.compatibleVersion ?? null);
 									});
 								},
@@ -24555,8 +24568,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		function MarketDialogs({ c }) {
 			const { activations, addPanel, addQuery, addSelected, agentsConfirm, applyGroupTheme, applyRecoveryChoice, backupBusy, blockError, blockErrorDone, blockNotice, blockNoticeDone, busyUrl, capabilityDetail, catalogInstalled, catalogPreview, catalogVersionTip, closeNotes, cmdOpen, commentsFor, confirming, data, repoHints, repoIdentities, doAddSelectedMembers, doInstall, doRenameGroup, doRestore, doSourceMigration, doUninstall, doUpdate, effectiveDisabledSet, exportAllSelected, exportError, exportIncludeConfig, exportOpen, exportOptions, exportSelection, exportState, exportToastDone, favoriteError, favoriteErrorDone, findingCompat, gistBusy, groups, hostCompatHeld, hostCompatHeldHours, hostCompatWindowHours, hostIncompatible, installed, installedThemeNames, labelledCheckbox, lang, lightbox, migrationConfirm, notesFor, notesState, openLightbox, openPluginUnavailable, openPluginUnavailableDone, pendingBackup, profileName, recovery, recoveryBusy, recoveryKeep, recoveryOpen, removeConfirm, removingName, renamingGroup, renamingValue, replacementOf, restoreBlocked, restoreConfirm, restoreConfirmOpen, runGist, scrollToTop, setAddPanel, setAddQuery, setAddSelected, setAgentsConfirm, setCmdOpen, setCommentsFor, setCompatRetry, setConfirming, setExportIncludeConfig, setExportOpen, setExportSelection, setHostIncompatible, setLightbox, setMigrationConfirm, setRecoveryKeep, setRecoveryOpen, setRemoveConfirm, setRenamingGroup, setRenamingValue, setRestoreBlocked, setRestoreConfirm, setRestoreConfirmOpen, setThemePanel, setThemePick, showTop, specKind, t, themePanel, themePick, toggled, toggledDone, uiLocale, ungroupedNames, updateExemptError, updateExemptErrorDone, updateExemptNotice, updateExemptNoticeDone, updateNotes, updatingName } = c;
+			const [installVersion, setInstallVersion] = (0, react.useState)("");
+			(0, react.useEffect)(() => setInstallVersion(""), [confirming]);
 			const categoryNames = (data ?? catalogPreview)?.categories;
 			const confirmingInstalled = confirming !== null && isInstalled(confirming, catalogInstalled, repoIdentities, data?.plugins, repoHints);
+			const canChooseVersion = !confirmingInstalled && !!confirming?.npm && confirming.source === void 0 && confirming.pinned === void 0;
+			const requestedVersion = canChooseVersion ? installVersion.trim() : "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				showTop && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tooltip, {
 					label: t("backTop"),
@@ -24758,7 +24775,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						children: t("cancel")
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 						variant: "primary",
-						onClick: () => doInstall(confirming),
+						onClick: () => doInstall(confirming, false, requestedVersion || void 0),
 						children: t("confirmInstall")
 					})] }) }),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -24827,34 +24844,49 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: Market_module_css_default.confirmFold,
-								children: [capabilityDetail(confirming), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmFold, {
-									icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmTerminalIcon, {}),
-									title: t("cmdDetails"),
-									open: cmdOpen,
-									onToggle: () => setCmdOpen((o) => !o),
-									children: (() => {
-										const shown = installCommandFor(confirming.install, profileName);
-										if (shown.unusable) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											className: Market_module_css_default.confirmCmd,
-											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-												className: Market_module_css_default.cmd,
-												children: t("cmdDesktopUnavailable")
-											})
-										});
-										if (shown.command === null) return null;
-										return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: Market_module_css_default.confirmCmd,
-											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-												className: Market_module_css_default.cmd,
-												children: shown.command
-											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmCopyButton, {
-												text: shown.command,
-												label: t("cmdCopy"),
-												copiedLabel: t("cmdCopied")
-											})]
-										});
-									})()
-								})]
+								children: [
+									capabilityDetail(confirming),
+									canChooseVersion && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: Market_module_css_default.groupRenameField,
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+											htmlFor: "dsh-market-install-version",
+											children: t("installVersion")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+											id: "dsh-market-install-version",
+											value: installVersion,
+											placeholder: t("installVersionHint"),
+											onChange: (e) => setInstallVersion(e.target.value)
+										})]
+									}),
+									requestedVersion === "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmFold, {
+										icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmTerminalIcon, {}),
+										title: t("cmdDetails"),
+										open: cmdOpen,
+										onToggle: () => setCmdOpen((o) => !o),
+										children: (() => {
+											const shown = installCommandFor(confirming.install, profileName);
+											if (shown.unusable) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+												className: Market_module_css_default.confirmCmd,
+												children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+													className: Market_module_css_default.cmd,
+													children: t("cmdDesktopUnavailable")
+												})
+											});
+											if (shown.command === null) return null;
+											return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: Market_module_css_default.confirmCmd,
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+													className: Market_module_css_default.cmd,
+													children: shown.command
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmCopyButton, {
+													text: shown.command,
+													label: t("cmdCopy"),
+													copiedLabel: t("cmdCopied")
+												})]
+											});
+										})()
+									})
+								]
 							}),
 							(looksTerminal(confirming, lang) || confirming.deprecated === true) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: Market_module_css_default.installCaution,
@@ -25073,7 +25105,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								const target = hostIncompatible.name;
 								const forcePlugin = hostIncompatible.plugin;
 								setHostIncompatible(null);
-								if (kind === "install" && forcePlugin !== null) doInstall(forcePlugin, true);
+								if (kind === "install" && forcePlugin !== null) doInstall(forcePlugin, true, hostIncompatible.installVersion);
 								else doUpdate(target, true);
 							},
 							children: t(hostIncompatible.kind === "install" ? "hostIncompatibleInstallAnyway" : "hostIncompatibleAnyway")

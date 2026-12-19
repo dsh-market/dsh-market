@@ -437,6 +437,33 @@ describe('an update that drops rows it never targeted (#1384)', () => {
     expect(screen.queryByText(new RegExp(en.updateFail))).toBeNull()
   })
 
+  it('keeps GitHub-only installs on their original source (#1404)', async () => {
+    stubFetch()
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByText('dsh-notify'))
+    await screen.findByRole('button', { name: en.confirmInstall })
+    expect(screen.queryByLabelText(en.installVersion)).toBeNull()
+  })
+
+  it.each(['next', '1.2.3-rc.1', ''])('installs the requested npm version %s only for this dialog (#1404)', async version => {
+    stubFetch({ '/dsh-market/install': { ok: true, hot: true } })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByText('dsh-loop'))
+    const field = await screen.findByLabelText('Version or tag')
+    fireEvent.change(field, { target: { value: 'beta' } })
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
+    fireEvent.click(await screen.findByText('dsh-loop'))
+    const fresh = await screen.findByLabelText('Version or tag')
+    expect((fresh as HTMLInputElement).value).toBe('')
+    fireEvent.change(fresh, { target: { value: ' ' + version + ' ' } })
+    if (version) expect(screen.queryByText(en.cmdDetails)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.confirmInstall }))
+    const body = fetchCalls.find(call => call.path === '/dsh-market/install')?.body
+    expect(body).toMatchObject({ url: REGISTRY.plugins[0]!.url })
+    if (version) expect(body).toHaveProperty('version', version)
+    else expect(body).not.toHaveProperty('version')
+  })
+
   it('names bystanders dropped during a successful install (#1384)', async () => {
     stubFetch({
       '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-manual': '0.21.1' }, live: [] },
@@ -5335,7 +5362,7 @@ describe('MarketSection (jsdom)', () => {
     expect(statusCalls()).toBe(atRest)
   })
 
-  it('keeps a queued install across remounts via localStorage', async () => {
+  it('keeps a queued install across remounts via localStorage (#1404)', async () => {
     stubFetch({
       '/dsh-market/install': {
         ok: false,
@@ -5348,8 +5375,8 @@ describe('MarketSection (jsdom)', () => {
     localStorage.clear()
     const first = render(<MarketSection {...props()} />)
     await screen.findByText('dsh-loop')
-    const installButtons = screen.getAllByRole('button', { name: en.install })
-    fireEvent.click(installButtons[0]!)
+    fireEvent.click(screen.getByText('dsh-loop'))
+    fireEvent.change(await screen.findByLabelText('Version or tag'), { target: { value: 'next' } })
     fireEvent.click(await screen.findByRole('button', { name: en.confirmInstall }))
     await waitFor(() => {
       const panel = document.querySelector('[class*="opPanel"]')
@@ -5359,13 +5386,13 @@ describe('MarketSection (jsdom)', () => {
     // restore opens the panel itself, so wait for the queued row.
     first.unmount()
     render(<MarketSection {...props()} />)
-    await screen.findByText('dsh-loop')
+    await screen.findAllByText('dsh-loop')
     await waitFor(() => {
       const panel = document.querySelector('[class*="opPanel"]')
       expect(panel, 'the Tasks panel did not open').toBeTruthy()
       expect(panel!.textContent).toContain(en.opQueued)
     })
-    expect(JSON.parse(localStorage.getItem('dshm-queue-v1') ?? '[]')).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('dshm-queue-v1') ?? '[]')).toMatchObject([{ installVersion: 'next' }])
   })
 
   describe('finished operations across a reload', () => {

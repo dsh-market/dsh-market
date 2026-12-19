@@ -234,7 +234,7 @@ export function useMarketGroupsBackup(c: MarketGroupsBackupIn) {
         return
       }
       setRecords(prev => drop(prev, record.id))
-      doInstall(plugin)
+      doInstall(plugin, false, record.installVersion)
     } else if (record.kind === 'update') {
       setRecords(prev => drop(prev, record.id))
       void doUpdate(record.name, record.updateOptions?.force, record.updateOptions?.restore, record.updateOptions?.compatVersion, confirmAgentsRunning, record.updateOptions?.eligibleVersion, false, record.updateOptions?.compatibleVersion ?? null)
