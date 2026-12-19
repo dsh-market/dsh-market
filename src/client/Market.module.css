@@ -1106,6 +1106,19 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .groupAddPick input{flex-shrink:0;margin:0}
 .groupAddPick .nm{font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .groupAddFooterMeta{margin-right:auto;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280);align-self:center}
+.hostPreviewBody{display:flex;flex-direction:column;gap:12px;min-width:min(100%,420px);max-width:min(560px,92vw)}
+.hostPreviewHint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280)}
+.hostPreviewTarget{display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280)}
+.hostPreviewSelect{font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l3,#d9dde3);border-radius:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-1,#fff)}
+.hostPreviewStatus{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
+.hostPreviewError{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary,#dc2626)}
+.hostPreviewSummary{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary,#1f2328)}
+.hostPreviewSection{display:flex;flex-direction:column;gap:6px;min-width:0}
+.hostPreviewSectionTitle{margin:0;font-size:12px;line-height:18px;font-weight:600;color:var(--dsw-alias-label-secondary,#5c6570)}
+.hostPreviewList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:min(28vh,220px);overflow:auto}
+.hostPreviewRow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 8px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);min-width:0}
+.hostPreviewName{font-size:12px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary,#1f2328);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hostPreviewMeta{flex-shrink:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8b93a1);max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .groupOrgHint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8b93a1);margin:4px 0 0}
 .groupRenameField{display:flex;flex-direction:column;gap:6px;min-width:min(100%,320px)}
 .groupRenameField label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280)}
