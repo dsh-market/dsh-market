@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Input, Modal, Toast, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
-import { IconCheckOutline16, IconChevronUpOutline14, IconWarningOutline16 } from './icons.ts'
+import { IconCheckOutline16, IconChevronUpOutline14, IconCodeOutline16, IconWarningOutline16 } from './icons.ts'
 import { SearchInput } from './SearchInput.tsx'
 import { installCommandFor, isInstalled, localizeBilingual, looksTerminal, pluginCategories, pluginName } from './market-data.ts'
 import { RecoveryPanel } from './RecoveryPanel.tsx'
@@ -86,7 +86,11 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
     updateExemptErrorDone, updateExemptNotice, updateExemptNoticeDone, updateNotes, updatingName,
   } = c
   const [installVersion, setInstallVersion] = useState('')
-  useEffect(() => setInstallVersion(''), [confirming])
+  const [versionOpen, setVersionOpen] = useState(false)
+  useEffect(() => {
+    setInstallVersion('')
+    setVersionOpen(false)
+  }, [confirming])
   const categoryNames = (data ?? catalogPreview)?.categories
   // The card title opens this same dialog as a detail view. For a plugin that
   // is already installed it is only that: no "Install X?", no install button.
@@ -312,15 +316,20 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
           <div className={css.confirmFold}>
           {capabilityDetail(confirming)}
           {canChooseVersion && (
-            <div className={css.groupRenameField}>
-              <label htmlFor="dsh-market-install-version">{t('installVersion')}</label>
+            <ConfirmFold
+              icon={<IconCodeOutline16 size={16} />}
+              title={t('chooseVersion')}
+              meta={!versionOpen && requestedVersion ? requestedVersion : undefined}
+              open={versionOpen}
+              onToggle={() => setVersionOpen(open => !open)}
+            >
               <Input
-                id="dsh-market-install-version"
+                aria-label={t('installVersion')}
                 value={installVersion}
                 placeholder={t('installVersionHint')}
                 onChange={e => setInstallVersion(e.target.value)}
               />
-            </div>
+            </ConfirmFold>
           )}
           {requestedVersion === '' && <ConfirmFold
             icon={<ConfirmTerminalIcon />}
