@@ -5465,7 +5465,13 @@ export function mountMarketRoutes(
             })
             return
           }
-          sendJson(response, 200, previewInstalledAgainstHost(config.profile, activeProfileDir, target))
+          sendJson(response, 200, await previewInstalledAgainstHost(
+            config.profile,
+            activeProfileDir,
+            target,
+            discoveryManifests,
+            config.desktopHost === true,
+          ))
         } catch (error) {
           sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
         }

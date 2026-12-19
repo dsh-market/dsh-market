@@ -35,7 +35,10 @@ export type LocalizedText = Record<string, string | undefined>
 export function api(path: string): string {
   const relative = path.replace(/^\/+/, '')
   if (typeof document === 'undefined') return `/${relative}`
-  return new URL(relative, document.baseURI).pathname
+  // Keep search — callers such as installed-compatibility pass ?hostVersion=
+  // (#1451). pathname alone dropped the query and the server answered 400.
+  const url = new URL(relative, document.baseURI)
+  return `${url.pathname}${url.search}`
 }
 
 export interface RegistryPlugin {

@@ -1005,7 +1005,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
         open={hostPreviewOpen}
         onClose={() => setHostPreviewOpen(false)}
         t={t}
-        currentHost={hostVersion}
+        currentHost={hostVersion ?? null}
       />
     )}
     </>
