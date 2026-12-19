@@ -11275,6 +11275,21 @@ describe('custom groups (#60)', () => {
     await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })
   }
 
+  it('moves a group one place and rejects invalid moves without changing the order (#1420)', async () => {
+    const post = (action: string, name: string, direction?: string) =>
+      bed.dispatch('POST', '/dsh-market/groups', { action, name, direction })
+    for (const name of ['work', 'daily', 'other']) await post('create', name)
+    const moved = await post('move', 'daily', 'up')
+    expect(moved.status).toBe(200)
+    expect(moved.json.groupOrder).toEqual(['daily', 'work', 'other'])
+    for (const [name, direction] of [['daily', 'up'], ['other', 'down'], ['ghost', 'up'], ['work', 'left']]) {
+      const rejected = await post('move', name, direction)
+      expect(rejected.status).toBe(400)
+      expect(rejected.json.groupOrder).toEqual(['daily', 'work', 'other'])
+    }
+    expect((await post('move', 'work', 'down')).json.groupOrder).toEqual(['daily', 'other', 'work'])
+  })
+
   it('create/rename/delete lifecycle keeps groups and groupOrder consistent', async () => {
     const created = await bed.dispatch('POST', '/dsh-market/groups', { action: 'create', name: 'work' })
     expect(created.status).toBe(200)
