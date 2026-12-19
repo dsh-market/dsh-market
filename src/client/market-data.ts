@@ -659,9 +659,9 @@ export interface MarketLocaleStore {
 }
 
 /** Match the languages for which the market registers its own dictionary. */
-export function marketUiLocale(active: string): 'zh-CN' | 'en' | 'ja' {
+export function marketUiLocale(active: string): 'zh-CN' | 'en' | 'ja' | 'ru-RU' {
   const language = active.toLowerCase().split(/[-_]/)[0]
-  return language === 'zh' ? 'zh-CN' : language === 'ja' ? 'ja' : 'en'
+  return language === 'zh' ? 'zh-CN' : language === 'ja' ? 'ja' : language === 'ru' ? 'ru-RU' : 'en'
 }
 
 /** Release versions get a prefix and commit targets get a short SHA. */

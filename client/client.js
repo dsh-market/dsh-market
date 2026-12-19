@@ -3810,6 +3810,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			notesHistoryPartial: "Часть заметок о версиях отсутствует.",
 			notesHistoryEmpty: "Заметки для этого обновления сейчас недоступны.",
 			notesHistoryReleasePage: "Открыть страницу релиза",
+			notesAllReleases: "Все релизы",
 			notesHistoryRetry: "Повторите позже.",
 			notesHistoryVersionMissing: "Для этой версии пока нет заметок об обновлении.",
 			notesHeldRelease: "Пока недоступно для установки",
@@ -3971,6 +3972,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			backTop: "Наверх",
 			confirm: "Подтвердить",
 			confirmInstall: "Подтвердить установку",
+			chooseVersion: "Указать версию",
+			installVersion: "Версия или тег",
+			installVersionHint: "По умолчанию или введите next, beta, 1.2.3",
 			cmdDetails: "Команда установки",
 			cmdCopy: "Скопировать команду установки",
 			cmdDesktopUnavailable: "Десктопное приложение само устанавливает плагины (кнопкой «Установить» выше); для профиля десктопа `dsh plugin` не работает.",
@@ -4222,6 +4226,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			groupOrganizeHint: "Распределить плагины без групп по категориям каталога; группы с одинаковыми именами объединятся",
 			groupOrganizeEmpty: "Нет плагинов для группировки",
 			groupNamePh: "Название группы",
+			groupMoveUp: "Переместить выше",
+			groupMoveDown: "Переместить ниже",
 			groupRename: "Переименовать",
 			groupDelete: "Удалить группу",
 			groupConfirmDelete: "Удалить группу?",
@@ -5346,7 +5352,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/** Match the languages for which the market registers its own dictionary. */
 		function marketUiLocale(active) {
 			const language = active.toLowerCase().split(/[-_]/)[0];
-			return language === "zh" ? "zh-CN" : language === "ja" ? "ja" : "en";
+			return language === "zh" ? "zh-CN" : language === "ja" ? "ja" : language === "ru" ? "ru-RU" : "en";
 		}
 		/** Release versions get a prefix and commit targets get a short SHA. */
 		function displayLatest(latest) {
