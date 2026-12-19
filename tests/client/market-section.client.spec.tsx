@@ -1257,6 +1257,18 @@ describe('api() base resolution (#345)', () => {
       })
     }
 
+    it('links complete update notes to the repository release list (#1193)', async () => {
+      loadHistory({ kind: 'none', history: { partial: false, items: [
+        { ...release('1.2.0', 'Complete notes'), version: '1.2.0' },
+      ] } })
+      render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+      fireEvent.click(await screen.findByRole('button', { name: re(en.notesLink) }))
+      const dialog = within(await screen.findByRole('dialog'))
+      const link = await dialog.findByRole('link', { name: 'View all releases' })
+      expect(link.getAttribute('href')).toBe('https://github.com/alice/dsh-loop/releases')
+      expect(dialog.getByText('Complete notes')).toBeTruthy()
+    })
+
     it('shows one temporary empty-state hint with a verified repository link, without an empty section', async () => {
       const fetchMock = loadHistory({ kind: 'none', history: { partial: true, items: [] } })
       render(<MarketSection {...props()} preferredSubsectionId="installed" />)
@@ -1266,6 +1278,7 @@ describe('api() base resolution (#345)', () => {
       const dialog = within(await screen.findByRole('dialog'))
       const link = await dialog.findByRole('link', { name: 'View release page' })
       expect(link.getAttribute('href')).toBe('https://github.com/alice/dsh-loop/releases')
+      expect(dialog.queryByRole('link', { name: en.notesAllReleases })).toBeNull()
       expect(dialog.queryByText(en.notesHistory)).toBeNull()
       expect(dialog.queryByText(en.notesNone)).toBeNull()
       expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/dsh-market/changelog'))).toHaveLength(1)
@@ -1279,6 +1292,7 @@ describe('api() base resolution (#345)', () => {
       expect(await dialog.findByText(/Try again later\./u)).toBeTruthy()
       expect(dialog.queryByText(en.notesHistory)).toBeNull()
       expect(dialog.queryByRole('link', { name: 'View release page' })).toBeNull()
+      expect(dialog.queryByRole('link', { name: en.notesAllReleases })).toBeNull()
     })
 
     it.each([
