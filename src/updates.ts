@@ -908,6 +908,21 @@ async function gitVersionUpdate(
  */
 type ReleaseAgeHold = { until: string; estimated: boolean } | 'past' | null
 
+export async function heldUpdateForRelease(
+  name: string,
+  latest: string | null,
+  profile: string,
+  activeProfileDir: string,
+): Promise<{ latest: string; until: string; estimated?: true } | null> {
+  const hold = await releaseAgeHold(name, latest, profile, activeProfileDir)
+  if (latest === null || hold === null || hold === 'past') return null
+  return {
+    latest,
+    until: hold.until,
+    ...(hold.estimated ? { estimated: true as const } : {}),
+  }
+}
+
 async function releaseAgeHold(name: string, latest: string | null, profile: string, activeProfileDir: string): Promise<ReleaseAgeHold> {
   if (latest === null) return null
   const windowMs = readMinimumReleaseAgeMs(profile, activeProfileDir)
