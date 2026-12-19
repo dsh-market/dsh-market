@@ -620,6 +620,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			notesHistoryPartial: "部分版本的说明暂缺。",
 			notesHistoryEmpty: "暂时读不到本次更新的版本说明。",
 			notesHistoryReleasePage: "查看发布页",
+			notesAllReleases: "查看全部发布版本",
 			notesHistoryRetry: "请稍后重试。",
 			notesHistoryVersionMissing: "这个版本暂无更新说明。",
 			notesHeldRelease: "暂不可安装",
@@ -1680,6 +1681,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			notesHistoryPartial: "Some release notes are missing.",
 			notesHistoryEmpty: "Release notes for this update are unavailable right now.",
 			notesHistoryReleasePage: "View release page",
+			notesAllReleases: "View all releases",
 			notesHistoryRetry: "Try again later.",
 			notesHistoryVersionMissing: "Release notes for this version are missing.",
 			notesHeldRelease: "Not yet available to install",
@@ -2740,6 +2742,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			notesHistoryPartial: "一部のリリースノートがありません。",
 			notesHistoryEmpty: "今回の更新のリリースノートを現在確認できません。",
 			notesHistoryReleasePage: "リリースページを見る",
+			notesAllReleases: "すべてのリリースを見る",
 			notesHistoryRetry: "しばらくしてから再試行してください。",
 			notesHistoryVersionMissing: "このバージョンのリリースノートはありません。",
 			notesHeldRelease: "まだインストールできないバージョン",
@@ -24425,6 +24428,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const commits = notes.kind === "commits" || notes.kind === "release" && (notes.commits?.items.length ?? 0) > 0 ? notes.commits : void 0;
 			const sourceUrl = notes.kind === "source" ? notes.sourceUrl ?? "" : "";
 			const repo = parseSourceUrl(repoUrl ?? "")?.repo ?? parseSourceUrl(sourceUrl)?.repo;
+			const releasesPage = notesReleasePage(repo);
 			const targetRelease = history.find((item) => versionOf(item.version) === expandedVersion) ?? (expandedVersion !== void 0 && versionOf(legacyRelease?.tag ?? null) === expandedVersion ? legacyRelease ?? void 0 : void 0);
 			const targetBodyMissing = targetRelease !== void 0 && notesReleaseBody(targetRelease) === "";
 			const legacyBody = notesReleaseBody(legacyRelease);
@@ -24448,6 +24452,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: Market_module_css_default.notesBody,
 				children: [
+					releasesPage !== null && historyHint === null && !(targetBodyMissing && notesReleasePage(repo, targetRelease) === releasesPage) && !(legacyRelease !== null && legacyBody === "" && notesReleasePage(repo, legacyRelease) === releasesPage) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: Market_module_css_default.notesMeta,
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+							className: Market_module_css_default.notesSourceLink,
+							href: releasesPage,
+							target: "_blank",
+							rel: "noreferrer",
+							children: t("notesAllReleases")
+						})
+					}),
 					history.length === 0 && historyHint,
 					history.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 						className: Market_module_css_default.notesHistory,
