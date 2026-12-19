@@ -10841,7 +10841,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const { props } = c;
 			const t = props.t;
 			const initialWebdav = (0, react.useMemo)(savedWebdav, []);
-			const uiLocale = marketUiLocale((0, react.useSyncExternalStore)((cb) => props.locale.subscribe(cb), () => props.locale.getSnapshot()).active);
+			const uiLocale = marketUiLocale((0, react.useSyncExternalStore)((cb) => props.locale.subscribe(cb), () => props.locale.getSnapshot().active));
 			const lang = uiLocale === "zh-CN" ? "zh" : "en";
 			const surface = props.surface ?? "settings";
 			const sidebar = props.sidebar;
@@ -27432,7 +27432,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				theme: ctx.theme,
 				themeStore: {
 					subscribe: (cb) => ctx.on("theme/change", cb),
-					getSnapshot: () => ctx.theme.getTheme()
+					getSnapshot: () => typeof ctx.theme?.getTheme === "function" && typeof ctx.theme.setTheme === "function" ? ctx.theme.getTheme() : null
 				},
 				crashText: {
 					title: t("crashTitle"),
@@ -27533,6 +27533,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				layout = scoped.layout;
 			});
 			ctx.inject(["pluginNavigation"], (scoped) => {
+				if (typeof scoped.pluginNavigation?.openBundle !== "function") return;
 				hostNavigation.attach({
 					openBundle: (name) => {
 						scoped.pluginNavigation.openBundle(name);

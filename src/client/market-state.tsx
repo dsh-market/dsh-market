@@ -197,11 +197,13 @@ export function useMarketState(c: MarketStateIn) {
   const { props } = c
 const t = props.t
   const initialWebdav = useMemo(savedWebdav, [])
-  const localeSnap = useSyncExternalStore(
+  // DS-Bot returns a fresh object on every read (#1448). React needs a
+  // stable snapshot between changes, and only the active language is used.
+  const activeLocale = useSyncExternalStore(
     cb => props.locale.subscribe(cb),
-    () => props.locale.getSnapshot(),
+    () => props.locale.getSnapshot().active,
   )
-  const uiLocale = marketUiLocale(localeSnap.active)
+  const uiLocale = marketUiLocale(activeLocale)
   const lang = uiLocale === 'zh-CN' ? 'zh' : 'en'
   const surface = props.surface ?? 'settings'
   const sidebar = props.sidebar

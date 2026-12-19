@@ -12,6 +12,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement as h, useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MarketSectionProps } from '../../src/client/market-types.ts'
 import { apply } from '../../src/client/index.ts'
 import { SettingsNoticeFrame, openMarketTab } from '../../src/client/SettingsNotice.tsx'
 import { createHostNavigation } from '../../src/client/host-navigation.ts'
@@ -204,7 +205,10 @@ describe('the button', () => {
 describe('which surface carries the line', () => {
   interface Registration { options: Record<string, unknown>; render: (props?: unknown) => { type?: unknown } }
 
-  function mount(): Registration[] {
+  function mount(
+    theme: unknown = { getTheme: () => null, setTheme: () => {} },
+    inject: (deps: string[], run: (ctx: unknown) => void) => void = () => {},
+  ): Registration[] {
     const registrations: Registration[] = []
     apply({
       effect: (run: () => unknown) => { run() },
@@ -213,7 +217,7 @@ describe('which surface carries the line', () => {
         register: () => () => {}, bind: () => (key: string) => key,
         subscribe: () => () => {}, getSnapshot: () => ({ active: 'en' }),
       },
-      theme: { getTheme: () => null, setTheme: () => {} },
+      theme,
       slots: {
         inject: (slot: string, register: () => unknown) => {
           if (['settings.section', 'plugins.tab'].includes(slot)) register()
@@ -223,10 +227,47 @@ describe('which surface carries the line', () => {
           return () => {}
         },
       },
-      inject: () => {},
+      inject,
     } as unknown as Parameters<typeof apply>[0])
     return registrations
   }
+
+  function panel(registrations: Registration[]) {
+    const tab = registrations.find(r => r.options.name === 'plugins.tab')!
+    const boundary = tab.render() as { props: { children: { props: MarketSectionProps } } }
+    return boundary.props.children.props
+  }
+
+  it('uses the no-theme view on a mode-only bridge or a read-only service (#1448)', () => {
+    const modeOnly = { getSnapshot: () => 'dark', subscribe: () => () => {} }
+    expect(panel(mount(modeOnly)).themeStore.getSnapshot()).toBeNull()
+    expect(panel(mount({ getTheme: () => ({ preference: 'dark', themes: [] }) })).themeStore.getSnapshot()).toBeNull()
+  })
+
+  it('keeps live theme snapshots and switching on a full host', () => {
+    const theme = {
+      preference: 'light',
+      getTheme() { return { preference: this.preference, themes: [] } },
+      setTheme(id: string) { this.preference = id },
+    }
+    const props = panel(mount(theme))
+    expect(props.themeStore.getSnapshot()?.preference).toBe('light')
+    props.theme.setTheme('dark')
+    expect(props.themeStore.getSnapshot()?.preference).toBe('dark')
+  })
+
+  it('tolerates a bridge invoking the navigation callback without the service (#1448)', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const registrations = mount({}, (deps, run) => {
+        if (deps.includes('pluginNavigation')) run({})
+      })
+      expect(error).not.toHaveBeenCalled()
+      expect(panel(registrations).hostNavigation?.get()).toBeUndefined()
+    } finally {
+      error.mockRestore()
+    }
+  })
 
   it('wraps the Settings section only; the Plugins tab and the sidebar render the market bare', () => {
     const registrations = mount()

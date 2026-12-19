@@ -390,6 +390,29 @@ function props() {
   }
 }
 
+it('accepts fresh locale objects without looping and still follows language changes (#1448)', async () => {
+  stubFetch()
+  let active = 'en'
+  let notify = () => {}
+  const locale = {
+    subscribe(listener: () => void) {
+      notify = listener
+      return () => { notify = () => {} }
+    },
+    // DS-Bot builds a new snapshot on every read, even between notifications.
+    getSnapshot: () => ({ active }),
+  }
+  render(<MarketSection {...props()} locale={locale} />)
+  await screen.findByText('Loop task runner')
+  const tabs = screen.getByRole('button', { name: en.tabDiscover }).parentElement!
+  expect(within(tabs).queryByRole('button', { name: en.tabThemes })).toBeNull()
+  act(() => {
+    active = 'zh-CN'
+    notify()
+  })
+  expect(await screen.findByText('循环执行')).toBeTruthy()
+})
+
 describe('an update that drops rows it never targeted (#1384)', () => {
   it('names the plugins that lost their start-up row instead of reporting a plain success', async () => {
     // The host's in-place update rewrote dsh.profile.bundles and left 17

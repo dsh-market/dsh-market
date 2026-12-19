@@ -245,7 +245,11 @@ function mountMarket(ctx: MarketClientContext): void {
     theme: ctx.theme,
     themeStore: {
       subscribe: (cb: () => void) => ctx.on('theme/change', cb),
-      getSnapshot: () => ctx.theme.getTheme(),
+      // Some bridges expose only light/dark mode (#1448). A null snapshot
+      // keeps the Themes tab hidden unless the host can also apply a theme.
+      getSnapshot: () => typeof ctx.theme?.getTheme === 'function' && typeof ctx.theme.setTheme === 'function'
+        ? ctx.theme.getTheme()
+        : null,
     },
     crashText: {
       title: t('crashTitle'),
@@ -393,6 +397,8 @@ function mountMarket(ctx: MarketClientContext): void {
   ;(ctx as unknown as {
     inject(services: string[], callback: (scoped: { pluginNavigation: { openBundle(name: string): void; openList?(): void } }) => void): void
   }).inject(['pluginNavigation'], (scoped) => {
+    // A compatibility bridge may run the callback even without the service.
+    if (typeof scoped.pluginNavigation?.openBundle !== 'function') return
     hostNavigation.attach({
       openBundle: (name) => { scoped.pluginNavigation.openBundle(name) },
       ...(typeof scoped.pluginNavigation.openList === 'function'
