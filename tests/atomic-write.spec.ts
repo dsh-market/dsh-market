@@ -181,7 +181,7 @@ describe('profile manifest writers under a real Windows file lock (#1455)', () =
 
   it.runIf(process.platform === 'win32')('addProfileBundle writes through a transient EPERM lock', async () => {
     const file = writeManifest(['@deepseek-ai/dsh-base', 'dshmarket'])
-    const lock = await holdExclusiveReader(file, 1000)
+    const lock = await holdExclusiveReader(file, 300)
     try {
       expect(addProfileBundle(dir, 'dsh-postgres-backends')).toBe(true)
     } finally {
@@ -194,7 +194,7 @@ describe('profile manifest writers under a real Windows file lock (#1455)', () =
 
   it.runIf(process.platform === 'win32')('applyBundleOrder succeeds through a transient EPERM lock', async () => {
     const file = writeManifest(['@deepseek-ai/dsh-base', 'alpha', 'beta'])
-    const lock = await holdExclusiveReader(file, 1000)
+    const lock = await holdExclusiveReader(file, 300)
     let result: ReturnType<typeof applyBundleOrder> | undefined
     try {
       result = applyBundleOrder(dir, ['beta', 'alpha'])

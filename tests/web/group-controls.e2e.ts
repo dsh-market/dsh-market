@@ -128,7 +128,9 @@ describe.skipIf(!dshAvailable()).sequential('web e2e: bulk group controls (#1129
     await more.first().click()
     await page.getByRole('menuitem', { name: /^(Rename|重命名|名前を変更)$/ }).waitFor()
     expect(await up.or(down).count()).toBe(0)
-    await page.keyboard.press('Escape')
+    // Toggle the menu button rather than pressing Escape: on 0.1.x hosts the
+    // market sits inside the Settings dialog, which Escape dismisses whole.
+    await more.first().click()
     await search.fill('')
     await expect.poll(names).toEqual(['Daily work', 'Review', 'Empty group'])
     await more.first().click()
