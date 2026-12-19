@@ -4,11 +4,12 @@
  * functions of the directory contents; no processes, no network.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { JSON_SCHEMA, load } from 'js-yaml'
+import { writeFileAtomicSync } from './atomic-write.ts'
 import { findDshInstallDir } from './dsh-install.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { catalogRepoKey, githubRemoteIdentities, githubRepoIdentities, hostedRepoKey, isGenerationLink, isGitHostedSpec, lookupRepoFromUrl, repoOfTarget } from './sources.ts'
@@ -1443,9 +1444,7 @@ export function readProfileBundles(profileDirectory: string): string[] {
  * other writer in this repo serializes the manifest.
  */
 function writeManifestAtomic(manifestPath: string, manifest: unknown): void {
-  const temp = `${manifestPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  writeFileSync(temp, `${JSON.stringify(manifest, null, 2)}\n`)
-  renameSync(temp, manifestPath)
+  writeFileAtomicSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
 /**
