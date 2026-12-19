@@ -10414,7 +10414,9 @@ export function mountMarketRoutes(
               : registryLatest !== null && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(registryLatest)
                 ? `${plainTarget}@${registryLatest}`
                 : plainTarget
-            if (pinnedTarget !== plainTarget) {
+            if (requestedVersion !== null && pinnedTarget !== plainTarget) {
+              logEvent('info', 'install', `${entry.name}: selected ${pinnedTarget}`)
+            } else if (pinnedTarget !== plainTarget) {
               logEvent('info', 'install', `${entry.name}: pinned to the registry's latest, ${registryLatest}, so pnpm's fresh-release hold cannot substitute an older version silently`)
             } else if (requestedVersion === null && NPM_NAME_RE.test(plainTarget)) {
               // The bare name goes to pnpm, whose release-age hold may pick an older mature version than
@@ -10615,7 +10617,9 @@ export function mountMarketRoutes(
             // Two ways a pinned add can fail that a bare add would not, and
             // both go back to the bare name once, with the reason logged.
             // Any other failure keeps its own diagnosis.
-            if (pinned && (result.exitCode !== 0 || result.timedOut) && !result.cancelled) {
+            // A bare-name retry can install a different version. Only the automatic
+            // latest selection may fall back, never a requested tag, release or policy pin.
+            if (requestedVersion === null && pinned && (result.exitCode !== 0 || result.timedOut) && !result.cancelled) {
               const failure = classifyPnpmFailure(`${result.stderr}\n${result.stdout}`, result.exitCode)
               const aboutThisPackage = failure?.pkg === undefined || failure.pkg === plainTarget
               // The profile's minimumReleaseAge, set on purpose, holds the

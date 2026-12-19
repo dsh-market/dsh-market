@@ -194,7 +194,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .confirmPanelTitle{flex:1 0 auto;min-width:0;font-size:13px;line-height:20px;color:var(--fold-ink)}
 .confirmPanelRowStatic{cursor:default}
 .confirmPanel[data-state="unchecked"]{border-style:dashed;background:color-mix(in srgb, var(--fold-bg) 35%, transparent)}
-.confirmPanelMeta{flex:0 1 auto;min-width:0;font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary,#6b7280);text-align:right}
+.confirmPanelMeta{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary,#6b7280);text-align:right}
 .confirmPanelChevron{flex:none;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .confirmPanelBody{display:flex;flex-direction:column;gap:10px;padding:0 12px 10px 16px}
 .confirmCmd{display:flex;align-items:center;gap:8px}

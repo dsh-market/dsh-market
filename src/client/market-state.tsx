@@ -466,7 +466,7 @@ const t = props.t
      * user is told what became of it.
      */
     const judged = (saved as unknown[]).flatMap((entry): Array<
-      { ok: true; row: { kind: OperationRecord['kind']; name: string; url?: string; updateOptions: OperationRecord['updateOptions'] } }
+      { ok: true; row: { kind: OperationRecord['kind']; name: string; url?: string; installVersion?: string; updateOptions: OperationRecord['updateOptions'] } }
       | { ok: false; kind: OperationRecord['kind']; name: string; url?: string; reason: string }
     > => {
       if (entry === null || typeof entry !== 'object') return []
@@ -497,7 +497,11 @@ const t = props.t
         ...(typeof options.eligibleVersion === 'string' ? { eligibleVersion: options.eligibleVersion } : {}),
         ...(typeof options.compatibleVersion === 'string' ? { compatibleVersion: options.compatibleVersion } : {}),
       } : undefined
-      return [{ ok: true as const, row: { kind, name, ...(url === undefined ? {} : { url }), updateOptions } }]
+      return [{ ok: true as const, row: {
+        kind, name, updateOptions,
+        ...(url === undefined ? {} : { url }),
+        ...(kind === 'install' && typeof row.installVersion === 'string' ? { installVersion: row.installVersion } : {}),
+      } }]
     })
     const valid = judged.flatMap(verdict => verdict.ok ? [verdict.row] : [])
     const stale = judged.flatMap(verdict => verdict.ok ? [] : [verdict])
@@ -519,6 +523,7 @@ const t = props.t
           kind: entry.kind,
           name: entry.name,
           ...(entry.url === undefined ? {} : { url: entry.url }),
+          ...(entry.installVersion === undefined ? {} : { installVersion: entry.installVersion }),
           ...(entry.updateOptions === undefined ? {} : { updateOptions: entry.updateOptions }),
           state: 'queued',
           reason: t('agentBusyQueued'),
@@ -555,7 +560,7 @@ const t = props.t
         // key: writing them here would let a later page run the operation
         // itself and bypass the maintenance barrier (#411).
         .filter(record => record.state === 'queued' && record.hostOperationId === undefined)
-        .map(record => ({ kind: record.kind, name: record.name, ...(record.url === undefined ? {} : { url: record.url }), ...(record.updateOptions === undefined ? {} : { updateOptions: record.updateOptions }) }))
+        .map(({ kind, name, url, installVersion, updateOptions }) => ({ kind, name, url, installVersion, updateOptions }))
       if (queued.length === 0) localStorage.removeItem('dshm-queue-v1')
       else localStorage.setItem('dshm-queue-v1', JSON.stringify(queued))
     } catch { /* storage unavailable */ }
@@ -716,6 +721,7 @@ const t = props.t
       hostVersion: string | null
       /** The npm package the search runs on; null when the entry has no npm name. */
       npmName: string | null
+      installVersion?: string
       /** Kept for the install path: the card this refusal came from. */
       plugin: RegistryPlugin | null
     } | null
@@ -815,7 +821,7 @@ const t = props.t
    * approve-and-retry (#6; updates in #69). Exactly one of `plugin`
    * (retry installs it) / `updateName` (retry re-runs the update) is set.
    */
-  const [buildsSkipped, setBuildsSkipped] = useState<{ plugin?: RegistryPlugin; updateName?: string; names: string[]; updateOptions?: OperationRecord['updateOptions'] } | null>(null)
+  const [buildsSkipped, setBuildsSkipped] = useState<{ plugin?: RegistryPlugin; installVersion?: string; updateName?: string; names: string[]; updateOptions?: OperationRecord['updateOptions'] } | null>(null)
   const [updatingAll, setUpdatingAll] = useState(false)
   const [updatedNames, setUpdatedNames] = useState<string[]>([])
   // #558: session-tracked updates the host actually parked behind a restart.

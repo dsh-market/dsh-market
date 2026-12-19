@@ -437,6 +437,49 @@ describe('an update that drops rows it never targeted (#1384)', () => {
     expect(screen.queryByText(new RegExp(en.updateFail))).toBeNull()
   })
 
+  it('keeps GitHub-only installs on their original source (#1404)', async () => {
+    stubFetch()
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByText('dsh-notify'))
+    await screen.findByRole('button', { name: en.confirmInstall })
+    expect(screen.queryByRole('button', { name: 'Choose version' })).toBeNull()
+    expect(screen.queryByLabelText(en.installVersion)).toBeNull()
+  })
+
+  it.each(['next', '1.2.3-rc.1', ''])('installs the requested npm version %s only for this dialog (#1404)', async version => {
+    stubFetch({ '/dsh-market/install': { ok: true, hot: true } })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByText('dsh-loop'))
+    const fold = await screen.findByRole('button', { name: 'Choose version' })
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByLabelText(en.installVersion)).toBeNull()
+    fireEvent.click(fold)
+    const field = screen.getByLabelText(en.installVersion)
+    fireEvent.change(field, { target: { value: 'beta' } })
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
+    fireEvent.click(await screen.findByText('dsh-loop'))
+    const reopened = await screen.findByRole('button', { name: 'Choose version' })
+    expect(reopened.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(reopened)
+    const fresh = screen.getByLabelText(en.installVersion)
+    expect((fresh as HTMLInputElement).value).toBe('')
+    fireEvent.change(fresh, { target: { value: ' ' + version + ' ' } })
+    fireEvent.click(reopened)
+    expect(reopened.getAttribute('aria-expanded')).toBe('false')
+    if (version) {
+      expect(reopened.textContent).toContain(version)
+      expect(screen.queryByText(en.cmdDetails)).toBeNull()
+      fireEvent.click(reopened)
+      expect((screen.getByLabelText(en.installVersion) as HTMLInputElement).value.trim()).toBe(version)
+      fireEvent.click(reopened)
+    }
+    fireEvent.click(screen.getByRole('button', { name: en.confirmInstall }))
+    const body = fetchCalls.find(call => call.path === '/dsh-market/install')?.body
+    expect(body).toMatchObject({ url: REGISTRY.plugins[0]!.url })
+    if (version) expect(body).toHaveProperty('version', version)
+    else expect(body).not.toHaveProperty('version')
+  })
+
   it('names bystanders dropped during a successful install (#1384)', async () => {
     stubFetch({
       '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-manual': '0.21.1' }, live: [] },
@@ -2964,7 +3007,9 @@ describe('MarketSection (jsdom)', () => {
     expect(marks.every(el => el.tabIndex === 0)).toBe(true)
 
     expect(document.getElementsByClassName(css.confirmFold).length).toBe(1)
-    expect(body.getElementsByClassName(css.confirmPanel).length).toBe(2)
+    const panels = body.getElementsByClassName(css.confirmPanel)
+    expect(panels.length).toBe(3)
+    expect(within(panels[1] as HTMLElement).getByRole('button', { name: en.chooseVersion }).getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText(en.installCaution)).toBeNull()
     expect(screen.getAllByText('Tools').length).toBeGreaterThanOrEqual(1)
   })
@@ -5349,7 +5394,7 @@ describe('MarketSection (jsdom)', () => {
     expect(statusCalls()).toBe(atRest)
   })
 
-  it('keeps a queued install across remounts via localStorage', async () => {
+  it('keeps a queued install across remounts via localStorage (#1404)', async () => {
     stubFetch({
       '/dsh-market/install': {
         ok: false,
@@ -5362,8 +5407,9 @@ describe('MarketSection (jsdom)', () => {
     localStorage.clear()
     const first = render(<MarketSection {...props()} />)
     await screen.findByText('dsh-loop')
-    const installButtons = screen.getAllByRole('button', { name: en.install })
-    fireEvent.click(installButtons[0]!)
+    fireEvent.click(screen.getByText('dsh-loop'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose version' }))
+    fireEvent.change(screen.getByLabelText(en.installVersion), { target: { value: 'next' } })
     fireEvent.click(await screen.findByRole('button', { name: en.confirmInstall }))
     await waitFor(() => {
       const panel = document.querySelector('[class*="opPanel"]')
@@ -5373,13 +5419,13 @@ describe('MarketSection (jsdom)', () => {
     // restore opens the panel itself, so wait for the queued row.
     first.unmount()
     render(<MarketSection {...props()} />)
-    await screen.findByText('dsh-loop')
+    await screen.findAllByText('dsh-loop')
     await waitFor(() => {
       const panel = document.querySelector('[class*="opPanel"]')
       expect(panel, 'the Tasks panel did not open').toBeTruthy()
       expect(panel!.textContent).toContain(en.opQueued)
     })
-    expect(JSON.parse(localStorage.getItem('dshm-queue-v1') ?? '[]')).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('dshm-queue-v1') ?? '[]')).toMatchObject([{ installVersion: 'next' }])
   })
 
   describe('finished operations across a reload', () => {
