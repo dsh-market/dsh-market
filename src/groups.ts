@@ -10,7 +10,7 @@
  * each mutation and applies the live toggles for the batch action.
  */
 
-export type GroupAction = 'create' | 'rename' | 'delete' | 'set-members' | 'toggle'
+export type GroupAction = 'create' | 'rename' | 'delete' | 'move' | 'set-members' | 'toggle'
 
 /** The slices of market state group CRUD touches (routes.ts owns the rest). */
 export interface GroupState {
@@ -73,6 +73,24 @@ export function deleteGroup(state: GroupState, name: unknown): GroupMutationResu
   // response serializes that same array — replacing it here would orphan it.
   const index = state.groupOrder.indexOf(name)
   if (index !== -1) state.groupOrder.splice(index, 1)
+  return { ok: true }
+}
+
+/** Swap neighbours in the live order without accepting a stale client-side list. */
+export function moveGroup(state: GroupState, name: unknown, direction: unknown): GroupMutationResult {
+  const { groupOrder } = state
+  const index = typeof name === 'string' ? groupOrder.indexOf(name) : -1
+  if (index < 0) return { ok: false, error: 'group not found / 分组不存在' }
+  if (direction !== 'up' && direction !== 'down') {
+    return { ok: false, error: 'invalid move direction / 移动方向无效' }
+  }
+  const target = index + (direction === 'up' ? -1 : 1)
+  if (target < 0 || target >= groupOrder.length) {
+    return { ok: false, error: 'cannot move beyond group list / 无法移出分组列表' }
+  }
+  const current = groupOrder[index]
+  groupOrder[index] = groupOrder[target]
+  groupOrder[target] = current
   return { ok: true }
 }
 

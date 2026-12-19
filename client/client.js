@@ -1033,6 +1033,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			groupOrganizeHint: "把未分组插件按目录分类归组，同名分组会并入",
 			groupOrganizeEmpty: "没有可整理的插件",
 			groupNamePh: "分组名称",
+			groupMoveUp: "上移",
+			groupMoveDown: "下移",
 			groupRename: "重命名",
 			groupDelete: "删除分组",
 			groupConfirmDelete: "删除分组？",
@@ -2091,6 +2093,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			groupOrganizeHint: "Group ungrouped plugins by catalog category. Groups with the same name are merged.",
 			groupOrganizeEmpty: "Nothing to organize",
 			groupNamePh: "Group name",
+			groupMoveUp: "Move up",
+			groupMoveDown: "Move down",
 			groupRename: "Rename",
 			groupDelete: "Delete group",
 			groupConfirmDelete: "Delete group?",
@@ -3148,6 +3152,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			groupOrganizeHint: "未グループのプラグインをカタログのカテゴリ別にまとめます。同じ名前のグループがあれば統合します。",
 			groupOrganizeEmpty: "整理できるプラグインはありません",
 			groupNamePh: "グループ名",
+			groupMoveUp: "上へ移動",
+			groupMoveDown: "下へ移動",
 			groupRename: "名前を変更",
 			groupDelete: "グループを削除",
 			groupConfirmDelete: "グループを削除しますか？",
@@ -23159,7 +23165,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* The Installed tab: list and groups views, update/notes rows, install-task rows and per-plugin menus.
 		*/
 		function InstalledTab({ c }) {
-			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
+			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupAction, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.installedTopRow,
@@ -23346,7 +23352,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 												onClose: () => setGroupMenuFor(null),
 												onSelect: (id) => {
 													setGroupMenuFor(null);
-													if (id === "rename") {
+													if (id === "up" || id === "down") doGroupAction({
+														action: "move",
+														name: gid,
+														direction: id
+													});
+													else if (id === "rename") {
 														setAddPanel(null);
 														setDeletingGroup(null);
 														setRenamingGroup(gid);
@@ -23366,13 +23377,24 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 													onClick: () => setGroupMenuFor((open) => open === gid ? null : gid),
 													children: "···"
 												}),
-												items: [{
-													id: "rename",
-													label: t("groupRename")
-												}, {
-													id: "delete",
-													label: t("groupDelete")
-												}]
+												items: [
+													...groupQuery === "" && gid !== groupOrder[0] ? [{
+														id: "up",
+														label: t("groupMoveUp")
+													}] : [],
+													...groupQuery === "" && gid !== groupOrder.at(-1) ? [{
+														id: "down",
+														label: t("groupMoveDown")
+													}] : [],
+													{
+														id: "rename",
+														label: t("groupRename")
+													},
+													{
+														id: "delete",
+														label: t("groupDelete")
+													}
+												]
 											})
 										]
 									})
