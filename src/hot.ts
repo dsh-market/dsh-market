@@ -395,6 +395,11 @@ function stateFile(profileDir: string): string {
   return join(profileDir, HOT_DIR, 'state.json')
 }
 
+/** Absolute path to the profile's persisted market state file. */
+export function marketStatePath(profileDir: string): string {
+  return stateFile(profileDir)
+}
+
 /** Persisted market state: the generic disable list plus custom groups. */
 export interface MarketState {
   /** Plugins the user switched off; replayed at every boot. */

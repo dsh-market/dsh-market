@@ -8,6 +8,8 @@ import { mountMarketRoutes, type MarketHost } from '../src/routes.ts'
 import { readMarketState, writeMarketState } from '../src/hot.ts'
 import { createProfileSnapshot } from '../src/snapshot.ts'
 import { setRequestGateSource } from '../src/http.ts'
+import * as patch from '../src/patch.ts'
+import * as profileModule from '../src/profile.ts'
 import * as registry from '../src/registry.ts'
 import * as updates from '../src/updates.ts'
 import { UPDATE_CHECK_INTERVAL_HOURS } from '../src/update-notification-settings.ts'
@@ -286,5 +288,98 @@ describe('update notification HTTP routes', () => {
     const stale = await hit('POST', PATH, { check: true })
     expect(stale.json.stale).toBe(true)
     expect(stale.json.updates.widget?.sourceMigration).toEqual(migration)
+  })
+
+  it('reuses one local snapshot across unchanged GET polls and single-passes manifests on changes (#1463)', async () => {
+    const deps: Record<string, string> = {}
+    const bundles: string[] = []
+    for (let i = 0; i < 39; i += 1) {
+      const name = `plugin-${i}`
+      deps[name] = '^1.0.0'
+      bundles.push(name)
+      mkdirSync(join(dir, 'node_modules', name), { recursive: true })
+      writeFileSync(join(dir, 'node_modules', name, 'package.json'), JSON.stringify({
+        name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } },
+      }))
+      writeFileSync(join(dir, 'node_modules', name, 'cordis.patch.yml'), `- insert:\n    - id: ${name}\n      name: ${name}\n`)
+    }
+    profile(deps, bundles)
+    const manifestReads = vi.spyOn(profileModule, 'readInstalledManifest')
+    const bundlePatchReads = vi.spyOn(profileModule, 'bundlePatchInsertedIds')
+    const optOutReads = vi.spyOn(profileModule, 'bundleOptOutRowIds')
+    const patchFlagsCalls = vi.spyOn(patch, 'packagePatchFlags')
+
+    // Cold GET after profile change: reads each installed manifest once, and
+    // skips bundle patch scans when user patch has no disables or forces.
+    const first = await hit('GET')
+    expect(first.status).toBe(200)
+    expect(manifestReads).toHaveBeenCalledTimes(39)
+    expect(bundlePatchReads).not.toHaveBeenCalled()
+    expect(optOutReads).not.toHaveBeenCalled()
+    expect(patchFlagsCalls).toHaveBeenCalledTimes(1)
+
+    // Consecutive unchanged GETs reuse the cached snapshot with zero disk reads.
+    manifestReads.mockClear()
+    bundlePatchReads.mockClear()
+    optOutReads.mockClear()
+    patchFlagsCalls.mockClear()
+    const second = await hit('GET')
+    const third = await hit('GET')
+    expect(second.status).toBe(200)
+    expect(third.status).toBe(200)
+    expect(second.json).toEqual(first.json)
+    expect(manifestReads).not.toHaveBeenCalled()
+    expect(bundlePatchReads).not.toHaveBeenCalled()
+    expect(optOutReads).not.toHaveBeenCalled()
+    expect(patchFlagsCalls).not.toHaveBeenCalled()
+
+    // Editing cordis.patch.yml immediately invalidates the cache, and only the
+    // matching package checks bundleOptOutRowIds.
+    writeFileSync(join(dir, 'cordis.patch.yml'), '- id: plugin-0\n  disabled: true\n')
+    const disabled = await hit('GET')
+    expect(disabled.json.disabled).toContain('plugin-0')
+    expect(manifestReads).toHaveBeenCalledTimes(39)
+    expect(optOutReads).toHaveBeenCalledTimes(1)
+
+    // Subsequent unchanged poll after the disable is cached again.
+    manifestReads.mockClear()
+    bundlePatchReads.mockClear()
+    optOutReads.mockClear()
+    expect((await hit('GET')).json.disabled).toContain('plugin-0')
+    expect(manifestReads).not.toHaveBeenCalled()
+    expect(bundlePatchReads).not.toHaveBeenCalled()
+    expect(optOutReads).not.toHaveBeenCalled()
+
+    // Market state updates (exemptions / blocked) invalidate immediately too.
+    writeMarketState(dir, { disabled: new Set(), groups: {}, groupOrder: [], updateExempt: ['plugin-1'], blocked: ['plugin-2'] })
+    const updatedState = await hit('GET')
+    expect(updatedState.json.updateExempt).toEqual(['plugin-1'])
+    expect(updatedState.json.blocked).toEqual(['plugin-2'])
+  })
+
+  it('invalidates cached notification state when a linked package changes its git remote (#1463)', async () => {
+    const localSrc = join(dir, 'local-plugin')
+    mkdirSync(join(localSrc, '.git'), { recursive: true })
+    writeFileSync(join(localSrc, 'package.json'), JSON.stringify({ name: 'local-plugin', version: '1.0.0' }))
+    writeFileSync(join(localSrc, '.git', 'config'), '[remote "origin"]\n  url = https://github.com/owner/local-plugin.git\n')
+    mkdirSync(join(dir, 'node_modules/local-plugin'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules/local-plugin/package.json'), JSON.stringify({ name: 'local-plugin', version: '1.0.0' }))
+    profile({ 'local-plugin': 'file:./local-plugin' })
+    vi.mocked(registry.loadRegistry).mockResolvedValue({ updated: '', count: 1, categories: {}, plugins: [{
+      name: 'local-plugin', npm: 'published-local', owner: 'owner', url: 'https://github.com/owner/local-plugin',
+      category: 'other', description: { en: 'local' }, install: '', added: '',
+    }] })
+    const checked = await hit('POST', PATH, { check: true })
+    expect(checked.json.updates['local-plugin']).toMatchObject({ latest: '2.0.0', updateAvailable: true })
+    writeMarketState(dir, { disabled: new Set(), groups: {}, groupOrder: [], blocked: ['published-local'] })
+    const before = await hit('GET')
+    expect(before.json.blocked).toContain('local-plugin')
+    expect(before.json.stale).toBe(false)
+    // Changing .git/config changes the remote origin without touching package.json.
+    writeFileSync(join(localSrc, '.git', 'config'), '[remote "origin"]\n  url = https://github.com/other/local-plugin-fork.git\n')
+    const after = await hit('GET')
+    expect(after.json.blocked).not.toContain('local-plugin')
+    expect(after.json.updates).toEqual({})
+    expect(after.json.stale).toBe(true)
   })
 })

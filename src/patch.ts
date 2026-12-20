@@ -609,8 +609,12 @@ export function packagePatchFlags(
 ): { disabled: string[]; forced: string[] } {
   const disabled: string[] = []
   const forced: string[] = []
+  if (state.disables.length === 0 && state.forced.length === 0) return { disabled, forced }
+  const disabledIds = new Set(state.disables)
+  const forcedIds = new Set(state.forced)
   for (const name of names) {
     const rows = rowIdsForPackage(host, profileDirectory, name)
+    if (!rows.some(id => disabledIds.has(id) || forcedIds.has(id))) continue
     // Rows the package's own layer already ships off say nothing about what
     // the user decided (#876): `dsh-mnemon` ships four strategy rows as
     // opt-in, its user patch layer repeats one of them, and the package was
@@ -628,8 +632,8 @@ export function packagePatchFlags(
     // it out of 「全部更新」.
     // Rows that name another module do not count either way (#1113).
     const decidedRows = rows.filter(id => decidedByUser(id) && applies(id))
-    if (decidedRows.length > 0 && decidedRows.every(id => state.disables.includes(id))) disabled.push(name)
-    if (rows.some(id => decidedByUser(id) && applies(id) && state.forced.includes(id))) forced.push(name)
+    if (decidedRows.length > 0 && decidedRows.every(id => disabledIds.has(id))) disabled.push(name)
+    if (rows.some(id => decidedByUser(id) && applies(id) && forcedIds.has(id))) forced.push(name)
   }
   return { disabled, forced }
 }

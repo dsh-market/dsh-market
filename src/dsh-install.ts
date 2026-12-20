@@ -214,6 +214,11 @@ export function setLauncherInstallAnchorSource(source: () => string | null): () 
   return previous
 }
 
+/** The install anchor currently published by the launcher, or null. */
+export function currentLauncherInstallAnchor(): string | null {
+  return launcherInstallAnchorSource()
+}
+
 /**
  * Host info read from the anchor a launcher published.
  *
