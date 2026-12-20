@@ -1087,6 +1087,17 @@ describe('config namespaces a client asks for (#810)', () => {
       .toEqual(['a-b'])
   })
 
+  it('ignores commented examples and assignments without hiding live lookups (#1464)', () => {
+    expect(configFormNamespaces('// ctx.configForms.get("session-guard")')).toEqual([])
+    expect(configFormNamespaces([
+      '/* ctx.configForms.get("example")',
+      '   const key = "stale" */',
+      'const key = "windows-parallel"; // key = "ignored"',
+      'const url = "https://example.test"; ctx.configForms.get(key)',
+      "const marker = '/*'; ctx.configForms.get('windows-parallel-skill')",
+    ].join('\n'))).toEqual(['windows-parallel', 'windows-parallel-skill'])
+  })
+
   it('drops a name assigned twice rather than guessing which value is live', () => {
     // What the name holds at the call site is not decidable from text, and a
     // wrong guess would be reported as a plugin defect.

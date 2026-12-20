@@ -856,6 +856,10 @@ export interface BundleCheck {
 const STRING_ASSIGNMENT = /(?:^|[^\w$.])(?:var|let|const)?\s*([A-Za-z_$][\w$]*)\s*=\s*(['"])([^'"\\\n]*)\2/gu
 const CONFIG_FORMS_GET = /configForms\s*\.\s*get\s*\(\s*(?:([A-Za-z_$][\w$]*)|(['"])([^'"\\\n]*)\2)\s*\)/gu
 
+// Match quoted text and escaped slashes first: a URL or a literal "/*"
+// must not swallow the live code that follows it on a bundled line.
+const QUOTED_OR_COMMENT = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\\\/|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?(?:\*\/|$)/gu
+
 /** A value that is a plain loader entry id: a backslash means it is not one. */
 function plainNamespace(value: string): string | null {
   return value !== '' && value.length <= 200 && !value.includes('\\') && /^[\w@/.:-]+$/u.test(value) ? value : null
@@ -879,14 +883,19 @@ export function configFormNamespaces(source: string): string[] {
   // substring searches IS the whole cost (0.23ms measured), and only a client
   // that actually asks for a config pays for a scan.
   if (!source.includes('configForms') || !source.includes('configForms.get')) return []
+  // Comments can both invent a lookup and make a real constant look
+  // reassigned (#1464). Keep a separator so adjacent tokens stay apart.
+  const code = source.includes('//') || source.includes('/*')
+    ? source.replace(QUOTED_OR_COMMENT, token => token.startsWith('/') ? ' ' : token)
+    : source
   const constants = new Map<string, string | null>()
-  for (const match of source.matchAll(STRING_ASSIGNMENT)) {
+  for (const match of code.matchAll(STRING_ASSIGNMENT)) {
     const name = match[1]!
     const value = plainNamespace(match[3]!)
     constants.set(name, constants.has(name) || value === null ? null : value)
   }
   const namespaces = new Set<string>()
-  for (const match of source.matchAll(CONFIG_FORMS_GET)) {
+  for (const match of code.matchAll(CONFIG_FORMS_GET)) {
     // A namespace is a loader entry id: no escapes, no whitespace runs, no
     // arbitrary length. Anything else is not this pattern and stays out.
     const value = plainNamespace(match[3] ?? '') ?? constants.get(match[1]!) ?? null
