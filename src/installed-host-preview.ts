@@ -74,7 +74,7 @@ export async function previewInstalledAgainstHost(
   const installed = readInstalled(profile, profileDir)
   const names = Object.keys(installed).filter(name => !SELF_NAMES.has(name))
   const registryNames = names.filter(name => isRegistryRangeSpec(installed[name] ?? ''))
-  const registry = registryFor(DSH_PACKAGE, routesFor(activeRegion()).npmRegistry)
+  const registry = routesFor(activeRegion()).npmRegistry
   const latestByName = manifests === undefined || registryNames.length === 0
     ? {}
     : await manifests.lookup(registryNames, registry, { record: false })

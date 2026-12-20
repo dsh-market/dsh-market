@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DiscoveryManifestIndex, deriveHostCompatibility, type NpmManifestFacts } from '../src/discovery-compatibility.ts'
 import { pluginUpdatePreview, previewInstalledAgainstHost } from '../src/installed-host-preview.ts'
+import { setNpmrcHome, setNpmrcProfileDir } from '../src/npmrc.ts'
+import { activeRegion, routesFor } from '../src/regions.ts'
 
 const hostPackages = new Set(['@deepseek-ai/dsh', '@deepseek-ai/dsh-tools'])
 
@@ -63,6 +65,9 @@ describe('installed host preview sources (#1451)', () => {
   const dirs: string[] = []
   afterEach(() => {
     delete process.env.DSH_HOME
+    setNpmrcHome(null)
+    setNpmrcProfileDir(null)
+    vi.unstubAllEnvs()
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
@@ -122,5 +127,80 @@ describe('installed host preview sources (#1451)', () => {
     expect(preview.plugins['dsh-link']).toMatchObject({ updateChecked: false, updateVersion: null })
     expect(preview.plugins['dsh-npm']).toMatchObject({ updateChecked: true, updateVersion: '2.0.0' })
     await index.dispose()
+  })
+
+  it('does not treat a @deepseek-ai scope registry as the fallback for community plugins', async () => {
+    const dir = profileWith(
+      { 'dsh-npm': '1.0.0' },
+      { 'dsh-npm': { name: 'dsh-npm', version: '1.0.0', engines: { dsh: '<0.3.0' } } },
+    )
+    const home = join(dir, '..', '..')
+    mkdirSync(join(home, 'npm-home'), { recursive: true })
+    writeFileSync(join(dir, '.npmrc'), '@deepseek-ai:registry=https://dsh.example\n')
+    vi.stubEnv('npm_config_userconfig', '')
+    vi.stubEnv('NPM_CONFIG_USERCONFIG', '')
+    setNpmrcHome(join(home, 'npm-home'))
+    setNpmrcProfileDir(dir)
+    const asked: string[] = []
+    const index = new DiscoveryManifestIndex(join(dir, 'discovery.json'), {
+      fetcher: async (url: string) => {
+        asked.push(url)
+        return Response.json({
+          name: 'dsh-npm',
+          version: '2.0.0',
+          engines: { dsh: '>=0.3.0' },
+        })
+      },
+    })
+    try {
+      await previewInstalledAgainstHost('web', dir, '0.3.0-rc.4', index)
+      const regionRegistry = routesFor(activeRegion()).npmRegistry
+      expect(asked.length).toBeGreaterThan(0)
+      expect(asked.every(url => url.startsWith(`${regionRegistry}/`))).toBe(true)
+      expect(asked.some(url => url.includes('dsh.example'))).toBe(false)
+    } finally {
+      await index.dispose()
+    }
+  })
+
+  it('still asks a scoped community plugin at its own registry', async () => {
+    const dir = profileWith(
+      { '@acme/plugin': '1.0.0', 'dsh-npm': '1.0.0' },
+      {
+        '@acme/plugin': { name: '@acme/plugin', version: '1.0.0', engines: { dsh: '<0.3.0' } },
+        'dsh-npm': { name: 'dsh-npm', version: '1.0.0', engines: { dsh: '<0.3.0' } },
+      },
+    )
+    const home = join(dir, '..', '..')
+    mkdirSync(join(home, 'npm-home'), { recursive: true })
+    writeFileSync(join(dir, '.npmrc'), [
+      '@deepseek-ai:registry=https://dsh.example',
+      '@acme:registry=https://acme.example',
+    ].join('\n'))
+    vi.stubEnv('npm_config_userconfig', '')
+    vi.stubEnv('NPM_CONFIG_USERCONFIG', '')
+    setNpmrcHome(join(home, 'npm-home'))
+    setNpmrcProfileDir(dir)
+    const asked: string[] = []
+    const index = new DiscoveryManifestIndex(join(dir, 'discovery.json'), {
+      fetcher: async (url: string) => {
+        asked.push(url)
+        const name = url.includes(encodeURIComponent('@acme/plugin')) ? '@acme/plugin' : 'dsh-npm'
+        return Response.json({
+          name,
+          version: '2.0.0',
+          engines: { dsh: '>=0.3.0' },
+        })
+      },
+    })
+    try {
+      await previewInstalledAgainstHost('web', dir, '0.3.0-rc.4', index)
+      const regionRegistry = routesFor(activeRegion()).npmRegistry
+      expect(asked.some(url => url.startsWith('https://acme.example/') && url.includes(encodeURIComponent('@acme/plugin')))).toBe(true)
+      expect(asked.some(url => url.startsWith(`${regionRegistry}/`) && url.includes('dsh-npm'))).toBe(true)
+      expect(asked.some(url => url.includes('dsh.example'))).toBe(false)
+    } finally {
+      await index.dispose()
+    }
   })
 })
