@@ -10450,7 +10450,7 @@ export function mountMarketRoutes(
             // SAME package/source (not a repo-only alias of a different entry)
             // and is not yet active (bundle layer or live mount) may be retried.
             const installedNow = readInstalled(config.profile, activeProfileDir)
-            const aliasOf = findInstalledAlias(entry, installedNow)
+            const aliasOf = findInstalledAlias(entry, installedNow, registry.plugins)
             // When the duplicate guard allows a retry of a leftover dep, that
             // name must be treated as "newly added" by the post-install
             // validation and hot-mount below (it IS in package.json from the

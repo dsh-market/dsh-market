@@ -12098,6 +12098,25 @@ describe('card thumbnail + lightbox (curated screenshots only)', () => {
     expect(dialog.getByText('Tools')).toBeTruthy()
   })
 
+  it('offers the verified archive in the Desktop Add plugin field instead of a terminal command', async () => {
+    const registry = registryWithShots()
+    const tarball = 'https://github.com/alice/dsh-loop/releases/download/v1.0.0/plugin.tgz'
+    Object.assign(registry.plugins[0], { npm: null, tarball, url: 'https://github.com/alice/dsh-loop/tree/main/plugins/dsh' })
+    stubFetch({
+      '/dsh-market/registry': { source: 'live', registry },
+      '/dsh-market/installed': { profile: 'desktop', installed: {}, live: [] },
+    })
+    render(<MarketSection {...props()} />)
+    const card = (await screen.findByText('dsh-loop')).closest('[class*="card"]') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: en.install }))
+    fireEvent.click(await screen.findByText(en.desktopSource))
+    expect(screen.getByText(en.desktopSourceHint)).toBeTruthy()
+    expect(screen.getByText(tarball)).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.desktopSourceCopy })).toBeTruthy()
+    expect(screen.queryByText(en.cmdDesktopUnavailable)).toBeNull()
+    expect(screen.queryByText(registry.plugins[0].install)).toBeNull()
+  })
+
   it('lets the "Install command" row expand by clicking its title text, not only its icon (expandOnRowClick)', async () => {
     const registry = registryWithShots()
     const installCmd = registry.plugins[0].install as string

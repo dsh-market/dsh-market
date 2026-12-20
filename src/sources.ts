@@ -560,6 +560,23 @@ export function catalogReleaseSourceOf(
   } catch { return null }
 }
 
+type ReleaseEntry = { url: string; npm?: unknown; tarball?: unknown }
+
+/**
+ * An exact, repo-bound release pin proves installation, never eligibility for
+ * updates. A floating asset can claim the same archive, so count both kinds
+ * together. null means ambiguous (do not guess by name), undefined no match.
+ */
+export function installedReleaseEntry<T extends ReleaseEntry>(plugins: readonly T[], spec: string): T | null | undefined {
+  if (!spec.startsWith('https://github.com/') || !spec.includes('/releases/')) return undefined
+  const pinned = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/releases\/download\/[\w-][\w.-]*\/[\w.-]+\.(?:tgz|tar\.gz)$/.test(spec)
+  const matches = plugins.filter(plugin => typeof plugin.tarball === 'string' && (
+    (pinned && plugin.tarball === spec && (plugin.npm === null || plugin.npm === undefined) && installTargetFor(plugin) === spec)
+    || catalogReleaseSourceOf(spec, plugin) !== null
+  ))
+  return matches.length > 1 ? null : matches[0]
+}
+
 function githubSourceTarget(source: { repo: string; subpath: string | null }): string {
   return source.subpath !== null
     ? `github:${source.repo}#path:/${source.subpath}`
@@ -998,8 +1015,9 @@ export function restoreBlockedByWorkspace(target: string, workspaceDeps: readonl
  * into, but two different subpackages of one repo never cross-match.
  */
 export function findInstalledAlias(
-  entry: { name: string; npm?: unknown; url: string },
+  entry: ReleaseEntry & { name: string },
   installed: Record<string, string>,
+  plugins?: readonly ReleaseEntry[],
 ): string | null {
   const source = parseSourceUrl(entry.url)
   const entryRepoId = source === null
@@ -1011,6 +1029,12 @@ export function findInstalledAlias(
   if (typeof entry.npm === 'string' && entry.npm !== '') ids.add(entry.npm.toLowerCase())
   if (entryRepoId !== null) ids.add(entryRepoId)
   for (const [name, spec] of Object.entries(installed)) {
+    const archive = plugins && installedReleaseEntry(plugins, spec)
+    if (archive === null) continue
+    if (archive?.tarball === spec) {
+      if (archive.url === entry.url && entry.tarball === spec) return name
+      continue
+    }
     const dep = new Set<string>([name.toLowerCase()])
     const scoped = /^@([^/]+)\/(.+)$/.exec(name)
     if (scoped !== null) dep.add(`${scoped[1]}/${scoped[2]}`.toLowerCase())

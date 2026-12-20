@@ -8318,6 +8318,21 @@ describe('uninstall flow', () => {
 })
 
 describe('duplicate alias guard (#27)', () => {
+  it('refuses a second add of a pinned archive installed under its manifest name', async () => {
+    const url = 'https://github.com/o/collection/tree/main/plugins/dsh'
+    const tarball = 'https://github.com/o/collection/releases/download/dsh-v1.0.2/dsh-tool-1.0.2.tgz'
+    registryModule.loadRegistry.mockResolvedValueOnce({ ...REGISTRY, plugins: [{
+      ...REGISTRY.plugins[0]!, name: 'collection#dsh', npm: null, url, tarball,
+    }] })
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      dependencies: { 'dsh-tool': tarball }, dsh: { profile: { bundles: ['dsh-tool'] } },
+    }))
+    const dup = await bed.dispatch('POST', '/dsh-market/install', { url })
+    expect(dup.status).toBe(400)
+    expect(String(dup.json.error)).toContain('already installed as "dsh-tool"')
+    expect(installedSpec('dsh-tool')).toBe(tarball)
+  })
+
   it('refuses installing the same repo again under another catalog name', async () => {
     fake.npm['dsh-share'] = { latest: '0.2.0', versions: { '0.2.0': { manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] } } }
     expect((await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })).status).toBe(200)

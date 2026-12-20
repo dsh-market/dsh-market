@@ -786,6 +786,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installVersion: "版本号或标签",
 			installVersionHint: "留空使用默认版本，或输入 next、beta、1.2.3",
 			cmdDetails: "安装命令",
+			desktopSource: "安装来源",
+			desktopSourceCopy: "复制安装来源",
+			desktopSourceHint: "粘贴到「添加插件」的包名框中。请勿在终端运行。",
 			cmdCopy: "复制安装命令",
 			cmdDesktopUnavailable: "桌面端的插件由应用自己安装（用上面的「安装」按钮）；`dsh plugin` 不接受桌面端这个 profile。",
 			cmdCopied: "已复制",
@@ -1850,6 +1853,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installVersion: "Version or tag",
 			installVersionHint: "Default, or enter next, beta, or 1.2.3",
 			cmdDetails: "Install command",
+			desktopSource: "Install source",
+			desktopSourceCopy: "Copy install source",
+			desktopSourceHint: "Paste into the package name field in Add plugin. Do not run this in a terminal.",
 			cmdCopy: "Copy install command",
 			cmdDesktopUnavailable: "The desktop app installs plugins itself — use the Install button above; `dsh plugin` refuses this profile.",
 			cmdCopied: "Copied",
@@ -2914,6 +2920,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installVersion: "バージョンまたはタグ",
 			installVersionHint: "空欄で既定値。例：next、beta、1.2.3",
 			cmdDetails: "インストールコマンド",
+			desktopSource: "インストール元",
+			desktopSourceCopy: "インストール元をコピー",
+			desktopSourceHint: "「プラグインを追加」のパッケージ名欄に貼り付けてください。ターミナルでは実行しないでください。",
 			cmdCopy: "インストールコマンドをコピー",
 			cmdDesktopUnavailable: "デスクトップアプリはプラグインを自分でインストールします（上の「インストール」ボタンを使ってください）。`dsh plugin` はデスクトップアプリのこの profile を受け付けません。",
 			cmdCopied: "コピーしました",
@@ -3976,6 +3985,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installVersion: "Версия или тег",
 			installVersionHint: "По умолчанию или введите next, beta, 1.2.3",
 			cmdDetails: "Команда установки",
+			desktopSource: "Источник установки",
+			desktopSourceCopy: "Скопировать источник установки",
+			desktopSourceHint: "Вставьте в поле имени пакета в окне «Добавить плагин». Не запускайте в терминале.",
 			cmdCopy: "Скопировать команду установки",
 			cmdDesktopUnavailable: "Десктопное приложение само устанавливает плагины (кнопкой «Установить» выше); для профиля десктопа `dsh plugin` не работает.",
 			cmdCopied: "Скопировано",
@@ -5059,6 +5071,17 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				return null;
 			}
 		}
+		/**
+		* An exact, repo-bound release pin proves installation, never eligibility for
+		* updates. A floating asset can claim the same archive, so count both kinds
+		* together. null means ambiguous (do not guess by name), undefined no match.
+		*/
+		function installedReleaseEntry(plugins, spec) {
+			if (!spec.startsWith("https://github.com/") || !spec.includes("/releases/")) return void 0;
+			const pinned = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/releases\/download\/[\w-][\w.-]*\/[\w.-]+\.(?:tgz|tar\.gz)$/.test(spec);
+			const matches = plugins.filter((plugin) => typeof plugin.tarball === "string" && (pinned && plugin.tarball === spec && (plugin.npm === null || plugin.npm === void 0) && installTargetFor(plugin) === spec || catalogReleaseSourceOf(spec, plugin) !== null));
+			return matches.length > 1 ? null : matches[0];
+		}
 		function githubSourceTarget(source) {
 			return source.subpath !== null ? `github:${source.repo}#path:/${source.subpath}` : `github:${source.repo}`;
 		}
@@ -5322,6 +5345,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				command: command.replace(named[0], `--profile ${wanted}`),
 				unusable: false
 			};
+		}
+		/** A Desktop Add Plugin input, never a shell command. Only public catalog
+		* targets can be copied without losing private registry or offline context. */
+		function desktopInstallSource(plugin, profile) {
+			if (profile?.trim().toLowerCase() !== "desktop" || plugin.source !== void 0) return null;
+			const target = installTargetFor(plugin);
+			if (!target) return null;
+			if (typeof plugin.npm === "string") {
+				const version = plugin.pinned ?? plugin.version;
+				return target === plugin.npm && typeof version === "string" && /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\w-]+(?:\.[\w-]+)*)?$/.test(version) ? target + "@" + version : null;
+			}
+			return target === plugin.tarball && installedReleaseEntry([plugin], target) === plugin ? target : null;
 		}
 		function groupSwitchState(members, disabled) {
 			const list = members ?? [];
@@ -5870,12 +5905,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				bySpec = /* @__PURE__ */ new Map();
 				releaseEntryCache.set(plugins, bySpec);
 			}
-			const cached = bySpec.get(spec);
-			if (cached !== void 0) return cached ?? void 0;
-			const matches = plugins.filter((plugin) => typeof plugin.tarball === "string" && catalogReleaseSourceOf(spec, plugin) !== null);
-			const entry = matches.length === 1 ? matches[0] : void 0;
-			bySpec.set(spec, entry ?? null);
-			return entry;
+			if (!bySpec.has(spec)) bySpec.set(spec, installedReleaseEntry(plugins, spec));
+			return bySpec.get(spec);
+		}
+		function releaseMatchesSource(plugin, repos) {
+			for (const id of depRepoIds("", repos)) if (!(id.includes("#path:/") ? entryRepoIds(plugin) : entryRoots(plugin)).has(id)) return false;
+			return true;
 		}
 		/** The installed dependency name a registry entry corresponds to, or null. */
 		function matchInstalledName(plugin, installed, repoIdentities = {}, plugins, repoHints = {}) {
@@ -5891,7 +5926,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				}
 				const archive = plugins === void 0 ? void 0 : uniqueReleaseEntry(plugins, specStr);
 				if (archive !== void 0) {
-					if (archive.url === plugin.url && !sameSourceConflict(plugin, specStr, repos)) return name;
+					if (archive?.url === plugin.url && archive.tarball === plugin.tarball && releaseMatchesSource(archive, repos)) return name;
 					continue;
 				}
 				if (depRepoIds(specStr, repos).size === 0 && plugins !== void 0 && looseMatchCount(plugins, name) > 1 && !repoHintMatches(plugin, repoHints[name] ?? [])) continue;
@@ -5907,6 +5942,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		/** The registry entry an installed dependency corresponds to, or undefined. */
 		function entryForDep(plugins, name, spec, repoIdentities = [], repoHints = []) {
+			const archive = uniqueReleaseEntry(plugins, String(spec));
+			if (archive !== void 0) return archive !== null && releaseMatchesSource(archive, repoIdentities) ? archive : void 0;
 			if (depRepoIds(String(spec), repoIdentities).size === 0 && looseMatchCount(plugins, name) > 1) {
 				if (plugins.find((plugin) => repoHintMatches(plugin, repoHints) && looseMatches(plugin, name)) === void 0) return void 0;
 			}
@@ -6536,8 +6573,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/** Catalog row for an installed dependency — strict for local link:/file: specs. */
 		function catalogEntryForInstalled(plugins, name, spec, repoIdentities = [], repoHints = []) {
 			if (/^(?:link|file):/i.test(spec)) return findCatalogEntryForLocal(plugins, name, repoIdentities, repoHints) ?? void 0;
-			const archive = uniqueReleaseEntry(plugins, spec);
-			if (archive !== void 0 && !sameSourceConflict(archive, spec, repoIdentities)) return archive;
 			return entryForDep(plugins, name, spec, repoIdentities, repoHints);
 		}
 		/** The date a row shows, in the reader's own timezone; null when unknown. */
@@ -25679,6 +25714,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const confirmingInstalled = confirming !== null && isInstalled(confirming, catalogInstalled, repoIdentities, data?.plugins, repoHints);
 			const canChooseVersion = !confirmingInstalled && !!confirming?.npm && confirming.source === void 0 && confirming.pinned === void 0;
 			const requestedVersion = canChooseVersion ? installVersion.trim() : "";
+			const desktopSource = confirming && desktopInstallSource(confirming, profileName);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				showTop && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tooltip, {
 					label: t("backTop"),
@@ -25966,10 +26002,24 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									}),
 									requestedVersion === "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmFold, {
 										icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmTerminalIcon, {}),
-										title: t("cmdDetails"),
+										title: t(desktopSource ? "desktopSource" : "cmdDetails"),
 										open: cmdOpen,
 										onToggle: () => setCmdOpen((o) => !o),
 										children: (() => {
+											if (desktopSource) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: Market_module_css_default.confirmFineprint,
+												children: t("desktopSourceHint")
+											}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: Market_module_css_default.confirmCmd,
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+													className: Market_module_css_default.cmd,
+													children: desktopSource
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmCopyButton, {
+													text: desktopSource,
+													label: t("desktopSourceCopy"),
+													copiedLabel: t("cmdCopied")
+												})]
+											})] });
 											const shown = installCommandFor(confirming.install, profileName);
 											if (shown.unusable) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 												className: Market_module_css_default.confirmCmd,

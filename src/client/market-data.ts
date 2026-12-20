@@ -6,7 +6,7 @@
 import type { DiagnosticReportV1 } from '../diagnostics.ts'
 import { findCatalogEntryForLocal } from '../catalog-local-match.ts'
 import { SEARCH_SYNONYM_GROUPS } from '../search-synonyms.ts'
-import { catalogReleaseSourceOf, NPM_NAME_RE, parseSourceUrl } from '../sources.ts'
+import { installedReleaseEntry, installTargetFor, NPM_NAME_RE, parseSourceUrl } from '../sources.ts'
 import { imageAllowed, orgPolicy } from './org-policy.ts'
 import type { StartupRepairSnapshot } from '../startup-repair-report.ts'
 import type { CheckoutRecoveryStatus } from '../pending-checkout-links.ts'
@@ -562,6 +562,22 @@ export function installCommandFor(
   if (wanted.toLowerCase() === 'desktop') return { command: null, unusable: true }
   if (named[1] === wanted) return { command, unusable: false }
   return { command: command.replace(named[0], `--profile ${wanted}`), unusable: false }
+}
+
+/** A Desktop Add Plugin input, never a shell command. Only public catalog
+ * targets can be copied without losing private registry or offline context. */
+export function desktopInstallSource(plugin: RegistryPlugin, profile: string | null): string | null {
+  if (profile?.trim().toLowerCase() !== 'desktop' || plugin.source !== undefined) return null
+  const target = installTargetFor(plugin)
+  if (!target) return null
+  if (typeof plugin.npm === 'string') {
+    const version = plugin.pinned ?? plugin.version
+    const exact = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\w-]+(?:\.[\w-]+)*)?$/
+    return target === plugin.npm && typeof version === 'string' && exact.test(version)
+      ? target + '@' + version : null
+  }
+  // Neither the display name nor the repository root identifies a subpackage.
+  return target === plugin.tarball && installedReleaseEntry([plugin], target) === plugin ? target : null
 }
 
 /** The /dsh-market/installed payload (fields the market UI consumes). */
@@ -1331,22 +1347,27 @@ function looseMatches(plugin: RegistryPlugin, name: string): boolean {
 // A Release URL identifies the repo and asset, but not a monorepo subpath.
 // Discover checks every visible card. Resolve each archive once per catalog,
 // and keep the installed package's source evidence out of this shared cache.
-const releaseEntryCache = new WeakMap<RegistryPlugin[], Map<string, RegistryPlugin | null>>()
+const releaseEntryCache = new WeakMap<RegistryPlugin[], Map<string, RegistryPlugin | null | undefined>>()
 
-function uniqueReleaseEntry(plugins: RegistryPlugin[], spec: string): RegistryPlugin | undefined {
+function uniqueReleaseEntry(plugins: RegistryPlugin[], spec: string): RegistryPlugin | null | undefined {
   if (!spec.startsWith('https://github.com/') || !spec.includes('/releases/')) return undefined
   let bySpec = releaseEntryCache.get(plugins)
   if (bySpec === undefined) {
     bySpec = new Map()
     releaseEntryCache.set(plugins, bySpec)
   }
-  const cached = bySpec.get(spec)
-  if (cached !== undefined) return cached ?? undefined
-  const matches = plugins.filter(plugin =>
-    typeof plugin.tarball === 'string' && catalogReleaseSourceOf(spec, plugin) !== null)
-  const entry = matches.length === 1 ? matches[0] : undefined
-  bySpec.set(spec, entry ?? null)
-  return entry
+  if (!bySpec.has(spec)) bySpec.set(spec, installedReleaseEntry(plugins, spec))
+  return bySpec.get(spec)
+}
+
+// An archive names a repo but not the package directory. If the manifest
+// supplies that directory, never transfer a badge to a sibling package.
+function releaseMatchesSource(plugin: RegistryPlugin, repos: readonly string[]): boolean {
+  for (const id of depRepoIds('', repos)) {
+    const expected = id.includes('#path:/') ? entryRepoIds(plugin) : entryRoots(plugin)
+    if (!expected.has(id)) return false
+  }
+  return true
 }
 
 /** The installed dependency name a registry entry corresponds to, or null. */
@@ -1373,7 +1394,7 @@ export function matchInstalledName(
     }
     const archive = plugins === undefined ? undefined : uniqueReleaseEntry(plugins, specStr)
     if (archive !== undefined) {
-      if (archive.url === plugin.url && !sameSourceConflict(plugin, specStr, repos)) return name
+      if (archive?.url === plugin.url && archive.tarball === plugin.tarball && releaseMatchesSource(archive, repos)) return name
       continue
     }
     if (depRepoIds(specStr, repos).size === 0 && plugins !== undefined && looseMatchCount(plugins, name) > 1
@@ -1400,6 +1421,8 @@ export function entryForDep(
   repoIdentities: readonly string[] = [],
   repoHints: readonly string[] = [],
 ): RegistryPlugin | undefined {
+  const archive = uniqueReleaseEntry(plugins, String(spec))
+  if (archive !== undefined) return archive !== null && releaseMatchesSource(archive, repoIdentities) ? archive : undefined
   if (depRepoIds(String(spec), repoIdentities).size === 0 && looseMatchCount(plugins, name) > 1) {
     const hinted = plugins.find(plugin => repoHintMatches(plugin, repoHints) && looseMatches(plugin, name))
     if (hinted === undefined) return undefined
@@ -2176,8 +2199,6 @@ export function catalogEntryForInstalled(
   if (/^(?:link|file):/i.test(spec)) {
     return findCatalogEntryForLocal(plugins, name, repoIdentities, repoHints) ?? undefined
   }
-  const archive = uniqueReleaseEntry(plugins, spec)
-  if (archive !== undefined && !sameSourceConflict(archive, spec, repoIdentities)) return archive
   return entryForDep(plugins, name, spec, repoIdentities, repoHints)
 }
 

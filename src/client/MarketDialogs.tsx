@@ -7,7 +7,7 @@ import { Button, Input, Modal, Toast, Tooltip } from '@deepseek-ai/dsh-client-ui
 import css from './Market.module.css'
 import { IconCheckOutline16, IconChevronUpOutline14, IconCodeOutline16, IconWarningOutline16 } from './icons.ts'
 import { SearchInput } from './SearchInput.tsx'
-import { installCommandFor, isInstalled, localizeBilingual, looksTerminal, pluginCategories, pluginName } from './market-data.ts'
+import { desktopInstallSource, installCommandFor, isInstalled, localizeBilingual, looksTerminal, pluginCategories, pluginName } from './market-data.ts'
 import { RecoveryPanel } from './RecoveryPanel.tsx'
 import { PinnedNote, SourceTag } from './SourceParts.tsx'
 import { CommentsModal } from './CommentsModal.tsx'
@@ -100,6 +100,7 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
   const canChooseVersion = !confirmingInstalled && !!confirming?.npm
     && confirming.source === undefined && confirming.pinned === undefined
   const requestedVersion = canChooseVersion ? installVersion.trim() : ''
+  const desktopSource = confirming && desktopInstallSource(confirming, profileName)
   return (
     <>
       {showTop && (
@@ -333,11 +334,18 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
           )}
           {requestedVersion === '' && <ConfirmFold
             icon={<ConfirmTerminalIcon />}
-            title={t('cmdDetails')}
+            title={t(desktopSource ? 'desktopSource' : 'cmdDetails')}
             open={cmdOpen}
             onToggle={() => setCmdOpen(o => !o)}
           >
             {(() => {
+              if (desktopSource) return <>
+                <p className={css.confirmFineprint}>{t('desktopSourceHint')}</p>
+                <div className={css.confirmCmd}>
+                  <div className={css.cmd}>{desktopSource}</div>
+                  <ConfirmCopyButton text={desktopSource} label={t('desktopSourceCopy')} copiedLabel={t('cmdCopied')} />
+                </div>
+              </>
               // #872: the catalog's command names the `web` profile, which is
               // a different profile from the one this page is running in —
               // and on a desktop profile the CLI refuses that name outright.

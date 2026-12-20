@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  desktopInstallSource,
   displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
 import { imageAllowed, orgPolicy, setOrgPolicy } from '../src/client/org-policy.ts'
 import type { RegistryPlugin, ScreenshotCandidate, ScreenshotRejection } from '../src/client/market-data.ts'
@@ -1352,7 +1353,63 @@ describe('entryForDep answers a monorepo subpackage with its own row', () => {
   })
 })
 
+describe('Desktop Add plugin sources', () => {
+  const url = 'https://github.com/o/collection/tree/main/plugins/dsh'
+  const tarball = 'https://github.com/o/collection/releases/download/dsh-v1.0.2/dsh-tool-1.0.2.tgz'
+  const row = plugin({ name: 'collection#dsh', url, npm: null, tarball })
+
+  it('uses the verified public package with an exact version, respecting organization pins', () => {
+    const npm = { ...row, npm: '@o/dsh-tool', version: '1.0.2' }
+    expect(desktopInstallSource(npm, 'desktop')).toBe('@o/dsh-tool@1.0.2')
+    expect(desktopInstallSource({ ...npm, pinned: '1.0.1-rc.2' }, 'Desktop')).toBe('@o/dsh-tool@1.0.1-rc.2')
+    for (const version of [null, 'latest', '^1.0.0', '1.0.2 --flag']) {
+      expect(desktopInstallSource({ ...npm, version }, 'desktop')).toBeNull()
+    }
+    expect(desktopInstallSource({ ...npm, source: { id: 'local', label: {} } }, 'desktop')).toBeNull()
+  })
+
+  it('copies only the catalog release, never a guessed name or repository root', () => {
+    expect(desktopInstallSource(row, 'desktop')).toBe(tarball)
+    for (const invalid of [null, tarball + '?extra', tarball.replace('/o/', '/fork/'), url]) {
+      expect(desktopInstallSource({ ...row, tarball: invalid }, 'desktop')).toBeNull()
+    }
+    expect(desktopInstallSource(row, 'web')).toBeNull()
+    expect(desktopInstallSource(row, null)).toBeNull()
+  })
+})
+
 describe('Discover badges for GitHub Release archives', () => {
+  const pinned = 'https://github.com/o/collection/releases/download/dsh-v1.0.2/dsh-tool-1.0.2.tgz'
+  const row = plugin({
+    name: 'collection#dsh', npm: null, url: 'https://github.com/o/collection/tree/main/plugins/dsh', tarball: pinned,
+  })
+  const other = plugin({ name: 'dsh-tool', url: 'https://github.com/o/collection/tree/main/plugins/other' })
+  const dep = { 'dsh-tool': pinned }
+
+  it('uses the exact pinned release before a sibling with the installed package name', () => {
+    const plugins = [other, row]
+    for (const ids of [[], ['o/collection'], ['o/collection', 'o/collection#path:/plugins/dsh']]) {
+      const evidence = { 'dsh-tool': ids }
+      expect(matchInstalledName(row, dep, evidence, plugins)).toBe('dsh-tool')
+      expect(matchInstalledName(other, dep, evidence, plugins)).toBeNull()
+      expect(entryForDep(plugins, 'dsh-tool', pinned, ids)).toBe(row)
+      expect(catalogEntryForInstalled(plugins, 'dsh-tool', pinned, ids)).toBe(row)
+    }
+    for (const ids of [['fork/collection'], ['o/collection', 'o/collection#path:/plugins/other']]) {
+      expect(matchInstalledName(row, dep, { 'dsh-tool': ids }, plugins)).toBeNull()
+      expect(entryForDep(plugins, 'dsh-tool', pinned, ids)).toBeUndefined()
+    }
+  })
+
+  it('does not guess between two owners of a pinned release or claim another tag', () => {
+    const duplicate = { ...other, tarball: pinned }
+    const plugins = [duplicate, row]
+    expect(isInstalled(row, dep, {}, plugins)).toBe(false)
+    expect(isInstalled(duplicate, dep, {}, plugins)).toBe(false)
+    expect(entryForDep(plugins, 'dsh-tool', pinned)).toBeUndefined()
+    expect(isInstalled(row, { 'dsh-tool': pinned.replace('v1.0.2', 'v1.0.3') }, {}, [row])).toBe(false)
+  })
+
   const base = 'https://github.com/Owner/Repo/releases/'
   const host = plugin({
     name: 'WhaleMaid', url: 'https://github.com/Owner/Repo/tree/main/packages/host',

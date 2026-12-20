@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  catalogReleaseSourceOf,
   sourceFallbackFor,
   githubRefOfTarget,
   findCatalogEntryForLocal, findInstalledAlias, gitAllowBuildsKey, githubRemoteIdentities, githubRepoIdentities, githubRepoIdentity, githubTargetAtCommit, gitTargetAtCommit,
@@ -332,6 +333,33 @@ describe('restoreTargetForLocal', () => {
 })
 
 describe('findInstalledAlias (#27 duplicate guard)', () => {
+  const tarball = 'https://github.com/o/collection/releases/download/dsh-v1.0.2/dsh-tool-1.0.2.tgz'
+  const row = { name: 'collection#dsh', url: 'https://github.com/o/collection/tree/main/plugins/dsh', npm: null, tarball }
+  const sibling = { name: 'collection#other', url: 'https://github.com/o/collection/tree/main/plugins/other' }
+  const installed = { 'dsh-tool': tarball }
+
+  it('recognizes a unique pinned release without opting it into release updates', () => {
+    expect(findInstalledAlias(row, installed, [sibling, row])).toBe('dsh-tool')
+    const namesake = { ...sibling, name: 'dsh-tool' }
+    expect(findInstalledAlias(namesake, installed, [namesake, row])).toBeNull()
+    expect(findInstalledAlias(row, installed, [row, { ...sibling, tarball }])).toBeNull()
+    expect(findInstalledAlias(row, installed, [row, { ...row, tarball: tarball.replace('download/dsh-v1.0.2', 'latest/download') }])).toBeNull()
+    expect(findInstalledAlias(row, installed)).toBeNull()
+    const npm = { ...row, npm: 'other-package' }
+    expect(findInstalledAlias(npm, installed, [npm])).toBeNull()
+    expect(catalogReleaseSourceOf(tarball, row)).toBeNull()
+  })
+
+  it.each([
+    tarball.replace('/o/', '/someone/'), tarball.replace('https:', 'http:'),
+    tarball.replace('github.com', 'user@github.com'), tarball + '?download', tarball + '#file',
+    tarball.replace('releases/download', 'archive'), tarball.replace('.tgz', '.zip'),
+    tarball.replace('dsh-v1.0.2', '..'),
+  ])('does not trust an unsupported archive even on a literal match: %s', spec => {
+    const entry = { ...row, tarball: spec }
+    expect(findInstalledAlias(entry, { 'dsh-tool': spec }, [entry])).toBeNull()
+  })
+
   it('finds the same plugin installed under another name, by repo or npm identity', () => {
     const alias = { name: '@dsh-external/dsh-share', url: 'https://github.com/h/dsh-share' }
     expect(findInstalledAlias(alias, { 'dsh-share': 'github:h/dsh-share' })).toBe('dsh-share')
