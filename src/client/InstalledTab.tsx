@@ -2,9 +2,11 @@
  * The Installed tab: list and groups views, update/notes rows, install-task rows and per-plugin menus.
  */
 
+import { useState } from 'react'
 import { Button, DisclosureRow, Input, Menu, StateDot, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
 import { SearchInput } from './SearchInput.tsx'
+import { InstalledHostPreviewDialog } from './InstalledHostPreview.tsx'
 import {
   catalogEntryForInstalled,
   displayLatest,
@@ -97,6 +99,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
     toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck,
     updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen,
   } = c
+  const [hostPreviewOpen, setHostPreviewOpen] = useState(false)
   return (
     <>
       {/* On the Plugins page the update actions live here, beside the rows
@@ -110,6 +113,11 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
       </div>
       <div className={css.tabSearchRow}>
         <SearchInput key="installed" resetToken={installedSearchReset} className={css.tabSearch} placeholder={t('searchPh')} value={qInstalled} onCommit={setQInstalled} t={t} />
+        {/* Rare path: pick a target DSH version and list installed plugins
+            that would break — a dialog, not a permanent banner (#1451). */}
+        <Button variant="ghost" size="sm" onClick={() => setHostPreviewOpen(true)}>
+          {t('hostPreviewOpen')}
+        </Button>
         {/* The order control belongs to the list only: groups are
             ordered by the user's own group order, and offering to
             sort them by install time would silently rearrange
@@ -997,6 +1005,14 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
       <p className={css.groupOrgHint}>
         {t('installedDependencyNote').replace('{0}', String(dependencyOnlyNames.size))}
       </p>
+    )}
+    {hostPreviewOpen && (
+      <InstalledHostPreviewDialog
+        open={hostPreviewOpen}
+        onClose={() => setHostPreviewOpen(false)}
+        t={t}
+        currentHost={hostVersion ?? null}
+      />
     )}
     </>
   )

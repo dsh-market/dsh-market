@@ -35,6 +35,7 @@ import {
 import { createGroup, deleteGroup, moveGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
 import { dshHostInfo, findDshInstallDir, hostBundledOptionalBundles } from './dsh-install.ts'
 import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, manifestFacts, type HostCompatibility } from './discovery-compatibility.ts'
+import { listHostVersions, previewInstalledAgainstHost } from './installed-host-preview.ts'
 import { configurePersistentLog, exportLogs, logEvent, readPersistentLog } from './log.ts'
 import { marketFetch } from './net.ts'
 import { candidateInsertedIds, findRowIdConflicts, protectedRowIds } from './row-conflicts.ts'
@@ -57,7 +58,7 @@ import { runningAgentIds, type AgentsLookup } from './agents.ts'
 import { DrainCoordinator, DrainNoop, DrainRefusal, type DrainExecutionResult, type DrainIntent, type DrainMutationGate } from './drain.ts'
 import { DrainJournal } from './drain-journal.ts'
 import { inProbe, runInProbe } from './probe-context.ts'
-import { analyzeProfile, corePackageNames, type DuplicateName } from './check.ts'
+import { analyzeProfile, corePackageNames, isSemver, type DuplicateName } from './check.ts'
 import { applyBundleOrder, mergeOrder, readBundleRules, readBundleStack, validateOrder } from './order.ts'
 import { applyPreset, deletePreset, listPresets, previewPreset, savePreset } from './presets.ts'
 import { createProfileSnapshot, DEFAULT_MAX_SNAPSHOTS, deleteSnapshot, listSnapshots, restoreSnapshot } from './snapshot.ts'
@@ -5425,6 +5426,55 @@ export function mountMarketRoutes(
           // the row asks the discovery scan instead.
           installedCompatibility,
         })
+      },
+    }),
+
+    // Pre-upgrade view: recompute Installed compatibility against a chosen
+    // DSH version. Pure arithmetic on on-disk manifests (#1451).
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/host-versions',
+      handler: async (request, response) => {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET' })
+          response.end()
+          return
+        }
+        try {
+          sendJson(response, 200, await listHostVersions())
+        } catch (error) {
+          sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }),
+
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/installed-compatibility',
+      handler: async (request, response) => {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET' })
+          response.end()
+          return
+        }
+        try {
+          const target = new URL(request.url ?? '/', 'http://localhost').searchParams.get('hostVersion')?.trim() ?? ''
+          if (target === '' || !isSemver(target)) {
+            sendJson(response, 400, {
+              error: 'hostVersion must be an exact DSH release such as 0.3.0 or 0.3.0-rc.4 / hostVersion 必须是精确的 DSH 版本',
+            })
+            return
+          }
+          sendJson(response, 200, await previewInstalledAgainstHost(
+            config.profile,
+            activeProfileDir,
+            target,
+            discoveryManifests,
+            config.desktopHost === true,
+          ))
+        } catch (error) {
+          sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+        }
       },
     }),
 
