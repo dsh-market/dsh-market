@@ -2,9 +2,10 @@
  * The modals, panels and toasts the Market section opens on top of its tabs.
  */
 
+import { useEffect, useState } from 'react'
 import { Button, Input, Modal, Toast, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
-import { IconCheckOutline16, IconChevronUpOutline14, IconWarningOutline16 } from './icons.ts'
+import { IconCheckOutline16, IconChevronUpOutline14, IconCodeOutline16, IconWarningOutline16 } from './icons.ts'
 import { SearchInput } from './SearchInput.tsx'
 import { installCommandFor, isInstalled, localizeBilingual, looksTerminal, pluginCategories, pluginName } from './market-data.ts'
 import { RecoveryPanel } from './RecoveryPanel.tsx'
@@ -84,11 +85,21 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
     themePanel, themePick, toggled, toggledDone, uiLocale, ungroupedNames, updateExemptError,
     updateExemptErrorDone, updateExemptNotice, updateExemptNoticeDone, updateNotes, updatingName,
   } = c
+  const [installVersion, setInstallVersion] = useState('')
+  const [versionOpen, setVersionOpen] = useState(false)
+  useEffect(() => {
+    setInstallVersion('')
+    setVersionOpen(false)
+  }, [confirming])
   const categoryNames = (data ?? catalogPreview)?.categories
   // The card title opens this same dialog as a detail view. For a plugin that
   // is already installed it is only that: no "Install X?", no install button.
   const confirmingInstalled = confirming !== null
     && isInstalled(confirming, catalogInstalled, repoIdentities, data?.plugins, repoHints)
+  // Only public npm entries are guaranteed to use the registry rather than a bundled file.
+  const canChooseVersion = !confirmingInstalled && !!confirming?.npm
+    && confirming.source === undefined && confirming.pinned === undefined
+  const requestedVersion = canChooseVersion ? installVersion.trim() : ''
   return (
     <>
       {showTop && (
@@ -255,7 +266,7 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
                 : (
                     <>
                       <Button variant="ghost" onClick={() => setConfirming(null)}>{t('cancel')}</Button>
-                      <Button variant="primary" onClick={() => doInstall(confirming)}>{t('confirmInstall')}</Button>
+                      <Button variant="primary" onClick={() => doInstall(confirming, false, requestedVersion || undefined)}>{t('confirmInstall')}</Button>
                     </>
                   )}
             </>
@@ -304,7 +315,23 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
               fold rows sat in the same block as the blurb (#739). */}
           <div className={css.confirmFold}>
           {capabilityDetail(confirming)}
-          <ConfirmFold
+          {canChooseVersion && (
+            <ConfirmFold
+              icon={<IconCodeOutline16 size={16} />}
+              title={t('chooseVersion')}
+              meta={!versionOpen && requestedVersion ? requestedVersion : undefined}
+              open={versionOpen}
+              onToggle={() => setVersionOpen(open => !open)}
+            >
+              <Input
+                aria-label={t('installVersion')}
+                value={installVersion}
+                placeholder={t('installVersionHint')}
+                onChange={e => setInstallVersion(e.target.value)}
+              />
+            </ConfirmFold>
+          )}
+          {requestedVersion === '' && <ConfirmFold
             icon={<ConfirmTerminalIcon />}
             title={t('cmdDetails')}
             open={cmdOpen}
@@ -324,7 +351,7 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
                 </div>
               )
             })()}
-          </ConfirmFold>
+          </ConfirmFold>}
           </div>
           {(looksTerminal(confirming, lang) || confirming.deprecated === true) && (
             <div className={css.installCaution}>
@@ -581,7 +608,7 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
                   const target = hostIncompatible.name
                   const forcePlugin = hostIncompatible.plugin
                   setHostIncompatible(null)
-                  if (kind === 'install' && forcePlugin !== null) doInstall(forcePlugin, true)
+                  if (kind === 'install' && forcePlugin !== null) doInstall(forcePlugin, true, hostIncompatible.installVersion)
                   else doUpdate(target, true)
                 }}
               >{t(hostIncompatible.kind === 'install' ? 'hostIncompatibleInstallAnyway' : 'hostIncompatibleAnyway')}</Button>

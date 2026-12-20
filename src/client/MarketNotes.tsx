@@ -160,6 +160,7 @@ export function UpdateNotesContent({ notes, name, target, repoUrl, t, lang }: {
     ? notes.commits : undefined
   const sourceUrl = notes.kind === 'source' ? notes.sourceUrl ?? '' : ''
   const repo = parseSourceUrl(repoUrl ?? '')?.repo ?? parseSourceUrl(sourceUrl)?.repo
+  const releasesPage = notesReleasePage(repo)
   const targetRelease = history.find(item => versionOf(item.version) === expandedVersion)
     ?? (expandedVersion !== undefined && versionOf(legacyRelease?.tag ?? null) === expandedVersion
       ? legacyRelease ?? undefined : undefined)
@@ -182,6 +183,14 @@ export function UpdateNotesContent({ notes, name, target, repoUrl, t, lang }: {
 
   return (
     <div className={css.notesBody}>
+      {releasesPage !== null && historyHint === null
+        && !(targetBodyMissing && notesReleasePage(repo, targetRelease) === releasesPage)
+        && !(legacyRelease !== null && legacyBody === '' && notesReleasePage(repo, legacyRelease) === releasesPage)
+        && (
+          <div className={css.notesMeta}>
+            <a className={css.notesSourceLink} href={releasesPage} target="_blank" rel="noreferrer">{t('notesAllReleases')}</a>
+          </div>
+        )}
       {history.length === 0 && historyHint}
       {history.length > 0 && (
         <section className={css.notesHistory}>

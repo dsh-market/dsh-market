@@ -32,7 +32,7 @@ import {
   mountClientOnlyDeps, purgeMarketState, readMarketState, recordInstalled, recordUpdated, writeMarketState,
   type BrokenReason, type MarketState,
 } from './hot.ts'
-import { createGroup, deleteGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
+import { createGroup, deleteGroup, moveGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
 import { dshHostInfo, findDshInstallDir, hostBundledOptionalBundles } from './dsh-install.ts'
 import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, manifestFacts, type HostCompatibility } from './discovery-compatibility.ts'
 import { listHostVersions, previewInstalledAgainstHost } from './installed-host-preview.ts'
@@ -6579,6 +6579,7 @@ export function mountMarketRoutes(
             action?: unknown
             name?: unknown
             newName?: unknown
+            direction?: unknown
             members?: unknown
             enabled?: unknown
           }>(request, response)
@@ -6586,7 +6587,7 @@ export function mountMarketRoutes(
           const body = read.value
           const action = typeof body.action === 'string' ? body.action : ''
           const known = action === 'create' || action === 'rename' || action === 'delete'
-            || action === 'set-members' || action === 'toggle'
+            || action === 'move' || action === 'set-members' || action === 'toggle'
           if (!known) {
             sendJson(response, 400, { ok: false, error: 'unknown group action' })
             return
@@ -6653,6 +6654,7 @@ export function mountMarketRoutes(
               const result = action === 'create' ? createGroup(state, body.name)
                 : action === 'rename' ? renameGroup(state, body.name, body.newName)
                 : action === 'delete' ? deleteGroup(state, body.name)
+                : action === 'move' ? moveGroup(state, body.name, body.direction)
                 : setGroupMembers(state, body.name, body.members, installed, themeNames)
               ok = result.ok
               error = result.error
@@ -10462,7 +10464,9 @@ export function mountMarketRoutes(
               : registryLatest !== null && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(registryLatest)
                 ? `${plainTarget}@${registryLatest}`
                 : plainTarget
-            if (pinnedTarget !== plainTarget) {
+            if (requestedVersion !== null && pinnedTarget !== plainTarget) {
+              logEvent('info', 'install', `${entry.name}: selected ${pinnedTarget}`)
+            } else if (pinnedTarget !== plainTarget) {
               logEvent('info', 'install', `${entry.name}: pinned to the registry's latest, ${registryLatest}, so pnpm's fresh-release hold cannot substitute an older version silently`)
             } else if (requestedVersion === null && NPM_NAME_RE.test(plainTarget)) {
               // The bare name goes to pnpm, whose release-age hold may pick an older mature version than
@@ -10663,7 +10667,9 @@ export function mountMarketRoutes(
             // Two ways a pinned add can fail that a bare add would not, and
             // both go back to the bare name once, with the reason logged.
             // Any other failure keeps its own diagnosis.
-            if (pinned && (result.exitCode !== 0 || result.timedOut) && !result.cancelled) {
+            // A bare-name retry can install a different version. Only the automatic
+            // latest selection may fall back, never a requested tag, release or policy pin.
+            if (requestedVersion === null && pinned && (result.exitCode !== 0 || result.timedOut) && !result.cancelled) {
               const failure = classifyPnpmFailure(`${result.stderr}\n${result.stdout}`, result.exitCode)
               const aboutThisPackage = failure?.pkg === undefined || failure.pkg === plainTarget
               // The profile's minimumReleaseAge, set on purpose, holds the

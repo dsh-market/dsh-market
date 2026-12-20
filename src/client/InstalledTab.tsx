@@ -72,7 +72,7 @@ type InstalledTabCtx = { props: MarketSectionProps }
     'toggleUpdateExempt'>
   & Pick<MarketGroupsBackupCtx,
     'cancelCreateGroup' | 'dependencyOnlyNames' | 'doAssign' | 'doCreateGroup' | 'doDeleteGroup' |
-    'doGroupToggle' | 'doRemoveMember' | 'doToggle' | 'ignoredUpdateSet' | 'openAddPanel' |
+    'doGroupAction' | 'doGroupToggle' | 'doRemoveMember' | 'doToggle' | 'ignoredUpdateSet' | 'openAddPanel' |
     'toggleCollapsedGroup' | 'unignoreUpdateNotice'>
   & Pick<MarketRenderCtx,
     'authoredDescription' | 'batchActions' | 'canOrganizeByCategory' | 'doOrganizeByCategory' |
@@ -85,7 +85,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
     activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl,
     cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data,
     deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup,
-    doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor,
+    doGroupAction, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor,
     groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes,
     installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames,
     installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName,
@@ -253,7 +253,9 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                                       onClose={() => setGroupMenuFor(null)}
                                       onSelect={id => {
                                         setGroupMenuFor(null)
-                                        if (id === 'rename') {
+                                        if (id === 'up' || id === 'down') {
+                                          void doGroupAction({ action: 'move', name: gid, direction: id })
+                                        } else if (id === 'rename') {
                                           setAddPanel(null)
                                           setDeletingGroup(null)
                                           setRenamingGroup(gid)
@@ -275,6 +277,10 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                                         >···</Button>
                                       )}
                                       items={[
+                                        ...(groupQuery === '' && gid !== groupOrder[0]
+                                          ? [{ id: 'up', label: t('groupMoveUp') }] : []),
+                                        ...(groupQuery === '' && gid !== groupOrder.at(-1)
+                                          ? [{ id: 'down', label: t('groupMoveDown') }] : []),
                                         { id: 'rename', label: t('groupRename') },
                                         { id: 'delete', label: t('groupDelete') },
                                       ]}

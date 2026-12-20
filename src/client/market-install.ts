@@ -362,6 +362,7 @@ export function useMarketInstall(c: MarketInstallIn) {
     const recordId = nextRecordId()
     setRecords(list => enqueue(list, {
       id: recordId, kind: 'install', name: plugin.name, url: plugin.url, state: 'running',
+      ...(version === undefined ? {} : { installVersion: version }),
     }))
     sessionStorage.setItem('dshm-pending', JSON.stringify({ url: plugin.url, name: plugin.name }))
     fetch(api('/dsh-market/install'), {
@@ -570,6 +571,7 @@ export function useMarketInstall(c: MarketInstallIn) {
             setRecords(list => drop(list, recordId))
             setHostIncompatible({
               kind: 'install',
+              ...(version === undefined ? {} : { installVersion: version }),
               name: String(notice.name ?? plugin.name),
               version: String(notice.version ?? ''),
               requirement: typeof notice.requirement === 'string' ? notice.requirement : null,
@@ -580,7 +582,7 @@ export function useMarketInstall(c: MarketInstallIn) {
             return
           }
           const blocked = Array.isArray(body.ignoredBuilds) ? body.ignoredBuilds.map(String) : []
-          if (blocked.length > 0) setBuildsSkipped({ plugin, names: blocked })
+          if (blocked.length > 0) setBuildsSkipped({ plugin, names: blocked, ...(version === undefined ? {} : { installVersion: version }) })
           const text = (v: unknown) => typeof v === 'string' ? v : (v && typeof (v as any).text === 'string') ? (v as any).text : v == null ? '' : JSON.stringify(v)
           const orphans = Array.isArray(body.orphanBundles) ? body.orphanBundles.map(String) : []
           // `failureText` keeps a route's own sentence whole and clips only
@@ -667,7 +669,7 @@ export function useMarketInstall(c: MarketInstallIn) {
     // resolves to the new attempt rather than the answered decision.
     setRecords(list => drop(list, record.id))
     refreshInstalled()
-    doInstall(plugin)
+    doInstall(plugin, false, record.installVersion)
   }, [doInstall, refreshInstalled, t])
   return {
     basePage, blockToggleName, blockedMissing, blockedPlugins, changePageSize, compatibilitySummary,
