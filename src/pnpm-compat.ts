@@ -963,7 +963,16 @@ export function classifyPnpmFailure(output: string, exitCode?: number | null, co
   // RSS, every run without it passed at ~80 MB, with free memory to spare.
   // Nothing about the plugin being installed; not something a retry of the
   // same command changes on the reporter's data, so none is attempted.
-  if (/memory allocation of \d+ bytes failed/.test(output) || exitCode === 3221226505) {
+  //
+  // #1466: the exit code is only a fallback for when the abort text was lost.
+  // 0xC0000409 also turns up on ordinary failures — the #927 same-argv retry
+  // against a mirror that has not synced the exact version ended that way —
+  // and when pnpm printed an ERR_PNPM_* code, the named error below is the
+  // real cause. Letting the bare code win told a pnpm 11 user to install
+  // pnpm 11 and hid the mirror-sync explanation.
+  const namedPnpmError = /ERR_PNPM_[A-Z0-9_]+/.test(output)
+  if (/memory allocation of \d+ bytes failed/.test(output)
+    || (exitCode === 3221226505 && !namedPnpmError)) {
     return {
       code: 'native-oom',
       recoverable: false,
