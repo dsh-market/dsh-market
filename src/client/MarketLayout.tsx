@@ -3,6 +3,9 @@
  */
 
 import {
+  cloneElement,
+  isValidElement,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   useCallback,
@@ -20,8 +23,9 @@ import {
   IconChevronLeftOutline14,
   IconChevronRightOutline14,
   IconChevronUpOutline14,
+  IconLoadingOutline16,
 } from './icons.ts'
-import { useAutoCarousel } from './MarketImages.tsx'
+import { lightboxThumbUrl, useAutoCarousel } from './MarketImages.tsx'
 
 /**
  * Masonry columns holding items in their input order.
@@ -39,6 +43,41 @@ import { useAutoCarousel } from './MarketImages.tsx'
  * Two columns at the settings dialog's width; the sidebar page is wider and
  * gets a third once each column still has room for a full card.
  */
+/**
+ * Marks only items newly appended to the end of an existing list so they enter
+ * with a restrained compositor-only fade/rise without touching or re-animating
+ * earlier cards. Filter/sort resets clear the map so fresh lists paint at once.
+ */
+export function useAppendedCardDecorator<T>(items: readonly T[]): (item: T, node: ReactNode) => ReactNode {
+  const prevRef = useRef<readonly T[]>(items)
+  const staggerRef = useRef<WeakMap<object, number>>(new WeakMap())
+  const prev = prevRef.current
+  if (items !== prev) {
+    const grew = prev.length > 0
+      && items.length > prev.length
+      && prev.every((item, index) => item === items[index])
+    if (grew) {
+      for (let i = prev.length; i < items.length; i += 1) {
+        const item = items[i]
+        if (item !== null && typeof item === 'object' && !staggerRef.current.has(item)) {
+          staggerRef.current.set(item, Math.min(i - prev.length, 8))
+        }
+      }
+    } else if (items.length !== prev.length || items.some((item, index) => item !== prev[index])) {
+      staggerRef.current = new WeakMap()
+    }
+    prevRef.current = items
+  }
+  return (item: T, node: ReactNode): ReactNode => {
+    const stagger = item !== null && typeof item === 'object' ? staggerRef.current.get(item) : undefined
+    if (stagger === undefined || !isValidElement<{ className?: string; style?: CSSProperties }>(node)) return node
+    const existingClass = node.props.className
+    const className = existingClass ? `${existingClass} ${css.cardEnter}` : css.cardEnter
+    const style = { ...node.props.style, '--dshm-stagger': stagger } as CSSProperties
+    return cloneElement(node, { className, style })
+  }
+}
+
 export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, balance = true, className }: {
   items: T[]
   render: (item: T) => ReactNode
@@ -52,6 +91,7 @@ export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, bala
   const wide = useMediaWide()
   const ref = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(2)
+  const decorateCard = useAppendedCardDecorator(items)
   useLayoutEffect(() => {
     const el = ref.current
     if (el === null) return
@@ -71,13 +111,61 @@ export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, bala
   // column that is shortest at that point: the order still reads top-down,
   // and the columns end within one card of each other. This runs in a layout
   // effect, so the first paint is already the balanced one.
+  //
+  // Incremental append ("Load more"): when `items` extends the already-balanced
+  // prefix at the same column count, freeze `balanced.assign` for the existing
+  // cards so none of them move columns, unmount, or shift scroll position —
+  // only the newly appended slice is measured and balanced onto the bottom of
+  // the existing columns.
   const [balanced, setBalanced] = useState<{ items: T[]; columns: number; assign: number[] } | null>(null)
   const settled = !balance || (balanced !== null && balanced.columns === columns
     && balanced.items.length === items.length && balanced.items.every((item, index) => item === items[index]))
-  const assign = balance && settled && balanced !== null ? balanced.assign : items.map((_item, index) => index % columns)
+  const isAppend = balance && !settled && balanced !== null && balanced.columns === columns
+    && items.length > balanced.items.length
+    && balanced.items.every((item, index) => item === items[index])
+  const prefixLen = isAppend && balanced !== null ? balanced.items.length : 0
+  const assign = !balance
+    ? items.map((_item, index) => index % columns)
+    : settled && balanced !== null
+      ? balanced.assign
+      : isAppend && balanced !== null
+        ? [...balanced.assign, ...items.slice(prefixLen).map((_item, offset) => (prefixLen + offset) % columns)]
+        : items.map((_item, index) => index % columns)
   useLayoutEffect(() => {
     const root = ref.current
     if (!balance || settled || !wide || columns < 2 || root === null || root.children.length !== columns) return
+    if (isAppend && balanced !== null) {
+      const prefixCounts = Array.from({ length: columns }, () => 0)
+      for (const column of balanced.assign) prefixCounts[column]! += 1
+      const totalCounts = prefixCounts.slice()
+      const newOrderInColumn: number[][] = Array.from({ length: columns }, () => [])
+      for (let index = prefixLen; index < items.length; index += 1) {
+        const column = assign[index]!
+        totalCounts[column]! += 1
+        newOrderInColumn[column]!.push(index - prefixLen)
+      }
+      const existingDepths = Array.from({ length: columns }, () => 0)
+      const newHeights = Array.from({ length: items.length - prefixLen }, () => 0)
+      for (let column = 0; column < columns; column += 1) {
+        const nodes = root.children[column]!.children
+        if (nodes.length !== totalCounts[column]) return
+        const frozenCount = prefixCounts[column]!
+        for (let slot = 0; slot < frozenCount; slot += 1) {
+          const height = nodes[slot]!.getBoundingClientRect().height
+          if (!Number.isFinite(height) || height <= 0) return
+          existingDepths[column]! += height + 10
+        }
+        const appendedIndices = newOrderInColumn[column]!
+        for (let offset = 0; offset < appendedIndices.length; offset += 1) {
+          const height = nodes[frozenCount + offset]!.getBoundingClientRect().height
+          if (!Number.isFinite(height) || height <= 0) return
+          newHeights[appendedIndices[offset]!] = height
+        }
+      }
+      const placedNew = balanceColumns(newHeights, columns, 10, existingDepths)
+      setBalanced({ items, columns, assign: [...balanced.assign, ...placedNew] })
+      return
+    }
     const heights: number[] = []
     for (let column = 0; column < columns; column += 1) {
       const nodes = root.children[column]!.children
@@ -91,15 +179,16 @@ export function Masonry<T>({ items, render, maxColumns = 3, minColumns = 2, bala
     const placed = balanceColumns(heights, columns)
     setBalanced({ items, columns, assign: placed })
   })
+  const renderCard = (item: T): ReactNode => decorateCard(item, render(item))
   if (!wide) {
-    return <div className={masonryClass}><div className={css.masonryCol}>{items.map(render)}</div></div>
+    return <div className={masonryClass}><div className={css.masonryCol}>{items.map(renderCard)}</div></div>
   }
   const buckets: T[][] = Array.from({ length: columns }, () => [])
   items.forEach((item, index) => { buckets[assign[index] ?? index % columns]!.push(item) })
   return (
     <div ref={ref} className={masonryClass}>
       {buckets.map((bucket, index) => (
-        <div key={index} className={css.masonryCol}>{bucket.map(render)}</div>
+        <div key={index} className={css.masonryCol}>{bucket.map(renderCard)}</div>
       ))}
     </div>
   )
@@ -263,24 +352,100 @@ function useWindowTitlebarHeight(): number {
  * first, then the region's other prefixes, then direct. A failed load walks
  * the list rather than leaving a blank image.
  */
-function LightboxImage({ src, className, onClick }: {
+/**
+ * Full-size screenshot inside ScreenshotLightbox, keyed per shot so switching
+ * unmounts the previous bitmap immediately instead of leaving the old image
+ * painted while the next original downloads. While the original is still in
+ * flight, shows the already-cached thumbnail placeholder + a calm loading pill;
+ * once decoded, reveals the full image via compositor-only opacity/transform.
+ */
+function LightboxImage({ src, preloadedUrls, onLoaded, onClick, t }: {
   src: string
-  className: string
-  onClick: (event: ReactMouseEvent<HTMLImageElement>) => void
+  preloadedUrls: ReadonlySet<string>
+  onLoaded: (url: string) => void
+  onClick: (event: ReactMouseEvent<HTMLElement>) => void
+  t: Translate
 }) {
-  const [routeIndex, setRouteIndex] = useState(0)
-  useEffect(() => { setRouteIndex(0) }, [src])
   const candidates = githubRouteCandidates('raw', src)
+  const [routeIndex, setRouteIndex] = useState(() => {
+    const readyIdx = candidates.findIndex(c => preloadedUrls.has(c.url))
+    return readyIdx >= 0 ? readyIdx : 0
+  })
+  const [retryCount, setRetryCount] = useState(0)
+  const [thumbFailed, setThumbFailed] = useState(false)
   const candidate = candidates[Math.min(routeIndex, candidates.length - 1)]!
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
+    () => (preloadedUrls.has(candidate.url) ? 'ready' : 'loading'),
+  )
+  const imgRef = useRef<HTMLImageElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (status !== 'loading') return
+    const el = imgRef.current
+    if (preloadedUrls.has(candidate.url) || (el !== null && el.complete && el.naturalWidth > 0)) {
+      rememberGithubRoute('raw', candidate.proxy)
+      onLoaded(candidate.url)
+      setStatus('ready')
+    }
+  }, [candidate.proxy, candidate.url, onLoaded, preloadedUrls, retryCount, status])
+
+  const rawThumb = lightboxThumbUrl(src)
+  const thumbSrc = !thumbFailed && rawThumb !== candidate.url && rawThumb !== src ? rawThumb : null
+
   return (
-    <img
-      className={className}
-      src={candidate.url}
-      alt=""
-      onClick={onClick}
-      onLoad={() => rememberGithubRoute('raw', candidate.proxy)}
-      onError={() => { if (routeIndex + 1 < candidates.length) setRouteIndex(current => current + 1) }}
-    />
+    <div className={css.lightboxStage} onClick={onClick} data-state={status}>
+      {status !== 'ready' && thumbSrc !== null && (
+        <img
+          className={status === 'error' ? `${css.lightboxThumb} ${css.lightboxThumbFallback}` : css.lightboxThumb}
+          src={thumbSrc}
+          alt=""
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setThumbFailed(true)}
+        />
+      )}
+      <img
+        ref={imgRef}
+        key={`${candidate.url}#${String(retryCount)}`}
+        className={
+          status === 'ready'
+            ? `${css.lightboxImg} ${css.lightboxImgReady}`
+            : `${css.lightboxImg} ${css.lightboxImgPending}`
+        }
+        src={candidate.url}
+        alt=""
+        data-state={status}
+        onLoad={() => {
+          rememberGithubRoute('raw', candidate.proxy)
+          onLoaded(candidate.url)
+          setStatus('ready')
+        }}
+        onError={() => {
+          if (routeIndex + 1 < candidates.length) setRouteIndex(current => current + 1)
+          else setStatus('error')
+        }}
+      />
+      {status === 'loading' && (
+        <div className={css.lightboxStatus} role="status" aria-live="polite" aria-label={t('lightboxLoading')}>
+          <span className={css.spin} aria-hidden="true"><IconLoadingOutline16 size={14} /></span>
+          <span>{t('lightboxLoading')}</span>
+        </div>
+      )}
+      {status === 'error' && (
+        <div className={css.lightboxStatus} role="status" aria-live="polite">
+          <span>{t('lightboxLoadFailed')}</span>
+          <button
+            type="button"
+            className={css.lightboxRetry}
+            onClick={() => {
+              setRouteIndex(0)
+              setStatus('loading')
+              setRetryCount(current => current + 1)
+            }}
+          >{t('loadRetry')}</button>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -292,6 +457,65 @@ export function ScreenshotLightbox({ shots, startIndex, onClose, t }: { shots: s
   const [index, setIndex] = useAutoCarousel(shots.length, startIndex, 0)
   const titlebarHeight = useWindowTitlebarHeight()
   const host = useMarketPortalHost()
+  const preloadedUrlsRef = useRef<Set<string>>(new Set())
+  const inflightPreloadsRef = useRef<Map<string, HTMLImageElement>>(new Map())
+  const markLoaded = useCallback((url: string) => {
+    preloadedUrlsRef.current.add(url)
+  }, [])
+
+  // Preload adjacent full-resolution originals (index - 1 and index + 1, with
+  // wrap-around) using the exact same GitHub route order & fallback as
+  // LightboxImage so stepping to the next/previous shot is instant once ready.
+  useEffect(() => {
+    if (shots.length <= 1 || typeof Image === 'undefined') return
+    const nextIdx = (index + 1) % shots.length
+    const prevIdx = (index - 1 + shots.length) % shots.length
+    const targets = new Set<string>()
+    if (nextIdx !== index && shots[nextIdx] !== undefined) targets.add(shots[nextIdx]!)
+    if (prevIdx !== index && shots[prevIdx] !== undefined) targets.add(shots[prevIdx]!)
+
+    for (const target of targets) {
+      if (inflightPreloadsRef.current.has(target)) continue
+      const candidates = githubRouteCandidates('raw', target)
+      if (candidates.some(c => preloadedUrlsRef.current.has(c.url))) continue
+      const probe = new Image()
+      inflightPreloadsRef.current.set(target, probe)
+      const tryRoute = (routeIdx: number) => {
+        const candidate = candidates[routeIdx]
+        if (candidate === undefined) {
+          inflightPreloadsRef.current.delete(target)
+          return
+        }
+        probe.onload = () => {
+          rememberGithubRoute('raw', candidate.proxy)
+          preloadedUrlsRef.current.add(candidate.url)
+          inflightPreloadsRef.current.delete(target)
+        }
+        probe.onerror = () => {
+          if (routeIdx + 1 < candidates.length) {
+            tryRoute(routeIdx + 1)
+          } else {
+            inflightPreloadsRef.current.delete(target)
+          }
+        }
+        probe.decoding = 'async'
+        probe.src = candidate.url
+      }
+      tryRoute(0)
+    }
+  }, [index, shots])
+
+  useEffect(() => {
+    const inflight = inflightPreloadsRef.current
+    return () => {
+      for (const probe of inflight.values()) {
+        probe.onload = null
+        probe.onerror = null
+      }
+      inflight.clear()
+    }
+  }, [])
+
   useEffect(() => {
     // Capture phase + stopPropagation: the Settings dialog underneath is a
     // Modal with its own Escape-to-close handling, also on window/document.
@@ -329,6 +553,7 @@ export function ScreenshotLightbox({ shots, startIndex, onClose, t }: { shots: s
   // Owning one container fixes that structurally: the host's root sees a
   // single opaque child it never touches, and everything this package
   // mounts or unmounts happens inside it.
+  const currentSrc = shots[index]!
   return createPortal(
     <div className={css.lightbox} onClick={onClose}>
       {/* A literal "×" rather than IconCloseOutline16: the primitives
@@ -343,9 +568,12 @@ export function ScreenshotLightbox({ shots, startIndex, onClose, t }: { shots: s
         onClick={onClose}
       >×</button>
       <LightboxImage
-        className={css.lightboxImg}
-        src={shots[index]!}
+        key={currentSrc}
+        src={currentSrc}
+        preloadedUrls={preloadedUrlsRef.current}
+        onLoaded={markLoaded}
         onClick={e => e.stopPropagation()}
+        t={t}
       />
       {shots.length > 1 && (
         <>
@@ -359,14 +587,17 @@ export function ScreenshotLightbox({ shots, startIndex, onClose, t }: { shots: s
             aria-label={t('lightboxNext')}
             onClick={(e) => { e.stopPropagation(); setIndex(index + 1) }}
           ><IconChevronRightOutline14 size={18} /></button>
-          <div className={css.lightboxDots} onClick={e => e.stopPropagation()}>
-            {shots.map((src, i) => (
-              <span
-                key={src}
-                className={i === index ? `${css.lightboxDot} ${css.lightboxDotOn}` : css.lightboxDot}
-                onClick={() => setIndex(i)}
-              />
-            ))}
+          <div className={css.lightboxFooter} onClick={e => e.stopPropagation()}>
+            <div className={css.lightboxDots}>
+              {shots.map((src, i) => (
+                <span
+                  key={src}
+                  className={i === index ? `${css.lightboxDot} ${css.lightboxDotOn}` : css.lightboxDot}
+                  onClick={() => setIndex(i)}
+                />
+              ))}
+            </div>
+            <span className={css.lightboxCount} aria-live="polite">{index + 1} / {shots.length}</span>
           </div>
         </>
       )}

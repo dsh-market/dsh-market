@@ -66,8 +66,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .faq-item summary::-webkit-details-marker{display:none}
 .faq-item p{margin:.45rem 0 0;font-size:.92rem}
 .share-bar{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem;margin:1.6rem 0 .4rem;padding:.75rem 1rem;background:var(--card);border:1px solid var(--line);border-radius:10px}
-.share-btn{appearance:none;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;font-size:.86rem;font-weight:600;padding:.4rem .85rem;border-radius:8px;cursor:pointer}
+.share-btn{appearance:none;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;font-size:.86rem;font-weight:600;padding:.4rem .85rem;border-radius:8px;cursor:pointer;transition:opacity 120ms ease,transform 120ms cubic-bezier(.16,1,.3,1)}
 .share-btn:hover{opacity:.9}
+.share-btn:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){.share-btn{transition:none}.share-btn:active{transform:none}}
 .share-hint{font-size:.82rem;color:var(--ink3)}
 footer{border-top:1px solid var(--line);margin-top:2.5rem;padding:2rem 0 3rem;font-size:.85rem;color:var(--ink3);display:flex;flex-wrap:wrap;gap:.6rem 1rem;justify-content:space-between}
 footer a{color:var(--ink2)}

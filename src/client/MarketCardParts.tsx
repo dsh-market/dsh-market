@@ -10,7 +10,6 @@ import { downloadStatistic, downloadStatsText, starStatsText } from './download-
 import {
   IconCheckOutline16,
   IconChevronRightOutline14,
-  IconChevronUpOutline14,
   IconCodeOutline16,
   IconCopyOutline16,
 } from './icons.ts'
@@ -426,9 +425,10 @@ export function ConfirmFold({ icon, title, meta, open, onToggle, children }: {
         <span className={css.confirmPanelIcon}>{icon}</span>
         <span className={css.confirmPanelTitle}>{title}</span>
         {meta !== undefined && <span className={css.confirmPanelMeta}>{meta}</span>}
-        {open
-          ? <IconChevronUpOutline14 size={14} className={css.confirmPanelChevron} />
-          : <IconChevronRightOutline14 size={14} className={css.confirmPanelChevron} />}
+        <IconChevronRightOutline14
+          size={14}
+          className={open ? `${css.confirmPanelChevron} ${css.confirmPanelChevronOpen}` : css.confirmPanelChevron}
+        />
       </button>
       {open && <div className={css.confirmPanelBody}>{children}</div>}
     </div>

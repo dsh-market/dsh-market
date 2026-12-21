@@ -22,7 +22,7 @@ import { SearchInput } from './SearchInput.tsx'
 import { MarketLogo } from './MarketLogo.tsx'
 import { SourceFilter, SourceProblems, useFailedSources } from './SourceParts.tsx'
 import { EmptyResults, FilterMenu, LoadMore, Pager } from './MarketListControls.tsx'
-import { Masonry } from './MarketLayout.tsx'
+import { Masonry, useAppendedCardDecorator } from './MarketLayout.tsx'
 import type { MarketStateCtx } from './market-state.tsx'
 import { useCompatibilityDemand, type MarketInstallCtx } from './market-install.ts'
 import type { MarketGroupsBackupCtx } from './market-groups-backup.ts'
@@ -103,7 +103,9 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
     if (row === null) return
     const measure = () => {
       const max = row.scrollWidth - row.clientWidth
-      setEdges({ left: row.scrollLeft > 2, right: row.scrollLeft < max - 2 })
+      const left = row.scrollLeft > 2
+      const right = row.scrollLeft < max - 2
+      setEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }))
     }
     measure()
     row.addEventListener('scroll', measure, { passive: true })
@@ -136,11 +138,12 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
     let pointerArrows = isHovered(arrows)
     let focusRow = isFocused(row)
     let focusArrows = isFocused(arrows)
+    let inView = true
     let timer: ReturnType<typeof setInterval> | null = null
 
     const isHeld = () =>
       pointerRow || pointerArrows || focusRow || focusArrows
-      || isHovered(row) || isHovered(arrows) || document.hidden
+      || isHovered(row) || isHovered(arrows) || !inView || document.hidden
 
     const cancel = () => {
       if (timer !== null) {
@@ -178,6 +181,16 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
       if (document.hidden) cancel()
       else schedule()
     }
+    const intersection = typeof IntersectionObserver === 'undefined'
+      ? null
+      : new IntersectionObserver(entries => {
+          const visible = entries.some(entry => entry.isIntersecting)
+          if (visible === inView) return
+          inView = visible
+          if (inView) schedule()
+          else cancel()
+        }, { threshold: 0.05 })
+    intersection?.observe(row)
 
     row.addEventListener('mouseenter', onRowEnter)
     row.addEventListener('mouseleave', onRowLeave)
@@ -192,6 +205,7 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
 
     return () => {
       cancel()
+      intersection?.disconnect()
       row.removeEventListener('mouseenter', onRowEnter)
       row.removeEventListener('mouseleave', onRowLeave)
       row.removeEventListener('focusin', onRowFocusIn)
@@ -760,6 +774,7 @@ export function FavoritesTab({ c }: { c: FavoritesTabCtx }) {
     pluginCard, qFavorites, renderStaleFavorites, setFavSortDir, setFavSortField, setFavTimeRange,
     setQFavorites, surface, t, themePluginCard,
   } = c
+  const decorateFavTheme = useAppendedCardDecorator(favoritePageThemes)
   return (
     data === null
       ? <CatalogStatus c={c} />
@@ -831,7 +846,7 @@ export function FavoritesTab({ c }: { c: FavoritesTabCtx }) {
                             {t('favoritesThemesSection').replace('{0}', String(favoriteThemes.length))}
                           </h3>
                           <div className={css.themeGallery}>
-                            {favoritePageThemes.map(themePluginCard)}
+                            {favoritePageThemes.map(plugin => decorateFavTheme(plugin, themePluginCard(plugin)))}
                           </div>
                           {surface === 'plugins'
                             ? <LoadMore more={favoriteThemeMore.more} onLoad={favoriteThemeMore.loadMore} t={t} />
@@ -872,6 +887,7 @@ export function ThemesTab({ c }: { c: ThemesTabCtx }) {
     themePagePlugins, themePagination, themePluginCard, themePlugins, themePluginsAll,
     themeSearchReset, themeSnap, themeSortDir, themeSortField, themeTimeRange, themesFullscreen,
   } = c
+  const decorateTheme = useAppendedCardDecorator(themePagePlugins)
   return (
     <>
       <div className={css.themeToolbar}>
@@ -928,7 +944,7 @@ export function ThemesTab({ c }: { c: ThemesTabCtx }) {
                     <span>{t('themeResultCount').replace('{0}', String(themePlugins.length))}</span>
                   </div>
                   <div className={css.themeGallery}>
-                    {themePagePlugins.map(themePluginCard)}
+                    {themePagePlugins.map(plugin => decorateTheme(plugin, themePluginCard(plugin)))}
                   </div>
                   {surface === 'plugins'
                     ? <LoadMore more={themeMore.more} onLoad={themeMore.loadMore} t={t} />

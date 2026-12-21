@@ -193,6 +193,31 @@ export function useAutoCarousel(count: number, initial: number, intervalMs = 350
  * left to save, and once the thumbnail is genuinely smaller it can no longer
  * share a cache entry with the full-size open anyway.
  */
+const MAX_LOADED_THUMBS = 200
+const loadedThumbUrls = new Map<string, string>()
+
+function recordLoadedThumbUrl(original: string, loaded: string): void {
+  if (loadedThumbUrls.size >= MAX_LOADED_THUMBS && !loadedThumbUrls.has(original)) {
+    const first = loadedThumbUrls.keys().next().value
+    if (first !== undefined) loadedThumbUrls.delete(first)
+  }
+  loadedThumbUrls.set(original, loaded)
+}
+
+/**
+ * Thumbnail URL suitable as an immediate placeholder in the lightbox while the
+ * full-resolution original is still fetching. Prefers the exact URL already
+ * decoded by a strip/card/cover so the browser serves it from cache with zero
+ * network round-trip; falls back to the standard 300px weserv resize otherwise.
+ */
+export function lightboxThumbUrl(src: string): string {
+  return loadedThumbUrls.get(src) ?? thumbUrl(src, 300)
+}
+
+export function resetLoadedThumbUrls(): void {
+  loadedThumbUrls.clear()
+}
+
 function thumbUrl(src: string, height: number, options: { webp?: boolean } = {}): string {
   // An image on the organization's own host is never handed to a public resizing
   // service: that would tell a third party an internal address, and the service
@@ -248,10 +273,14 @@ function Thumbnail({ original, src, onUnavailable, ...props }: {
 } & Pick<ImgHTMLAttributes<HTMLImageElement>, 'className' | 'fetchPriority' | 'onClick'>) {
   const [tried, setTried] = useState<ClientGithubRouteCandidate[]>([])
   const route = tried.at(-1)
+  const activeSrc = src === undefined ? undefined : route?.url ?? src
   return (
-    <img {...props} src={src === undefined ? undefined : route?.url ?? src} alt=""
+    <img {...props} src={activeSrc} alt=""
       loading="lazy" decoding="async" referrerPolicy="no-referrer"
-      onLoad={() => { if (route !== undefined) rememberGithubRoute('raw', route.proxy) }}
+      onLoad={() => {
+        if (activeSrc !== undefined) recordLoadedThumbUrl(original, activeSrc)
+        if (route !== undefined) rememberGithubRoute('raw', route.proxy)
+      }}
       onError={() => {
         const next = nextThumbnailRoute(original, tried)
         if (next !== undefined) setTried([...tried, next])
@@ -390,6 +419,7 @@ export function resetThemePreviewCache(): void {
 export const discoveryScan = new DiscoveryScan(() => {
   resetScreenshotsCache()
   resetThemePreviewCache()
+  resetLoadedThumbUrls()
 })
 
 /** README fetch + geometry probes, shared across search/page remounts. */

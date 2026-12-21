@@ -138,4 +138,31 @@ describe('recent strip hover & focus autoplay pause', () => {
     vi.advanceTimersByTime(30_000)
     expect(scrollCalls).toEqual([])
   })
+
+  it('pauses autoplay while scrolled out of view and resumes when back in view', () => {
+    vi.useFakeTimers()
+    let callback: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null
+    const origIO = globalThis.IntersectionObserver
+    class MockIntersectionObserver {
+      constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) { callback = cb }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
+    try {
+      const { scrollCalls } = mountWithRow()
+      expect(callback).not.toBeNull()
+      callback!([{ isIntersecting: false }])
+      vi.advanceTimersByTime(30_000)
+      expect(scrollCalls).toEqual([])
+
+      callback!([{ isIntersecting: true }])
+      vi.advanceTimersByTime(9_900)
+      expect(scrollCalls).toEqual([])
+      vi.advanceTimersByTime(200)
+      expect(scrollCalls).toEqual([3 * 308])
+    } finally {
+      vi.stubGlobal('IntersectionObserver', origIO)
+    }
+  })
 })

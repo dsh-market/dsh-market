@@ -43,8 +43,9 @@ header a:hover{color:var(--accent)}
    500ms window CLS forgives after an interaction, so an unreserved button
    resizes the install box and counts as an unexpected shift. It was the single
    largest CLS source on this page. */
-.install button{border:none;background:var(--accent);color:#fff;border-radius:8px;padding:.4rem .9rem;font-size:.8rem;cursor:pointer;font-weight:600;min-width:5.5rem}
-.install button:hover{filter:brightness(1.1)}
+.install button{border:none;background:var(--accent);color:#fff;border-radius:8px;padding:.4rem .9rem;font-size:.8rem;cursor:pointer;font-weight:600;min-width:5.5rem;transition:opacity 120ms ease,transform 120ms cubic-bezier(.16,1,.3,1)}
+.install button:hover{opacity:.9}
+.install button:active{transform:scale(.97)}
 .sub{margin-top:.8rem;font-size:.85rem;color:var(--ink3)}
 .sub a{color:var(--accent);text-decoration:none}
 .about{margin-top:3.5rem;border-top:1px solid var(--line);padding-top:2.5rem}
@@ -83,6 +84,7 @@ footer .disclaimer{flex-basis:100%;font-size:.8rem;color:var(--ink3)}
 .sponsor a{display:inline-flex;align-items:center;gap:.4rem;color:var(--ink2);text-decoration:none}
 .sponsor a:hover{color:var(--accent)}
 .sponsor img{height:36px;width:auto;border-radius:6px;display:block;background:#fff;object-fit:contain}
+@media (prefers-reduced-motion:reduce){.install button{transition:none}.install button:active{transform:none}}
 </style>
 __HOME_CSS__
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6fdc1fdb390e417599a363e3109357b2"}'></script><!-- End Cloudflare Web Analytics -->

@@ -43,8 +43,9 @@ header a:hover{color:var(--accent)}
 /* 为按钮可能显示的最长文案预留宽度。点击后文案变成「已复制!」，1.5 秒后变回——
    这个变回发生在点击 500ms 之后，超出了 CLS 对交互的豁免窗口，按钮不预留宽度
    就会撑动整个 install 盒子，被计为意外布局偏移。它是本页最大的 CLS 来源。 */
-.install button{border:none;background:var(--accent);color:#fff;border-radius:8px;padding:.4rem .9rem;font-size:.8rem;cursor:pointer;font-weight:600;min-width:5.5rem}
-.install button:hover{filter:brightness(1.1)}
+.install button{border:none;background:var(--accent);color:#fff;border-radius:8px;padding:.4rem .9rem;font-size:.8rem;cursor:pointer;font-weight:600;min-width:5.5rem;transition:opacity 120ms ease,transform 120ms cubic-bezier(.16,1,.3,1)}
+.install button:hover{opacity:.9}
+.install button:active{transform:scale(.97)}
 .sub{margin-top:.8rem;font-size:.85rem;color:var(--ink3)}
 .about{margin-top:3.5rem;border-top:1px solid var(--line);padding-top:2.5rem}
 .about h2{font-size:1.15rem;text-align:center}
@@ -82,6 +83,7 @@ footer .disclaimer{flex-basis:100%;font-size:.8rem;color:var(--ink3)}
 .sponsor a{display:inline-flex;align-items:center;gap:.4rem;color:var(--ink2);text-decoration:none}
 .sponsor a:hover{color:var(--accent)}
 .sponsor img{height:36px;width:auto;border-radius:6px;display:block;background:#fff;object-fit:contain}
+@media (prefers-reduced-motion:reduce){.install button{transition:none}.install button:active{transform:none}}
 </style>
 __HOME_CSS__
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6fdc1fdb390e417599a363e3109357b2"}'></script><!-- End Cloudflare Web Analytics -->

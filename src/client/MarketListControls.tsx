@@ -2,7 +2,7 @@
  * List chrome shared by the Discover / Favorites / Themes / Installed tabs: pagination hooks, filter and sort menus, pager, load-more and empty-result rows.
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   DEFAULT_PAGE_SIZE,
@@ -260,10 +260,35 @@ export function EmptyResults({ message, onClear, t }: {
  * `.pager`/`.pagerPages` are nowrap with tight paddings — a wrapping pager
  * reads as broken here. */
 /** Plugins tab: one more chunk, in place. Settings and the sidebar keep Pager. */
+/**
+ * Auto-loads the next chunk via IntersectionObserver as the reader approaches
+ * the bottom of the list, while keeping the manual "Load more" button as an
+ * immediate fallback (keyboard navigation, fast scrolling, or environments
+ * without IntersectionObserver).
+ */
 export function LoadMore({ more, onLoad, t }: { more: number; onLoad: () => void; t: Translate }) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const onLoadRef = useRef(onLoad)
+  onLoadRef.current = onLoad
+  const triggeredForRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (more <= 0) return
+    const el = sentinelRef.current
+    if (el === null || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(entries => {
+      const hit = entries.some(entry => entry.isIntersecting && entry.boundingClientRect.height > 0)
+      if (!hit || triggeredForRef.current === more) return
+      triggeredForRef.current = more
+      onLoadRef.current()
+    }, { rootMargin: '240px 0px' })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [more])
+
   if (more <= 0) return null
   return (
-    <div className={css.loadMore}>
+    <div ref={sentinelRef} className={css.loadMore}>
       <Button variant="outline" size="sm" onClick={onLoad}>{t('loadMore')}</Button>
     </div>
   )

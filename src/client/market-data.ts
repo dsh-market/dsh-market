@@ -2251,7 +2251,12 @@ export function compareInstalledRows(
  * layouts favour the earlier ranks' shortest-column assignments, rather than
  * whichever mirrored/reordered arrangement the enumeration happened to visit.
  */
-export function balanceColumns(heights: readonly number[], columns: number, gap = 10): number[] {
+export function balanceColumns(
+  heights: readonly number[],
+  columns: number,
+  gap = 10,
+  initialDepths?: readonly number[],
+): number[] {
   // No reliable heights (e.g. a hidden container or a layout-less DOM) means
   // there is no evidence that reordering the ranked columns will improve them.
   for (const measured of heights) {
@@ -2262,7 +2267,10 @@ export function balanceColumns(heights: readonly number[], columns: number, gap 
   const tail = Math.min(heights.length, columns === 2 ? 12 : 9)
   const head = heights.length - tail
   const height = (index: number): number => (heights[index] ?? 0) + gap
-  const depth = Array.from({ length: columns }, () => 0)
+  const depth = Array.from({ length: columns }, (_value, column) => {
+    const start = initialDepths?.[column]
+    return typeof start === 'number' && Number.isFinite(start) && start > 0 ? start : 0
+  })
   const placeShortest = (index: number, depths: number[]): number => {
     let shortest = 0
     for (let column = 1; column < columns; column += 1) if (depths[column]! < depths[shortest]!) shortest = column

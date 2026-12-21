@@ -735,7 +735,7 @@ export function useMarketRender(c: MarketRenderIn) {
             <div className={css.bar}>
               <div
                 className={progressPct !== null ? css.barFill : `${css.barFill} ${css.barWave}`}
-                style={progressPct !== null ? { width: `${progressPct}%` } : undefined}
+                style={progressPct !== null ? { transform: `scaleX(${String(Math.max(0, Math.min(100, progressPct)) / 100)})` } : undefined}
               />
             </div>
           </div>
@@ -878,7 +878,7 @@ export function useMarketRender(c: MarketRenderIn) {
               <div className={css.bar}>
                 <div
                   className={progressPct !== null ? css.barFill : `${css.barFill} ${css.barWave}`}
-                  style={progressPct !== null ? { width: `${progressPct}%` } : undefined}
+                  style={progressPct !== null ? { transform: `scaleX(${String(Math.max(0, Math.min(100, progressPct)) / 100)})` } : undefined}
                 />
               </div>
             </div>

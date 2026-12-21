@@ -5,7 +5,7 @@
  * only carries layout, cards, and the few bespoke surfaces without a
  * primitive (progress bar, banners, tabs, swatches). */
 
-.root{height:100%;display:flex;flex-direction:column;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);position:relative;container-type:inline-size}
+.root{--dshm-dur-instant:120ms;--dshm-dur-fast:160ms;--dshm-dur-base:220ms;--dshm-dur-slow:280ms;--dshm-ease-out:cubic-bezier(.16,1,.3,1);--dshm-ease-std:cubic-bezier(.2,0,0,1);height:100%;display:flex;flex-direction:column;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);position:relative;container-type:inline-size}
 .head{display:flex;flex-direction:column;gap:8px;padding:0 4px 4px}
 /* One identity line: the sentence describes the section, the cluster on the
    right says which section — the host's pageHead already carries the name, so
@@ -23,13 +23,15 @@
 /* Wrap instead of clipping controls or the Tasks popover in narrow panels.
    position:relative is the popover's anchor — see .opPanel (#866). */
 .tabs{position:relative;display:flex;flex-wrap:wrap;gap:4px;padding:0 0 2px;margin-left:-10px;align-items:center}
-.tab{position:relative;display:inline-flex;align-items:center;height:32px;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary,#5c6570);padding:0 10px;border-radius:var(--dsw-radius-sm,#8px);cursor:pointer;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}
+.tab{position:relative;display:inline-flex;align-items:center;height:32px;border:none;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary,#5c6570);padding:0 10px;border-radius:var(--dsw-radius-sm,#8px);cursor:pointer;white-space:nowrap;transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .tab:hover:not(.on){background:var(--dsw-alias-interactive-bg-hover,#2631480f);color:var(--dsw-alias-label-primary,#1f2328)}
+.tab:active{transform:scale(.97)}
 .tab.on{color:var(--dsw-alias-label-primary,#1f2328);font-weight:600}
 /* The underline is its own box, inset to the label rather than the button:
    the same 2px drawn as an inset box-shadow inherited the button's 8px radius
    and curled up at both ends, which read as a bracket rather than an underline. */
-.tab.on::after{content:'';position:absolute;left:10px;right:10px;bottom:3px;height:2px;border-radius:1px;background:var(--dsw-alias-label-primary,#1f2328)}
+.tab.on::after{content:'';position:absolute;left:10px;right:10px;bottom:3px;height:2px;border-radius:1px;background:var(--dsw-alias-label-primary,#1f2328);transform-origin:center;animation:dshmTabUnderline var(--dshm-dur-fast) var(--dshm-ease-out)}
+@keyframes dshmTabUnderline{from{opacity:0;transform:scaleX(.35)}to{opacity:1;transform:scaleX(1)}}
 /* Second-level tabs under "Advanced" — same button styling as .tabs so the
    two read as one family, but no full-width bottom border of its own: that
    border is what visually says "top-level tab row", and having two of them
@@ -98,7 +100,11 @@
   border-radius:99px;
   background:var(--dsw-alias-bg-layer-1,#fff);
   box-shadow:var(--dsw-shadow-lv1,0 4px 12px rgba(31,35,40,.08));
+  animation:dshmFloatIn var(--dshm-dur-base,220ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1));
+  transition:transform var(--dshm-dur-instant,120ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1));
 }
+.top:active{transform:scale(.95)}
+@keyframes dshmFloatIn{from{opacity:0;transform:translate3d(0,8px,0) scale(.94)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 .topBtn{width:38px;height:38px;border-radius:99px;padding:0}
 .tag{border:.5px solid var(--dsw-alias-border-l3,#d9dde3);color:var(--dsw-alias-label-secondary,#5c6570);border-radius:999px;flex-shrink:0;padding:1px 8px;font-size:11px;line-height:17px;font-weight:500;white-space:nowrap}
 button.tag{appearance:none;font:inherit;font-size:11px;line-height:17px;font-weight:500;background:transparent;cursor:pointer}
@@ -137,17 +143,33 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    isn't defined in this package (its CSS module ships with the host app),
    so this has to out-rank any plausible dialog layer, not just tie and win
    on DOM order. */
-.lightbox{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
-.lightboxImg{max-width:90vw;max-height:85vh;object-fit:contain;border-radius:4px;cursor:default}
-.lightboxClose{position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:99px;border:none;background:rgba(255,255,255,.12);color:#fff;font-size:22px;line-height:1;display:grid;place-items:center;cursor:pointer}
+.lightbox{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;cursor:zoom-out;animation:dshmFadeIn var(--dshm-dur-fast,160ms) ease-out}
+.lightboxStage{position:relative;display:grid;place-items:center;min-width:240px;min-height:160px;max-width:90vw;max-height:85vh;cursor:default}
+.lightboxImg{max-width:90vw;max-height:85vh;object-fit:contain;border-radius:4px;cursor:default;display:block}
+.lightboxImgPending{position:absolute;inset:0;margin:auto;opacity:0;pointer-events:none}
+.lightboxImgReady{position:relative;animation:dshmScaleIn var(--dshm-dur-base,220ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1))}
+.lightboxThumb{max-width:90vw;max-height:85vh;object-fit:contain;border-radius:4px;display:block;opacity:.82;animation:dshmFadeIn var(--dshm-dur-instant,120ms) ease-out}
+.lightboxThumbFallback{opacity:1}
+.lightboxStatus{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(15,17,21,.78);border:.5px solid rgba(255,255,255,.16);color:rgba(255,255,255,.92);font-size:12px;line-height:16px;white-space:nowrap;animation:dshmFadeIn var(--dshm-dur-instant,120ms) ease-out}
+.lightboxStatus .spin{color:rgba(255,255,255,.9)}
+.lightboxRetry{padding:2px 8px;border-radius:999px;border:.5px solid rgba(255,255,255,.32);background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:12px;line-height:16px;cursor:pointer;transition:background-color var(--dshm-dur-instant,120ms) ease,transform var(--dshm-dur-instant,120ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1))}
+.lightboxRetry:hover{background:rgba(255,255,255,.22)}
+.lightboxRetry:active{transform:scale(.95)}
+.lightboxClose{position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:99px;border:none;background:rgba(255,255,255,.12);color:#fff;font-size:22px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background-color var(--dshm-dur-instant,120ms) ease,transform var(--dshm-dur-instant,120ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1))}
 .lightboxClose:hover{background:rgba(255,255,255,.22)}
-.lightboxNav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:99px;border:none;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer}
+.lightboxClose:active{transform:scale(.94)}
+.lightboxNav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:99px;border:none;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background-color var(--dshm-dur-instant,120ms) ease,transform var(--dshm-dur-instant,120ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1))}
 .lightboxNav:hover{background:rgba(255,255,255,.22)}
+.lightboxNav:active{transform:translateY(-50%) scale(.94)}
 .lightboxPrev{left:16px}
 .lightboxNext{right:16px}
-.lightboxDots{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);display:flex;gap:8px}
-.lightboxDot{width:7px;height:7px;border-radius:99px;background:rgba(255,255,255,.4);cursor:pointer}
-.lightboxDotOn{background:#fff}
+.lightboxFooter{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:10px;padding:5px 12px;border-radius:999px;background:rgba(0,0,0,.42)}
+.lightboxDots{display:flex;align-items:center;gap:8px}
+.lightboxDot{width:7px;height:7px;border-radius:99px;background:rgba(255,255,255,.4);cursor:pointer;transition:transform var(--dshm-dur-instant,120ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1)),background-color var(--dshm-dur-instant,120ms) ease}
+.lightboxDotOn{background:#fff;transform:scale(1.25)}
+.lightboxCount{font-size:12px;line-height:16px;color:rgba(255,255,255,.82);font-variant-numeric:tabular-nums;user-select:none}
+@keyframes dshmFadeIn{from{opacity:0}to{opacity:1}}
+@keyframes dshmScaleIn{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
 .cmd{font-size:11px;line-height:18px;background:var(--dsw-alias-bg-layer-2,#f3f4f6);border-radius:6px;padding:8px 10px;font-family:var(--ds-font-family-code,ui-monospace,Menlo,Consolas,monospace);margin:8px 0 0;word-break:break-all}
 /* flex-wrap so a long warning + trailing link wraps like normal text — the
    deprecated-plugin warning below (.depLine) is the same icon+text+link
@@ -195,13 +217,16 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .confirmPanelRowStatic{cursor:default}
 .confirmPanel[data-state="unchecked"]{border-style:dashed;background:color-mix(in srgb, var(--fold-bg) 35%, transparent)}
 .confirmPanelMeta{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary,#6b7280);text-align:right}
-.confirmPanelChevron{flex:none;color:var(--dsw-alias-label-tertiary,#8b93a1)}
-.confirmPanelBody{display:flex;flex-direction:column;gap:10px;padding:0 12px 10px 16px}
+.confirmPanelChevron{flex:none;color:var(--dsw-alias-label-tertiary,#8b93a1);transition:transform var(--dshm-dur-instant) var(--dshm-ease-std)}
+.confirmPanelChevronOpen{transform:rotate(90deg)}
+.confirmPanelBody{display:flex;flex-direction:column;gap:10px;padding:0 12px 10px 16px;animation:dshmReveal var(--dshm-dur-fast) var(--dshm-ease-out)}
+@keyframes dshmReveal{from{opacity:0;transform:translate3d(0,-3px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 .confirmCmd{display:flex;align-items:center;gap:8px}
 .confirmPanel .cmd{flex:1;min-width:0;margin:0;padding:0;background:transparent;border-radius:0;line-height:24px}
-.confirmCopied{flex:none;font-size:12px;line-height:24px;color:var(--dsw-alias-state-success-primary,#22c55e);white-space:nowrap}
-.confirmCopy{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--fold-ink,#1c1d1f);cursor:pointer}
+.confirmCopied{flex:none;font-size:12px;line-height:24px;color:var(--dsw-alias-state-success-primary,#22c55e);white-space:nowrap;animation:dshmReveal var(--dshm-dur-instant) var(--dshm-ease-out)}
+.confirmCopy{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--fold-ink,#1c1d1f);cursor:pointer;transition:background-color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .confirmCopy:hover{background:color-mix(in srgb, var(--fold-ink, #1c1d1f) 8%, transparent)}
+.confirmCopy:active{transform:scale(.94)}
 .confirmCopy:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}
 .confirmPanel .caps{gap:6px;padding:0}
 .confirmPanel .caps .capChip{background:var(--fold-on-ink,#fff);border:1px solid var(--fold-border,#e7e8ea);border-radius:999px;padding:2px 8px;color:var(--fold-ink,#1c1d1f);font-size:12px;line-height:18px}
@@ -247,7 +272,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    order and the accessibility tree. Compound selector so overflow:hidden
    beats .recentRow's overflow-x:auto by specificity, not source order. */
 .recentRow.recentCollapsed{max-height:0;overflow:hidden;visibility:hidden;margin-bottom:0;padding-bottom:0}
-.recentTile{display:flex;flex-direction:column;justify-content:space-between;gap:8px;height:128px;box-sizing:border-box;overflow:hidden;padding:12px 14px;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-lg,16px);transition:background-image 160ms cubic-bezier(.16,1,.3,1)}
+.recentTile{display:flex;flex-direction:column;justify-content:space-between;gap:8px;height:128px;box-sizing:border-box;overflow:hidden;padding:12px 14px;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-lg,16px);contain:layout style}
 .recentTile .installBtn.installBtn{height:24px;min-height:24px;padding:0 8px}
 .recentAv.recentAv{width:40px;height:40px;font-size:15px;flex-shrink:0}
 .recentSponsorLogo.recentSponsorLogo{border-radius:8px;background:#000}
@@ -336,10 +361,10 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .favoritesStaleName{min-width:0;overflow-wrap:anywhere}
 .favoritesStaleOnly{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
 .themeGallery{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch;gap:10px}
-.themeCard{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,#fff);transition:border-color 160ms cubic-bezier(.16,1,.3,1),box-shadow 160ms cubic-bezier(.16,1,.3,1),transform 160ms cubic-bezier(.16,1,.3,1)}
+.themeCard{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,#fff);contain:layout style;transition:border-color var(--dshm-dur-fast) var(--dshm-ease-out),transform var(--dshm-dur-fast) var(--dshm-ease-out)}
 .themeCard:hover{border-color:var(--dsw-alias-label-dimmed,#c8ccd4);box-shadow:var(--dsw-shadow-lv1,0 4px 12px rgba(31,35,40,.08));transform:translateY(-1px)}
 .themeCover{position:relative;display:block;width:100%;aspect-ratio:16/10;overflow:hidden;padding:0;border:0;border-bottom:.5px solid var(--dsw-alias-border-l3,#d9dde3);border-radius:0;background:var(--dsw-alias-bg-layer-2,#f3f4f6);color:var(--dsw-alias-label-secondary,#6b7280);cursor:zoom-in}
-.themeCover img{display:block;width:100%;height:100%;object-fit:contain;background:var(--dsw-alias-bg-layer-2,#f3f4f6);transition:transform 180ms cubic-bezier(.16,1,.3,1)}
+.themeCover img{display:block;width:100%;height:100%;object-fit:contain;background:var(--dsw-alias-bg-layer-2,#f3f4f6);transition:transform var(--dshm-dur-fast) var(--dshm-ease-out)}
 .themeCover:hover img{transform:scale(1.012)}
 .themeCover:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4f6ef7);outline-offset:-3px}
 .themeCoverEmpty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:default;color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:12px;line-height:18px;background:var(--dsw-alias-bg-module-platform,#f4f5f7);border-radius:var(--dsw-radius-lg,16px) 0 0 0}
@@ -499,13 +524,18 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    footer, reading as a layout bug rather than "this one's row-mate had a
    longer description". Un-stretched, any leftover row height sits outside
    the card as ordinary grid gutter instead. */
-.card{background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-xl,20px);padding:12px 14px;display:flex;flex-direction:column;gap:10px;align-self:start;min-width:0;transition:background-image 160ms cubic-bezier(.16,1,.3,1)}
+.card{background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-xl,20px);padding:12px 14px;display:flex;flex-direction:column;gap:10px;align-self:start;min-width:0;contain:layout style}
+/* Newly appended cards ("Load more") enter smoothly via compositor-only
+   opacity + translate3d; stagger is capped at 8 cards (~144ms max). */
+.cardEnter{--dshm-stagger:0;animation:dshmCardEnter var(--dshm-dur-base) var(--dshm-ease-out) calc(var(--dshm-stagger) * 18ms) both}
+@keyframes dshmCardEnter{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 /* Card / recent-tile hover: wash only. Install stays outline until the
    pointer is on the button — black fill means "this is what you press".
    Fenced to `@media (hover: hover)` so a tap cannot latch the wash. */
 @media (hover: hover){
   .card:hover,.recentTile:hover{background-image:linear-gradient(var(--dsw-alias-interactive-bg-hover,#2631480f),var(--dsw-alias-interactive-bg-hover,#2631480f))}
   .installBtn:hover:not(:disabled){border-color:transparent;background:var(--dsw-alias-button-primary-fill,#0f1115);color:var(--dsw-alias-label-primary-foreground,#fff)}
+  .top:hover{transform:translate3d(0,-1px,0)}
 }
 .row1{display:flex;align-items:flex-start;gap:10px;min-width:0}
 .cardAction{flex-shrink:0;display:inline-flex;align-items:center}
@@ -685,9 +715,11 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 @keyframes sp{to{transform:rotate(360deg)}}
 .progress{display:flex;align-items:center;flex-wrap:wrap;gap:9px;background:var(--dsw-alias-bg-layer-2,#f3f4f6);border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:8px;padding:8px 12px;font-size:12px;margin:0;color:var(--dsw-alias-label-secondary,#6b7280)}
 .bar{width:100%;height:4px;border-radius:99px;background:var(--dsw-alias-border-l1,#e5e7eb);overflow:hidden}
-.barFill{height:100%;border-radius:99px;background:var(--dsw-alias-brand-primary,#4f6ef7);transition:width .6s ease}
-.barWave{width:30%;animation:dshmSlide 1.2s ease-in-out infinite}
-@keyframes dshmSlide{0%{margin-left:-30%}100%{margin-left:100%}}
+/* Compositor-only progress fill and indeterminate sweep: transform never forces
+   layout/paint reflows across frames. */
+.barFill{width:100%;height:100%;background:var(--dsw-alias-brand-primary,#4f6ef7);transform-origin:left center;transition:transform var(--dshm-dur-slow) var(--dshm-ease-out)}
+.barWave{width:30%;transform-origin:left center;animation:dshmSlide 1.2s var(--dshm-ease-std) infinite}
+@keyframes dshmSlide{0%{transform:translate3d(-100%,0,0)}100%{transform:translate3d(340%,0,0)}}
 .irow .progress{margin-top:8px}
 .progress code{font-family:var(--ds-font-family-code,ui-monospace,Menlo,Consolas,monospace);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{color:var(--dsw-alias-label-secondary,#5c6570);font-size:13px;line-height:20px;margin:0 auto;max-width:520px;padding:56px 32px 40px;text-align:center}
@@ -776,7 +808,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
            background:color-mix(in srgb, var(--dsw-alias-state-success-primary,#16a34a) 10%, transparent)}
 /* The name owns the line; the version and source sit on the meta line below,
    so a long name cannot push them out (#257). */
-.irow{transition:background-image 160ms cubic-bezier(.16,1,.3,1)}
+.irow{contain:layout style}
 .irow:hover{background-image:linear-gradient(var(--dsw-alias-interactive-bg-hover,#2631480f),var(--dsw-alias-interactive-bg-hover,#2631480f))}
 .irowHead{display:flex;align-items:flex-start;gap:8px;min-width:0}
 .irowHead .irowName{flex:1 1 0;min-width:0}
@@ -843,7 +875,8 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
          color:var(--dsw-alias-label-primary,#1f2328);
          background:var(--dsw-alias-bg-layer-1,#fff);
          border:.5px solid var(--dsw-alias-border-l3,#d9dde3);
-         transition:background-color 120ms ease,color 120ms ease,border-color 120ms ease}
+         transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,border-color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
+.opEntry:active{transform:scale(.97)}
 /* Idle used to be bare text, and bare text at the end of a tab row reads as a
    caption: it is the only way into the task list, and it looked like it could
    not be clicked. Idle is a quiet chip on the host's grouped surface instead —
@@ -852,7 +885,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .opEntry:hover{color:var(--dsw-alias-label-primary,#1f2328);border-color:var(--dsw-alias-border-l2,#e5e7eb);
                background:var(--dsw-alias-bg-module-platform,#f4f5f7)}
 .opChevron{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary,#8b93a1);
-           transition:transform 140ms cubic-bezier(.16,1,.3,1)}
+           transition:transform var(--dshm-dur-instant) var(--dshm-ease-std)}
 .opChevronOpen{transform:rotate(180deg)}
 .opEntryAlert{border-color:var(--dsw-alias-state-error-primary,#dc2626);color:var(--dsw-alias-state-error-primary,#dc2626)}
 .opDot{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:99px;
@@ -864,7 +897,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
          max-height:70vh;overflow-y:auto;border-radius:12px;
          background:var(--dsw-alias-bg-layer-1,#fff);
          border:1px solid var(--dsw-alias-border-l3,#d9dde3);
-         box-shadow:0 20px 52px rgba(0,0,0,.28)}
+         box-shadow:0 20px 52px rgba(0,0,0,.28);
+         transform-origin:top right;animation:dshmPopIn var(--dshm-dur-fast) var(--dshm-ease-out)}
+@keyframes dshmPopIn{from{opacity:0;transform:translate3d(0,-4px,0) scale(.98)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 .opHead{display:flex;align-items:center;gap:8px;padding:9px 14px;
         border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
 .opPanelTitle{font-size:12.5px;font-weight:600}
@@ -890,7 +925,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .opAgents{margin:2px 0 0;font-size:10.5px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .opAgentsSummary{cursor:pointer;list-style:none;font-size:10.5px;line-height:16px;color:var(--dsw-alias-label-secondary,#5c6570)}
 .opAgentsSummary::-webkit-details-marker{display:none}
-.opAgentsSummary::before{content:'\25B8';display:inline-block;width:10px;transition:transform 120ms cubic-bezier(.16,1,.3,1)}
+.opAgentsSummary::before{content:'\25B8';display:inline-block;width:10px;transition:transform var(--dshm-dur-instant) var(--dshm-ease-std)}
 .opAgents[open] > .opAgentsSummary::before{transform:rotate(90deg)}
 .opAgentsList{list-style:none;margin:2px 0 0;padding:0 0 0 12px;display:flex;flex-direction:column;gap:1px}
 .opAgentsId{font-family:var(--ds-font-family-code,ui-monospace,Menlo,Consolas,monospace);font-size:10.5px;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1022,8 +1057,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    grid case in #305: 34px of padding on a 100%-wide box is 34px more than the
    grid cell otherwise. */
 .searchInput.searchInput{width:100%;min-width:0;box-sizing:border-box;padding-right:34px}
-.searchClear{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-secondary,#59636e);font:inherit;font-size:20px;line-height:1;cursor:pointer}
+.searchClear{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-secondary,#59636e);font:inherit;font-size:20px;line-height:1;cursor:pointer;transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .searchClear:hover{background:var(--dsw-alias-bg-layer-2,#f3f4f6);color:var(--dsw-alias-label-primary,#1f2328)}
+.searchClear:active{transform:translateY(-50%) scale(.92)}
 .searchClear:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4f6ef7);outline-offset:1px}
 /* Buttons sharing the row with a description must keep one line (#26, thanks @yanshuai2002) */
 .spec{font-size:11px;color:var(--dsw-alias-label-secondary,#9ca3af);font-family:var(--ds-font-family-code,ui-monospace,Menlo,Consolas,monospace);overflow-wrap:anywhere;min-width:0}
@@ -1063,20 +1099,22 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .deprecate a{color:var(--dsw-alias-state-warn-primary,#b45309);text-decoration:underline}
 .deprecate .src{margin-left:8px}
 .depLine{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.switch{position:relative;width:38px;height:22px;border-radius:99px;border:1px solid var(--dsw-alias-border-l2,#d9dde3);background:var(--dsw-alias-bg-layer-2,#e5e7eb);cursor:pointer;padding:0;flex-shrink:0;transition:background .15s ease,border-color .15s ease}
+.switch{position:relative;width:38px;height:22px;border-radius:99px;border:1px solid var(--dsw-alias-border-l2,#d9dde3);background:var(--dsw-alias-bg-layer-2,#e5e7eb);cursor:pointer;padding:0;flex-shrink:0;transition:background-color var(--dshm-dur-fast) ease,border-color var(--dshm-dur-fast) ease}
 .switchOn{background:var(--dsw-alias-state-success-primary,#16a34a);border-color:var(--dsw-alias-state-success-primary,#16a34a)}
 .switchMixed{background:var(--dsw-alias-state-warn-primary,#b45309);border-color:var(--dsw-alias-state-warn-primary,#b45309)}
-.switchKnob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:99px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s ease}
-.switchOn .switchKnob,.switchMixed .switchKnob{left:18px}
+.switchKnob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:99px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transform:translate3d(0,0,0);transition:transform var(--dshm-dur-fast) var(--dshm-ease-std)}
+.switchOn .switchKnob,.switchMixed .switchKnob{transform:translate3d(16px,0,0)}
 .switch:disabled{opacity:.5;cursor:default}
 .viewBar{display:flex;gap:2px;align-items:center;border:none;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform,#f4f5f7);padding:3px;margin-bottom:12px;width:fit-content}
-.viewBtn{border:none;background:none;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#5c6570);height:26px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);cursor:pointer;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}
+.viewBtn{border:none;background:none;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#5c6570);height:26px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);cursor:pointer;white-space:nowrap;transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .viewBtn:hover{color:var(--dsw-alias-brand-primary,#4f6ef7)}
+.viewBtn:active{transform:scale(.97)}
 .viewOn{background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-weight:600;box-shadow:0 0 0 .5px var(--dsw-alias-border-l3,#0000001f)}
 .groupRow{background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-xl,20px);padding:12px 14px;margin-bottom:10px}
 .groupHead{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
-.groupCollapse{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);cursor:pointer;flex-shrink:0}
+.groupCollapse{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);cursor:pointer;flex-shrink:0;transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .groupCollapse:hover{background:var(--dsw-alias-bg-layer-2,#eef0f4);color:var(--dsw-alias-label-primary,#1f2328)}
+.groupCollapse:active{transform:scale(.92)}
 .groupTitle{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}
 .groupTitle .groupHint{margin-top:0}
 .groupName{font-weight:600;font-size:13px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1115,7 +1153,8 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .hostPreviewHint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280)}
 .hostPreviewTarget{display:flex;flex-direction:column;gap:6px;min-width:0}
 .hostPreviewTabs{display:flex;gap:4px;padding:3px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f3f4f6)}
-.hostPreviewTab{flex:1 1 0;min-width:0;margin:0;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#5c6570);font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hostPreviewTab{flex:1 1 0;min-width:0;margin:0;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#5c6570);font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
+.hostPreviewTab:active:not(:disabled){transform:scale(.97)}
 .hostPreviewTab:disabled{opacity:.45;cursor:default}
 .hostPreviewTabOn{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-weight:600;box-shadow:0 0 0 .5px var(--dsw-alias-border-l3,#d9dde3)}
 .hostPreviewBucketEmpty{margin:0;padding:2px 4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
@@ -1127,8 +1166,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .hostPreviewHistory .hostPreviewPickGroup + .hostPreviewPickGroup{margin-top:8px;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l2,#e5e7eb)}
 .hostPreviewPickLine{margin:0;padding:0 2px;font-size:11px;line-height:16px;font-weight:600;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .hostPreviewPickRow{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
-.hostPreviewPick{display:inline-flex;align-items:center;margin:0;padding:3px 8px;border:0;border-radius:999px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);color:var(--dsw-alias-label-primary,#1f2328);font:inherit;font-size:12px;line-height:18px;font-weight:500;cursor:pointer;white-space:nowrap}
+.hostPreviewPick{display:inline-flex;align-items:center;margin:0;padding:3px 8px;border:0;border-radius:999px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);color:var(--dsw-alias-label-primary,#1f2328);font:inherit;font-size:12px;line-height:18px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .hostPreviewPick:hover{background:var(--dsw-alias-bg-layer-2,#eef0f4)}
+.hostPreviewPick:active{transform:scale(.96)}
 .hostPreviewPickOn{background:var(--dsw-alias-bg-layer-2,#eef0f4);font-weight:600;box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3,#d9dde3)}
 .hostPreviewStatus{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .hostPreviewError{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary,#dc2626)}
@@ -1298,7 +1338,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    the host's own PluginCard one for one — same tokens, same sizes — so the
    market's card is indistinguishable from the rows above and below it. An
    earlier version invented a flat, always-open box and stood out badly. */
-.setCard{border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));background:var(--dsw-alias-bg-layer-3,#fff);border-radius:var(--dsw-radius-lg,16px);list-style:none;transition:border-color .16s,background .16s}
+.setCard{border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));background:var(--dsw-alias-bg-layer-3,#fff);border-radius:var(--dsw-radius-lg,16px);list-style:none;transition:border-color var(--dshm-dur-fast) ease,background-color var(--dshm-dur-fast) ease}
 .setCard:hover{border-color:var(--dsw-alias-label-dimmed,#c8ccd4)}
 .setCardOpen{background:var(--dsw-alias-bg-layer-2,#f7f8fa);border-color:var(--dsw-alias-label-dimmed,#c8ccd4)}
 .setHeader{appearance:none;width:100%;font:inherit;color:inherit;text-align:left;cursor:pointer;background:0 0;border:0;border-radius:var(--dsw-radius-lg,16px);align-items:center;gap:12px;padding:14px 16px;display:flex}
@@ -1306,7 +1346,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .setHeadText{flex-direction:column;flex:1;gap:4px;min-width:0;display:flex}
 .setName{color:var(--dsw-alias-label-primary,#1f2328);font-size:15px;font-weight:600;line-height:1.4}
 .setDesc{color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:13px;line-height:1.5}
-.setChevron{color:var(--dsw-alias-label-tertiary,#8b93a1);flex:none;display:inline-flex;transition:transform .16s}
+.setChevron{color:var(--dsw-alias-label-tertiary,#8b93a1);flex:none;display:inline-flex;transition:transform var(--dshm-dur-fast) var(--dshm-ease-std)}
 .setChevronOpen{transform:rotate(180deg)}
 .setBody{border-top:1px solid var(--dsw-alias-border-l2,#e5e7eb);margin:0 16px;padding-bottom:8px}
 .setRow{display:flex;align-items:center;gap:12px;padding:12px 0}
@@ -1500,13 +1540,13 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
             background:var(--dsw-alias-bg-layer-1,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde3);border-radius:var(--dsw-radius-lg,16px);
             box-shadow:0 12px 32px rgba(15,23,42,.16),0 2px 6px rgba(15,23,42,.08);
             transform-origin:top right;transform:scale(.6);opacity:0;visibility:hidden;pointer-events:none;
-            transition:transform 220ms cubic-bezier(.16,1,.3,1) 0ms,opacity 160ms ease 0ms,visibility 0s linear 220ms}
+            transition:transform var(--dshm-dur-base) var(--dshm-ease-out) 0ms,opacity var(--dshm-dur-fast) ease 0ms,visibility 0s linear var(--dshm-dur-base)}
 .sponsorWrap:hover .sponsorPop,.sponsorWrap:focus-within .sponsorPop{transform:scale(1);opacity:1;visibility:visible;pointer-events:auto;
-            transition:transform 260ms cubic-bezier(.16,1,.3,1) 120ms,opacity 180ms ease 120ms,visibility 0s linear 120ms}
+            transition:transform var(--dshm-dur-base) var(--dshm-ease-out) 120ms,opacity var(--dshm-dur-fast) ease 120ms,visibility 0s linear 120ms}
 .sponsorPopTitle{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .sponsorPopGrid{display:grid;gap:6px}
 .sponsorPopItem{display:flex;flex-direction:column;gap:4px;min-width:0;padding:10px;border-radius:12px;color:inherit;text-decoration:none;
-                transition:background-color 160ms ease}
+                transition:background-color var(--dshm-dur-fast) ease}
 .sponsorPopItem:hover{background:var(--dsw-alias-interactive-bg-hover,#2631480f)}
 .sponsorPopLogo{display:flex;align-items:center;justify-content:center;height:44px;padding:6px 10px;box-sizing:border-box;border-radius:8px;background:#fff;
                 border:.5px solid var(--dsw-alias-border-l3,#d9dde3)}
@@ -1518,8 +1558,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 /* Compact header: ··· after the tabs, update actions on Installed. */
 .headMore{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:28px;min-width:28px;padding:0 6px;
           border:none;border-radius:8px;background:none;font:inherit;font-size:14px;letter-spacing:1px;cursor:pointer;
-          color:var(--dsw-alias-label-secondary,#5c6570)}
+          color:var(--dsw-alias-label-secondary,#5c6570);transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .headMore:hover,.headMore[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover,#2631480f);color:var(--dsw-alias-label-primary,#1f2328)}
+.headMore:active{transform:scale(.94)}
 .installedTopRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .installedTopRow > .viewBar{margin-bottom:0}
 .installedBatch{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-left:auto}
@@ -1528,12 +1569,14 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 [data-dsh-market-plugins-tab="true"]:not([data-dsh-market-fullscreen="true"]) .head{padding:2px 4px 2px;gap:4px}
 .bannerSub{margin-left:8px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .bannerClose{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:24px;height:24px;margin-right:-4px;
-             border:none;border-radius:6px;background:none;cursor:pointer;color:var(--dsw-alias-label-tertiary,#8b93a1)}
+             border:none;border-radius:6px;background:none;cursor:pointer;color:var(--dsw-alias-label-tertiary,#8b93a1);
+             transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .bannerClose:hover{background:var(--dsw-alias-interactive-bg-hover,#2631480f);color:var(--dsw-alias-label-primary,#1f2328)}
+.bannerClose:active{transform:scale(.92)}
 /* Tasks and ··· sit with the tabs on the left, so the Tasks
    panel hangs from its own button instead of the row's right edge. */
 .tabs .opWrap{position:relative}
-.tabs .opPanel{left:0;right:auto;max-width:min(460px,calc(100cqw - 24px))}
+.tabs .opPanel{left:0;right:auto;transform-origin:top left;max-width:min(460px,calc(100cqw - 24px))}
 /* The right side of the row is the sponsors' alone, so the logos can be read. */
 [data-dsh-market-plugins-tab="true"] .sponsorMark{gap:10px}
 [data-dsh-market-plugins-tab="true"] .sponsorLogo{height:24px;max-width:80px;border-radius:4px}
@@ -1550,8 +1593,10 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .descOpen:hover{color:var(--dsw-alias-label-secondary,#5c6570)}
 .recentArrows{display:inline-flex;align-items:center;gap:2px;margin-left:auto}
 .recentArrow{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:none;border-radius:8px;
-             background:none;cursor:pointer;color:var(--dsw-alias-label-secondary,#5c6570)}
+             background:none;cursor:pointer;color:var(--dsw-alias-label-secondary,#5c6570);
+             transition:background-color var(--dshm-dur-instant) ease,color var(--dshm-dur-instant) ease,transform var(--dshm-dur-instant) var(--dshm-ease-out)}
 .recentArrow:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,#2631480f);color:var(--dsw-alias-label-primary,#1f2328)}
+.recentArrow:active:not(:disabled){transform:scale(.92)}
 .recentArrow:disabled{opacity:.35;cursor:default}
 /* /find-plugin card (chat command row) and the AI search results that share it */
 .fpRow{display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--dsw-alias-label-primary,#1f2328)}
@@ -1592,11 +1637,13 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .aiLabel{font-weight:500}
 .searchField[data-ai] .searchInput.searchInput{padding-right:150px}
 .searchField[data-ai] .searchClear{right:128px}
-.fpOverlay{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.32);pointer-events:auto}
-.fpDialog{width:min(760px,100%);max-height:calc(100vh - 48px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:16px 18px 18px;border-radius:14px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 12px 40px rgba(0,0,0,.2);color:var(--dsw-alias-label-primary,#1f2328);font-size:13px}
+.fpOverlay{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.32);pointer-events:auto;animation:dshmFadeIn var(--dshm-dur-fast,160ms) ease-out}
+.fpDialog{width:min(760px,100%);max-height:calc(100vh - 48px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:16px 18px 18px;border-radius:14px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 12px 40px rgba(0,0,0,.2);color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;animation:dshmDialogIn var(--dshm-dur-base,220ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1))}
+@keyframes dshmDialogIn{from{opacity:0;transform:translate3d(0,6px,0) scale(.985)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 .fpDialogHead{display:flex;align-items:center;justify-content:space-between;color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:12px}
-.fpClose{border:0;background:none;font:inherit;font-size:20px;line-height:1;cursor:pointer;color:var(--dsw-alias-label-tertiary,#8b93a1);padding:2px 6px;border-radius:6px}
+.fpClose{border:0;background:none;font:inherit;font-size:20px;line-height:1;cursor:pointer;color:var(--dsw-alias-label-tertiary,#8b93a1);padding:2px 6px;border-radius:6px;transition:background-color var(--dshm-dur-instant,120ms) ease,color var(--dshm-dur-instant,120ms) ease,transform var(--dshm-dur-instant,120ms) var(--dshm-ease-out,cubic-bezier(.16,1,.3,1))}
 .fpClose:hover{background:var(--dsw-alias-interactive-bg-hover,#2631480f);color:var(--dsw-alias-label-primary,#1f2328)}
+.fpClose:active{transform:scale(.92)}
 .fpConsent{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
 .fpConsent [data-tone="error"]{color:var(--dsw-alias-state-error-primary,#d92d20)}
 .fpLink{margin:0;padding:0;border:0;background:none;font:inherit;color:var(--dsw-alias-state-business-primary,#4f6ef7);cursor:pointer}
@@ -1623,5 +1670,17 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .setCatalogLock{color:var(--dsw-alias-label-secondary,#6b7280);font-size:11px;white-space:nowrap}
 .addMenuCopy{display:flex;flex-direction:column;gap:2px;white-space:normal;text-align:left}
 .addMenuDescription{overflow-wrap:anywhere;max-height:36px;color:var(--dsw-alias-label-secondary,#6b7280);font-size:12px;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.addMenuFallback{display:flex;align-items:center;gap:10px;width:100%;min-height:72px;padding:6px 12px;border:0;border-radius:8px;background:none;font:inherit;color:inherit;cursor:pointer}
+.addMenuFallback{display:flex;align-items:center;gap:10px;width:100%;min-height:72px;padding:6px 12px;border:0;border-radius:8px;background:none;font:inherit;color:inherit;cursor:pointer;transition:background-color var(--dshm-dur-instant) ease}
 .addMenuFallback:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+
+/* Unified reduced-motion degradation: drop entrance/displacement motion while
+   keeping instantaneous state clarity (switch position, progress scale, focus)
+   and the calm opacity pulse on indeterminate work indicators. */
+@media (prefers-reduced-motion: reduce){
+  .root{--dshm-dur-instant:0.01ms;--dshm-dur-fast:0.01ms;--dshm-dur-base:0.01ms;--dshm-dur-slow:0.01ms}
+  .tab.on::after,.top,.lightbox,.lightboxImg,.lightboxImgReady,.lightboxThumb,.lightboxStatus,.opPanel,.fpOverlay,.fpDialog,.confirmPanelBody,.confirmCopied,.cardEnter{animation:none}
+  .barFill,.switch,.switchKnob,.tab,.viewBtn,.hostPreviewTab,.hostPreviewPick,.recentArrow,.headMore,.bannerClose,.searchClear,.groupCollapse,.confirmCopy,.confirmPanelChevron,.opEntry,.opChevron,.opAgentsSummary::before,.setCard,.setChevron,.top,.lightboxClose,.lightboxNav,.lightboxDot,.lightboxRetry,.fpClose{transition:none}
+  .tab:active,.viewBtn:active,.hostPreviewTab:active:not(:disabled),.hostPreviewPick:active,.recentArrow:active:not(:disabled),.headMore:active,.bannerClose:active,.groupCollapse:active,.confirmCopy:active,.opEntry:active,.top:hover,.top:active,.lightboxClose:active,.lightboxRetry:active,.fpClose:active{transform:none}
+  .searchClear:active,.lightboxNav:active{transform:translateY(-50%)}
+  .barWave{width:100%;transform:none;animation:dshmPlugFade 1.5s ease-in-out infinite}
+}

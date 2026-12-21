@@ -415,7 +415,7 @@ export function OperationsPanel(props: OperationsPanelProps) {
                 <div className={css.bar}>
                   <div
                     className={css.barFill}
-                    style={{ width: `${String(Math.round(summary.progressed / Math.max(1, summary.total) * 100))}%` }}
+                    style={{ transform: `scaleX(${String(Math.max(0, Math.min(1, summary.progressed / Math.max(1, summary.total))))})` }}
                   />
                 </div>
               )}
@@ -469,7 +469,7 @@ export function OperationsPanel(props: OperationsPanelProps) {
                   </div>
                   {record.state === 'running' && typeof record.percent === 'number' && (
                     <div className={css.bar}>
-                      <div className={css.barFill} style={{ width: `${String(record.percent)}%` }} />
+                      <div className={css.barFill} style={{ transform: `scaleX(${String(Math.max(0, Math.min(100, record.percent)) / 100)})` }} />
                     </div>
                   )}
                   <div className={bucketOf(record.state) === 'attention' ? `${css.opStatus} ${css.opStatusBad}` : css.opStatus}>
