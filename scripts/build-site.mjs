@@ -32,14 +32,9 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const ldSafe = (s) => s.replaceAll('<', '\\u003c')
 
 // ── advertising ─────────────────────────────────────────────────────────────
-// One AdSense head tag, gated behind ADSENSE_CLIENT (matching awesome-dsh-plugin).
-// Unset emits nothing at all, including the token's own newline, so an
-// unconfigured build stays byte-clean and requests no third-party ad script.
-const ADSENSE_CLIENT = process.env.ADSENSE_CLIENT || ''
-const adHead = () =>
-  ADSENSE_CLIENT
-    ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${esc(ADSENSE_CLIENT)}" crossorigin="anonymous"></script>\n`
-    : ''
+// Auto Ads are intentionally disabled site-wide while AdSense review prep is
+// underway. Do not re-enable until scheduled by the AdSense review owner.
+const adHead = () => ''
 const AD_HEAD_TOKEN = '__AD_HEAD__\n'
 
 if (!fs.existsSync(REGISTRY_FILE)) {
@@ -122,11 +117,10 @@ const TESTED = loadTested()
 const categoryPath = (loc, id) => `${loc.urlPath}categories/${id}/`
 const CATEGORY_IDS = Object.keys(registry.categories ?? {}).filter((id) => plugins.filter((p) => p.category === id).length >= MIN_PER_CATEGORY)
 const CATEGORY_ID_SET = new Set(CATEGORY_IDS)
-// Flagship high-volume categories kept indexed with full editorial guides.
-// Remaining niche categories stay live (200 OK) for visitors with noindex, follow
-// and no ad script so the sitemap stays focused on original content rather than
-// templated outbound-link tables.
-const INDEXED_CATEGORY_IDS = new Set(['ui', 'tools', 'session', 'workflow', 'dev', 'model', 'memory', 'theme'])
+// All category pages stay live (200 OK) for visitors with noindex, follow and
+// no ad script so the sitemap stays focused on original editorial guides, data
+// reports, and policy pages rather than templated outbound-link tables.
+const INDEXED_CATEGORY_IDS = new Set()
 
 // ── landing-page catalog ────────────────────────────────────────────────────
 // Curated preview of the catalog alongside our original guides and reports,
@@ -288,6 +282,8 @@ for (const loc of LOCALES) {
     .replaceAll('__NAV_REPORT__', () => esc(ui.navReport))
     .replaceAll('__HOME__', () => loc.urlPath)
     .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, (l) => l.installPath))
     .replaceAll(AD_HEAD_TOKEN, () => adHead())
@@ -320,6 +316,8 @@ ${c.items.map((p) => `    <li><a href="${pluginPath(loc, p.slug)}"><span class="
     .replaceAll('__HOME__', () => loc.urlPath)
     .replaceAll('__INSTALL__', () => loc.installPath)
     .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, (l) => l.browsePath))
     .replaceAll('__JUMP__', () => jump)
@@ -339,6 +337,10 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
     .replaceAll('__GUIDES__', () => guidesPath(loc))
     .replaceAll('__REPORT__', () => reportPath(loc))
     .replaceAll('__TESTED__', () => testedPath(loc))
+    .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
+    .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replace(/__GUIDE_([a-z-]+)__/g, (_, slug) => guidePath(loc, slug))
   const mainLd = {
     '@context': 'https://schema.org', '@type': type, headline: title, description: desc,
@@ -365,6 +367,8 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
     .replaceAll('__NAV_GUIDES__', () => esc(ui.navGuides))
     .replaceAll('__NAV_REPORT__', () => esc(ui.navReport))
     .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, pathFor))
     .replaceAll(AD_HEAD_TOKEN, () => (ads && !noindex ? adHead() : ''))
@@ -418,6 +422,20 @@ for (const loc of LOCALES) {
     type: 'AboutPage',
     ads: false,
     body: fs.readFileSync(loc.about, 'utf8'),
+  })
+  if (!fs.existsSync(loc.contact)) { console.error(`${loc.contact} is missing`); process.exit(1) }
+  articlePage(loc, {
+    title: ui.contactTitle, desc: ui.contactDesc, urlPath: loc.contactPath, pathFor: (l) => l.contactPath,
+    type: 'ContactPage',
+    ads: false,
+    body: fs.readFileSync(loc.contact, 'utf8'),
+  })
+  if (!fs.existsSync(loc.terms)) { console.error(`${loc.terms} is missing`); process.exit(1) }
+  articlePage(loc, {
+    title: ui.termsTitle, desc: ui.termsDesc, urlPath: loc.termsPath, pathFor: (l) => l.termsPath,
+    type: 'WebPage',
+    ads: false,
+    body: fs.readFileSync(loc.terms, 'utf8'),
   })
   for (const id of CATEGORY_IDS) {
     const cu = CAT_UI[loc.code]
@@ -487,6 +505,8 @@ ${urlEntry(reportPath, updated, 'daily')}
 ${TESTED ? urlEntry(testedPath, updated, 'monthly') : ''}
 ${indexedCategories.map((id) => urlEntry((l) => categoryPath(l, id), updated, 'weekly')).join('\n')}
 ${urlEntry((l) => l.aboutPath, updated, 'yearly')}
+${urlEntry((l) => l.contactPath, updated, 'yearly')}
+${urlEntry((l) => l.termsPath, updated, 'yearly')}
 ${urlEntry((l) => l.privacyPath, updated, 'yearly')}
 </urlset>
 `)
@@ -522,5 +542,5 @@ if (fs.existsSync(INDEX_FILE)) {
 
 // Real pages only: the stubs are redirects, not content, and counting them as
 // pages is how the deploy looked four times larger than it is.
-const pages = LOCALES.length * (5 + 2 + GUIDES.length + (TESTED ? 1 : 0) + CATEGORY_IDS.length) // index, browse, install, about, privacy, guides index, report, guides, tested, categories
+const pages = LOCALES.length * (7 + 2 + GUIDES.length + (TESTED ? 1 : 0) + CATEGORY_IDS.length) // index, browse, install, about, contact, terms, privacy, guides index, report, guides, tested, categories
 console.log(`site built: ${pages} pages (${indexedCategories.length * LOCALES.length} indexed category pages, 0 redirect stubs — /p/* handled via Cloudflare 301)`)

@@ -101,6 +101,10 @@ export const UI = {
     reportDesc: 'How many DeepSeek Harness (DSH) plugins exist, how fast the catalog grows, which categories lead, how concentrated installs are, and what static scans find. Computed daily from live data.',
     aboutTitle: 'About dsh-market — DeepSeek Harness (DSH) Plugin Market',
     aboutDesc: 'Who maintains dsh-market, how catalog rankings, static permission scans, and real-host install tests work, and how to contact the maintainers.',
+    contactTitle: 'Contact dsh-market — DeepSeek Harness (DSH) Plugin Market',
+    contactDesc: 'How to contact the dsh-market maintainers for bug reports, catalog corrections, security reports, copyright notices, privacy questions, or sponsorship inquiries.',
+    termsTitle: 'Terms of Use & Disclaimer — dsh-market',
+    termsDesc: 'Terms of use and disclaimer for dshmarket.com: independent MIT open-source community project, not affiliated with DeepSeek, does not host third-party plugin code.',
     home: 'Home', updatedOn: 'Catalog data as of',
   },
   zh: {
@@ -112,6 +116,10 @@ export const UI = {
     reportDesc: 'DSH 插件有多少、目录增长多快、哪些分类最多、安装集中在哪、插件会要求做什么。每次重建都从目录数据重新计算。',
     aboutTitle: '关于 dsh-market — DeepSeek Harness 插件市场',
     aboutDesc: '了解 dsh-market 是谁维护的、排行与静态权限扫描及真实宿主实测怎么运作，以及如何联系维护者。',
+    contactTitle: '联系我们 — dsh-market',
+    contactDesc: '联系 dsh-market 维护者：问题反馈、目录条目更正、安全漏洞报告、版权/下架通知、隐私咨询与赞助合作入口。',
+    termsTitle: '使用条款与免责声明 — dsh-market',
+    termsDesc: 'dshmarket.com 使用条款与免责声明：独立 MIT 开源社区项目、非 DeepSeek 官方、不托管第三方插件代码。',
     home: '首页', updatedOn: '目录数据截至',
   },
 }

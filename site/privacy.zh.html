@@ -15,10 +15,11 @@
 *{margin:0;box-sizing:border-box}
 body{font-family:-apple-system,"SF Pro Text","Segoe UI","PingFang SC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.65}
 .wrap{max-width:64rem;margin:0 auto;padding:0 1.5rem}
-header{display:flex;align-items:center;gap:.8rem;padding:1.4rem 0}
-header img{height:34px}
+header{display:flex;align-items:center;gap:.8rem;padding:1.4rem 0;border-bottom:1px solid var(--line)}
+header img{height:30px}
 header .grow{flex:1}
 header a{color:var(--ink2);text-decoration:none;font-size:.9rem;margin-left:1.2rem}
+header a:first-child{margin-left:0}
 header a:hover{color:var(--accent)}
 .hero{text-align:center;padding:3.5rem 0 2.5rem}
 .hero h1{font-size:clamp(1.9rem,5vw,3.1rem);font-weight:800;letter-spacing:-.02em;line-height:1.15}
@@ -36,10 +37,11 @@ header a:hover{color:var(--accent)}
 .card .ic{font-size:1.4rem}
 .card h3{font-size:1rem;margin:.6rem 0 .3rem}
 .card p{font-size:.88rem;color:var(--ink2)}
-footer{border-top:1px solid var(--line);margin-top:2rem;padding:2rem 0 3rem;font-size:.85rem;color:var(--ink3);display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}
+footer{border-top:1px solid var(--line);margin-top:2rem;padding:2rem 0 3rem;font-size:.85rem;color:var(--ink3);display:flex;flex-wrap:wrap;gap:.6rem 1rem;justify-content:space-between}
 footer a{color:var(--ink2);text-decoration:none}
 footer a:hover{color:var(--accent)}
-@media(max-width:640px){.install{flex-direction:column;font-size:.8rem}}
+footer .disclaimer{flex-basis:100%;font-size:.8rem;color:var(--ink3)}
+@media(max-width:640px){header{flex-wrap:wrap;row-gap:.35rem}header img{height:26px}header a{margin-left:.9rem;white-space:nowrap;flex:none}header .grow{display:none}.install{flex-direction:column;font-size:.8rem}}
 
 .prose{max-width:44rem;margin:0 auto}
 .prose h2{font-size:1.12rem;margin:2rem 0 .6rem}
@@ -57,12 +59,18 @@ footer a:hover{color:var(--accent)}
 <body>
 <div class="wrap">
 <header>
-  <a href="/zh/"><strong>dsh-market</strong></a>
-  <span><a href="/privacy/">English</a></span>
+  <a href="/zh/"><img src="/assets/wordmark.svg" alt="dsh-market"></a>
+  <span class="grow"></span>
+  <a href="/zh/guides/">使用指南</a>
+  <a href="/zh/report/">生态报告</a>
+  <a href="/zh/install/">安装插件</a>
+  <a href="/zh/about/">关于</a>
+  <a href="https://github.com/dsh-market/dsh-market" rel="noopener">GitHub</a>
+  <a href="/privacy/" hreflang="en" rel="alternate">English</a>
 </header>
 <main class="prose">
-<h1>隐私说明</h1>
-<p class="updated">最后更新 2026-12-11。本页说明本网站与 dsh-market 插件的数据处理方式。内容依据代码写成，而非依据意图——下面每一条都可以在<a href="https://github.com/dsh-market/dsh-market">代码仓库</a>里核对。</p>
+<h1>隐私政策</h1>
+<p class="updated">最后更新 2026-12-21。本页说明本网站与 dsh-market 插件的数据处理方式。内容依据代码写成，而非依据意图——下面每一条都可以在<a href="https://github.com/dsh-market/dsh-market">代码仓库</a>里核对。</p>
 
 <h2>一句话版本</h2>
 <p>插件不会把你的个人信息发到任何地方，它只发送一次可关闭的匿名每日计数，并只下载你让它下载的东西。本网站统计访问量的部分不使用 cookie、也不识别你的身份；网站页面可能展示 <a href="#advertising">Google AdSense 广告</a>，广告会用到 cookie。</p>
@@ -73,10 +81,10 @@ footer a:hover{color:var(--accent)}
 <p>我们使用 <strong>Cloudflare Web Analytics</strong>。它不使用 cookie，也不做指纹识别或跨站跟踪，记录的是页面访问量和粗粒度的技术信息——来源页、国家/地区、浏览器与设备类型——由 Cloudflare 汇总。我们看到的是数字，不是个人。详见 <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>。</p>
 
 <h3>页面会加载什么</h3>
-<p>首页会向 <code>awesome-dsh-plugin.com</code> 发起一次请求，用于显示目录里当前的插件数量，其中不包含关于你的任何信息。插件截图从 <code>raw.githubusercontent.com</code> 加载，也就是它们在各自仓库里原本所在的位置。没有第三方字体。除本隐私说明页和全量列表页外，其他内容页可能加载下文所述的 Google AdSense 广告脚本。</p>
+<p>首页会向 <code>awesome-dsh-plugin.com</code> 发起一次请求，用于显示目录里当前的插件数量，其中不包含关于你的任何信息。插件截图从 <code>raw.githubusercontent.com</code> 加载，也就是它们在各自仓库里原本所在的位置。没有第三方字体。本站目前已暂停加载第三方广告脚本；若后续在部分内容页恢复 Google AdSense，将按以下说明执行。</p>
 
 <h3 id="advertising">广告</h3>
-<p>本网站可能展示由 <strong>Google AdSense</strong> 提供的广告，脚本从 <code>pagead2.googlesyndication.com</code> 加载。Google 及其合作伙伴可能会设置 cookie 或使用类似技术来投放、衡量和个性化广告，并在每次广告请求中收到你的 IP 地址。你可以在 <a href="https://myadcenter.google.com/" rel="noopener">Google 我的广告中心</a> 查看或修改 Google 对广告数据的使用方式，也可以阅读 <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">Google 如何使用来自合作网站的信息</a>。运行在你本地 DeepSeek Harness 里的 dsh-market 插件本身绝不加载 AdSense 或任何广告网络。</p>
+<p>本网站目前未启用第三方广告脚本。当内容页启用 <strong>Google AdSense</strong> 时，Google 及其合作伙伴可能会设置 cookie 或使用类似技术来投放、衡量和个性化广告，并在每次广告请求中收到你的 IP 地址。你可以在 <a href="https://myadcenter.google.com/" rel="noopener">Google 我的广告中心</a> 查看或修改 Google 对广告数据的使用方式，也可以阅读 <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">Google 如何使用来自合作网站的信息</a>。运行在你本地 DeepSeek Harness 里的 dsh-market 插件本身绝不加载 AdSense 或任何广告网络。</p>
 
 <h3>托管</h3>
 <p>本站由 <strong>GitHub Pages</strong> 提供服务。和任何网页服务器一样，GitHub 会为了响应请求而收到你的 IP 地址。详见 <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement">GitHub 隐私声明</a>。</p>
@@ -112,8 +120,9 @@ footer a:hover{color:var(--accent)}
 
 </main>
 <footer>
-  <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a> · <a href="/zh/about/">关于</a></span>
+  <span>MIT · <a href="https://github.com/dsh-market/dsh-market" rel="noopener">dsh-market/dsh-market</a> · <a href="/zh/about/">关于</a> · <a href="/zh/contact/">联系我们</a> · <a href="/zh/terms/">使用条款</a> · <a href="/zh/privacy/">隐私政策</a></span>
   <span><a href="/zh/">&larr; 返回首页</a></span>
+  <span class="disclaimer">__T_DISCLAIMER__</span>
 </footer>
 </div>
 </body>

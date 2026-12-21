@@ -70,12 +70,8 @@ jobs:
             || echo "index.json unavailable — this deploy carries no market index"
 
       - name: Build site
-        env:
-          # Unset until AdSense is enabled on this domain; while unset the
-          # build emits no ad script, so the output stays identical to an
-          # ad-free build. A repo variable rather than a secret: the publisher
-          # id ships in the HTML either way.
-          ADSENSE_CLIENT: ${{ vars.ADSENSE_CLIENT }}
+        # Auto Ads are intentionally disabled site-wide while AdSense review
+        # preparation is underway; do not pass ADSENSE_CLIENT until scheduled.
         run: node scripts/build-site.mjs
 
       - uses: actions/upload-pages-artifact@v3

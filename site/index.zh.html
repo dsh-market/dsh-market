@@ -62,9 +62,10 @@ header a:hover{color:var(--accent)}
 .faq summary{font-weight:600;font-size:.92rem;cursor:pointer}
 .faq details p{font-size:.9rem;color:var(--ink2);margin-top:.5rem}
 .faq a{color:var(--accent)}
-footer{border-top:1px solid var(--line);margin-top:2rem;padding:2rem 0 3rem;font-size:.85rem;color:var(--ink3);display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}
+footer{border-top:1px solid var(--line);margin-top:2rem;padding:2rem 0 3rem;font-size:.85rem;color:var(--ink3);display:flex;flex-wrap:wrap;gap:.6rem 1rem;justify-content:space-between}
 footer a{color:var(--ink2);text-decoration:none}
 footer a:hover{color:var(--accent)}
+footer .disclaimer{flex-basis:100%;font-size:.8rem;color:var(--ink3)}
 @media(max-width:640px){
   /* The header is a single nowrap row; with five links it measured 512px of
      content in a 327px box at 375px wide. Let it wrap rather than overflow. */
@@ -152,7 +153,8 @@ __HOME_CATALOG__
 <footer>
   <span>MIT · <a href="https://github.com/dsh-market/dsh-market">dsh-market/dsh-market</a></span>
   <span>数据来源:<a href="https://awesome-dsh-plugin.com">awesome-dsh-plugin</a> · CI 每日刷新</span>
-  <span><a href="/zh/about/">关于</a> · <a href="/zh/privacy/">隐私说明</a></span>
+  <span><a href="/zh/about/">关于</a> · <a href="/zh/contact/">联系我们</a> · <a href="/zh/terms/">使用条款</a> · <a href="/zh/privacy/">隐私政策</a></span>
+  <span class="disclaimer">__T_DISCLAIMER__</span>
 </footer>
 </div>
 <script>
