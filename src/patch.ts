@@ -88,7 +88,13 @@ const PROTECTED_MODULE_PATTERNS = [
   /^@deepseek-ai\/dsh-skill/u,
   /^@deepseek-ai\/dsh-goal/u,
   /^@deepseek-ai\/dsh-workflow/u,
-  /^@deepseek-ai\/dsh-subagent/u,
+  // Only the abstract subagent seam and its two in-process backends are host
+  // rows (`dsh-base` mounts all three). The `dsh-subagent-*` provider bundles
+  // — `@deepseek-ai/dsh-subagent-codex` and `dsh-subagent-claude-code` are
+  // official on-demand bundles — are ordinary plugins: a prefix pattern here
+  // locked their switches as host infrastructure (#1469).
+  /^@deepseek-ai\/dsh-subagent$/u,
+  /^@deepseek-ai\/dsh-subagent-(?:fork|spawn)-in-process$/u,
   /^@deepseek-ai\/dsh-web$/u,
   /^@deepseek-ai\/dsh-workspace/u,
   /^@deepseek-ai\/dsh-user-approval$/u,
