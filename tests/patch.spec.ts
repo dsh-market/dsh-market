@@ -1030,6 +1030,14 @@ describe('isProtectedModule', () => {
     // (#1367). Same tier as `dsh-client-locale`.
     expect(isProtectedModule('@deepseek-ai/dsh-client-ui-goal')).toBe(true)
     expect(isProtectedModule('@deepseek-ai/dsh-client-ui-dockkit')).toBe(true)
+    // The subagent seam and its two in-process backends are the host rows
+    // `dsh-base` mounts; the official `dsh-subagent-*` provider bundles are
+    // ordinary plugins and must stay switchable (#1469).
+    expect(isProtectedModule('@deepseek-ai/dsh-subagent')).toBe(true)
+    expect(isProtectedModule('@deepseek-ai/dsh-subagent-fork-in-process')).toBe(true)
+    expect(isProtectedModule('@deepseek-ai/dsh-subagent-spawn-in-process')).toBe(true)
+    expect(isProtectedModule('@deepseek-ai/dsh-subagent-codex')).toBe(false)
+    expect(isProtectedModule('@deepseek-ai/dsh-subagent-claude-code')).toBe(false)
     expect(isProtectedModule('dsh-loop')).toBe(false)
     expect(isProtectedModule('@community/dsh-client-ui-thing')).toBe(false)
     expect(isProtectedModule(undefined)).toBe(false)

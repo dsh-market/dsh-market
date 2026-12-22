@@ -10079,6 +10079,47 @@ describe('a `disabled: !!js` guard survives the toggle (#1175)', () => {
     expect(guarded.options.disabled).toBe(true)
     expect(guarded.fiber).toBeUndefined()
   })
+
+  it('switches an official subagent provider bundle: its prefix is not host infrastructure (#1469)', async () => {
+    const name = '@deepseek-ai/dsh-subagent-codex'
+    bed.dispose()
+    seedPackage(name, [
+      '- insert:',
+      '    - id: subagent-codex',
+      `      name: '${name}'`,
+      '    - id: tool-subagent-codex',
+      "      name: '@deepseek-ai/dsh-tool-subagent'",
+    ])
+    bed = createTestbed()
+    const row = entry(name, 'subagent-codex', null)
+    bed.loaderEntries.push(row)
+
+    const off = await bed.dispatch('POST', '/dsh-market/toggle', { name, enabled: false })
+
+    expect(off.status, JSON.stringify(off.json)).toBe(200)
+    expect(row.options.disabled).toBe(true)
+  })
+
+  it('still refuses the subagent seam and its in-process backends as host infrastructure', async () => {
+    for (const name of [
+      '@deepseek-ai/dsh-subagent',
+      '@deepseek-ai/dsh-subagent-fork-in-process',
+      '@deepseek-ai/dsh-subagent-spawn-in-process',
+    ]) {
+      bed.dispose()
+      seedPackage(name, [
+        '- insert:',
+        `    - id: ${name.split('/')[1]}`,
+        `      name: '${name}'`,
+      ])
+      bed = createTestbed()
+
+      const refused = await bed.dispatch('POST', '/dsh-market/toggle', { name, enabled: false })
+
+      expect(refused.status, name).toBe(403)
+      expect(String(refused.json.error)).toContain('host infrastructure')
+    }
+  })
 })
 
 describe('generic enable/disable toggle (#60)', () => {
