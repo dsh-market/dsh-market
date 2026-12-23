@@ -900,7 +900,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    left edge is clipped unreachably (#866). */
 .opPanel{position:absolute;top:calc(100% + 6px);right:0;z-index:40;width:460px;max-width:100%;
          max-height:70vh;overflow-y:auto;border-radius:12px;
-         background:var(--dsw-alias-bg-layer-1,#fff);
+         /* Keep the theme tint over an opaque light/dark surface (#1473). */
+         --dshm-task-fill:var(--dsw-alias-bg-layer-1,Canvas);
+         background:linear-gradient(var(--dshm-task-fill),var(--dshm-task-fill)),Canvas;
          border:1px solid var(--dsw-alias-border-l3,#d9dde3);
          box-shadow:0 20px 52px rgba(0,0,0,.28);
          transform-origin:top right;animation:dshmPopIn var(--dshm-dur-fast) var(--dshm-ease-out)}
