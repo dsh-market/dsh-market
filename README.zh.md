@@ -101,6 +101,15 @@ profile，因此不会出现在桌面端。请通过应用内的 **插件 → �
 
 </details>
 
+## 使用指南与实测
+
+更多排查手册、权限说明与真实宿主数据见 [dshmarket.com 使用指南](https://dshmarket.com/zh/guides/)：
+
+- [全部 DSH 插件使用指南](https://dshmarket.com/zh/guides/) — 安装、更新、回滚、备份迁移、安全检查与插件发布
+- [热门插件安装实测](https://dshmarket.com/zh/tested/) — 在干净 DSH 宿主中逐个安装高频插件的实测结果
+- [DSH 插件生态数据报告](https://dshmarket.com/zh/report/) — 目录增速、分类分布、下载集中度与静态权限统计
+- [安装与启动常见报错排查](https://dshmarket.com/zh/guides/fix-dsh-plugin-errors/) · [「已安装，未生效」说明](https://dshmarket.com/zh/guides/plugin-states/) · [更新「新版等待中」原因](https://dshmarket.com/zh/guides/release-age-wait/) · [权限标签说明](https://dshmarket.com/zh/guides/permission-labels/) · [桌面端与 `dsh web` 区别](https://dshmarket.com/zh/guides/desktop-vs-web/)
+
 ## 亮点功能
 
 <table>

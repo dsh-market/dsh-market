@@ -13,79 +13,127 @@
 import fs from 'node:fs'
 import { MIN_PER_CATEGORY } from './site-category.mjs'
 
+export const PAGE_UPDATED = {
+  install: '2026-12-21',
+  report: '2026-12-21',
+  about: '2026-12-17',
+  contact: '2026-12-21',
+  terms: '2026-12-21',
+  privacy: '2026-12-21',
+}
+
+export const FEATURED_GUIDE_SLUGS = [
+  'fix-dsh-plugin-errors',
+  'best-dsh-plugins',
+  'plugin-states',
+  'release-age-wait',
+  'permission-labels',
+  'desktop-vs-web',
+]
+
 export const GUIDES = [
   {
     slug: 'release-age-wait',
+    updated: '2026-12-12',
+    related: ['dsh-plugin-updates-rollback', 'fix-dsh-plugin-errors', 'desktop-vs-web'],
     en: { title: 'Why an update says "waiting": the release-age wait', desc: 'A new plugin version is held for a set time before DSH will install it. What the wait is, why it exists, how dsh web and the desktop app differ, and how to change it.' },
     zh: { title: '更新为什么提示「新版等待中」：发布等待期', desc: '新发布的插件版本要等一段时间才允许安装。这段等待是什么、为什么有、dsh web 和桌面端有什么不同，以及怎么调整。' },
   },
   {
     slug: 'plugin-states',
+    updated: '2026-12-12',
+    related: ['fix-dsh-plugin-errors', 'market-stopped', 'desktop-vs-web'],
     en: { title: '"Installed, not in effect": what each plugin state means', desc: 'Every status the Installed tab can show — in effect, restart needed, incompatible, library, failed — what it means and what to do about it.' },
     zh: { title: '「已安装，未生效」是什么意思', desc: '「已安装」页可能出现的每一种状态：已生效、重启后生效、不兼容、依赖库、校验未通过……各是什么意思，该怎么办。' },
   },
   {
     slug: 'permission-labels',
+    updated: '2026-12-12',
+    related: ['plugin-security-audit', 'pnpm-build-scripts-lockfile', 'dsh-mcp-and-skills-plugins'],
     en: { title: 'What the permission labels on a plugin mean', desc: 'Plugin pages list what the code appears to do: read files, use the network, run commands. Each label in plain terms, and what a static scan can and cannot tell you.' },
     zh: { title: '插件页上的权限标签是什么意思', desc: '插件页会列出代码看起来能做什么：读文件、联网、运行命令。每个标签的白话解释，以及静态扫描能说明和不能说明的事。' },
   },
   {
     slug: 'desktop-vs-web',
+    updated: '2026-12-12',
+    related: ['plugin-states', 'backup-and-migrate', 'release-age-wait'],
     en: { title: 'Desktop app or dsh web: where your plugins live', desc: 'The desktop app and dsh web each keep their own plugin list. How to install in each, and why a plugin you installed may seem to be missing.' },
     zh: { title: '桌面端还是 dsh web：你的插件装在哪里', desc: '桌面端和 dsh web 各有一份自己的插件列表。各自怎么安装，以及为什么装了的插件可能看起来不见了。' },
   },
   {
     slug: 'market-stopped',
+    updated: '2026-12-12',
+    related: ['fix-dsh-plugin-errors', 'plugin-states', 'dsh-plugin-updates-rollback'],
     en: { title: '"The plugin market stopped running": what happened and what to do', desc: 'Why the market page can report that it stopped after an install or update, what to try in order, and what happened to the operation you were running.' },
     zh: { title: '「插件市场已停止运行」：发生了什么，该怎么办', desc: '为什么安装或更新之后，市场页面会提示它停了；按什么顺序试；以及你刚才那次操作的结果在哪里。' },
   },
   {
     slug: 'pnpm-build-scripts-lockfile',
+    updated: '2026-12-11',
+    related: ['fix-dsh-plugin-errors', 'permission-labels', 'plugin-security-audit'],
     en: { title: 'Fixing build-script errors when installing DSH plugins (ERR_PNPM_IGNORED_BUILDS)', desc: 'Why pnpm pauses on ERR_PNPM_IGNORED_BUILDS or ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED, how to approve a package safely in dsh-market or pnpm-workspace.yaml, and how to clear stale locks.' },
     zh: { title: '装插件遇到构建脚本拦截（ERR_PNPM_IGNORED_BUILDS）怎么办', desc: '为什么 pnpm 会在 ERR_PNPM_IGNORED_BUILDS 或 ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED 停下，怎么在 dsh-market 或 pnpm-workspace.yaml 里安全放行，以及锁文件残留怎么处理。' },
   },
   {
     slug: 'backup-and-migrate',
+    updated: '2026-12-11',
+    related: ['desktop-vs-web', 'dsh-plugin-updates-rollback', 'plugin-states'],
     en: { title: 'Back up, restore, and move your DSH plugins across machines', desc: 'Export and restore your DeepSeek Harness plugin profile via local file, private GitHub Gist, or WebDAV — with pre-restore validation, automatic rollback, and key safety notes.' },
     zh: { title: '备份、恢复与迁移你的 DSH 插件配置', desc: '通过本地文件、私有 GitHub Gist 或 WebDAV 备份与恢复 DeepSeek Harness 插件配置：恢复前自动校验、失败回滚，以及跨机器与桌面/网页端迁移步骤。' },
   },
   {
     slug: 'publish-a-plugin',
+    updated: '2026-12-11',
+    related: ['dsh-mcp-and-skills-plugins', 'plugin-security-audit', 'pnpm-build-scripts-lockfile'],
     en: { title: 'How to publish a DeepSeek Harness (DSH) plugin and get it listed', desc: 'Packaging a prebuilt npm plugin for DeepSeek Harness, configuring package.json and screenshots.json, and opening one PR to list it in awesome-dsh-plugin and dsh-market.' },
     zh: { title: '如何发布一个 DeepSeek Harness（DSH）插件并提交收录', desc: '如何把 DSH 插件打包发到 npm、配好 package.json 与 screenshots.json，并通过一个 PR 同步收录到 awesome-dsh-plugin、dsh-market 与官方发现索引。' },
   },
   {
     slug: 'plugin-security-audit',
+    updated: '2026-12-11',
+    related: ['permission-labels', 'pnpm-build-scripts-lockfile', 'publish-a-plugin'],
     en: { title: 'How to review a DSH plugin before installing it', desc: 'A practical 2-minute checklist for checking DeepSeek Harness plugins: reading capability labels, inspecting package.json and entry code, pinning commits, and understanding static scan limits.' },
     zh: { title: '安装前怎么快速检查一个 DSH 插件是否可靠', desc: '安装 DeepSeek Harness 插件前的两分钟检查清单：对照权限标签、快速扫 package.json 与入口源码、锁定版本或 commit，以及静态扫描的边界。' },
   },
   {
     slug: 'choosing-plugins-by-workflow',
+    updated: '2026-12-11',
+    related: ['best-dsh-plugins', 'dsh-mcp-and-skills-plugins', 'dsh-themes-and-ui-customization'],
     en: { title: 'Choosing DeepSeek Harness plugins by workflow: coding, memory, models, and UI', desc: 'How to navigate thousands of DSH plugins using real download and install-test signals, grouped by coding, memory, models, themes, automation, and mobile workflows.' },
     zh: { title: '按使用场景选 DSH 插件：编程、记忆、模型接入与界面', desc: '在一万多个 DSH 插件里按真实下载量与安装实测筛选插件，覆盖编程评审、长对话记忆、模型接入、主题界面、自动化与移动端场景。' },
   },
   {
     slug: 'best-dsh-plugins',
+    updated: '2026-12-12',
+    related: ['choosing-plugins-by-workflow', 'dsh-mcp-and-skills-plugins', 'dsh-themes-and-ui-customization'],
     en: { title: 'Best DeepSeek Harness (DSH) plugins: a practical starter stack by role', desc: 'A lean, battle-tested DSH plugin starter stack organized by developer, researcher, multi-model, automation, and visual workspace roles.' },
     zh: { title: 'DeepSeek Harness（DSH）插件怎么选：按角色整理的精简起步清单', desc: '按编程开发、资料研究、多模型推理、自动化与界面定制五类角色整理的 DSH 起步插件组合与筛选硬指标。' },
   },
   {
     slug: 'fix-dsh-plugin-errors',
+    updated: '2026-12-12',
+    related: ['pnpm-build-scripts-lockfile', 'plugin-states', 'market-stopped'],
     en: { title: 'Troubleshooting DSH plugin install and startup errors', desc: 'Plain-language fixes for the most common DeepSeek Harness plugin errors: version incompatibility, Windows EPERM locks, loader ID collisions, build scripts, and startup recovery.' },
     zh: { title: 'DSH 插件安装与启动常见报错排查手册', desc: '针对版本不兼容、Windows 文件占用（EPERM）、loader ID 冲突、构建脚本拦截与启动失败等高频报错的速查与恢复步骤。' },
   },
   {
     slug: 'dsh-plugin-updates-rollback',
+    updated: '2026-12-12',
+    related: ['release-age-wait', 'backup-and-migrate', 'market-stopped'],
     en: { title: 'Updating DSH plugins safely: release channels, changelogs, and rollbacks', desc: 'How dsh-market checks updates, switches Stable/Beta/Dev channels, queues behind active agents, guards against dropped bundle rows, and rolls back safely.' },
     zh: { title: '安全更新 DSH 插件：发布通道、更新日志与失败回滚', desc: '讲清楚 dsh-market 的更新兼容检查、Stable/Beta/Dev 通道、活跃会话排队、失败自动回滚与回退旧版方法。' },
   },
   {
     slug: 'dsh-mcp-and-skills-plugins',
+    updated: '2026-12-12',
+    related: ['best-dsh-plugins', 'choosing-plugins-by-workflow', 'publish-a-plugin'],
     en: { title: 'Extending DeepSeek Harness with MCP tools, skills, and custom model providers', desc: 'When to use skill packs, MCP tool bridges, or custom LLM provider plugins in DeepSeek Harness — plus how to wire the official plugin_market index.' },
     zh: { title: '用 MCP 工具、技能包与自定义模型扩展 DeepSeek Harness', desc: '理清技能包、MCP 工具插件与自定义模型接入的适用边界、权限要点，以及如何接入官方 plugin_market 索引源。' },
   },
   {
     slug: 'dsh-themes-and-ui-customization',
+    updated: '2026-12-12',
+    related: ['best-dsh-plugins', 'choosing-plugins-by-workflow', 'plugin-states'],
     en: { title: 'Customizing DeepSeek Harness: themes, layouts, and sidebar plugins', desc: 'How mutually exclusive theme switching works in dsh-market, how to combine UI slot plugins without layout clashes, and how to recover from a broken client plugin.' },
     zh: { title: '定制 DeepSeek Harness 界面：主题、布局与侧边栏插件指南', desc: '说明主题互斥切换原理、界面槽位插件防冲突技巧、卸载后刷新机制，以及页面错位或白屏时的恢复方法。' },
   },
@@ -106,6 +154,11 @@ export const UI = {
     termsTitle: 'Terms of Use & Disclaimer — dsh-market',
     termsDesc: 'Terms of use and disclaimer for dshmarket.com: independent MIT open-source community project, not affiliated with DeepSeek, does not host third-party plugin code.',
     home: 'Home', updatedOn: 'Catalog data as of',
+    homeGuidesHeading: 'Common questions & guides',
+    homeGuidesAll: 'Browse all {N} guides →',
+    relatedHeading: 'Related guides',
+    relatedAll: 'View all guides →',
+    guidesExtrasHeading: 'Live data & install tests',
   },
   zh: {
     navGuides: '使用指南', navReport: '生态报告',
@@ -121,6 +174,11 @@ export const UI = {
     termsTitle: '使用条款与免责声明 — dsh-market',
     termsDesc: 'dshmarket.com 使用条款与免责声明：独立 MIT 开源社区项目、非 DeepSeek 官方、不托管第三方插件代码。',
     home: '首页', updatedOn: '目录数据截至',
+    homeGuidesHeading: '常见问题与指南',
+    homeGuidesAll: '查看全部 {N} 篇指南 →',
+    relatedHeading: '相关指南',
+    relatedAll: '查看全部指南 →',
+    guidesExtrasHeading: '生态数据与安装实测',
   },
 }
 
