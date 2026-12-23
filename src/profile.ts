@@ -12,7 +12,7 @@ import { JSON_SCHEMA, load } from 'js-yaml'
 import { writeFileAtomicSync } from './atomic-write.ts'
 import { findDshInstallDir } from './dsh-install.ts'
 import { resolveDshHome } from './home-paths.ts'
-import { catalogRepoKey, githubRemoteIdentities, githubRepoIdentities, hostedRepoKey, isGenerationLink, isGitHostedSpec, lookupRepoFromUrl, repoOfTarget } from './sources.ts'
+import { catalogRepoKey, githubRemoteIdentities, githubRepoIdentities, githubRepoIdentity, hostedRepoKey, isGenerationLink, isGitHostedSpec, lookupRepoFromUrl, parseGitHubRemote, repoOfTarget } from './sources.ts'
 
 /**
  * Whether a profile name follows DSH's own directory-name contract.
@@ -809,7 +809,25 @@ export function readInstalledRepoEvidence(
   if (!local && (isGitHostedSpec(spec) || /^https?:/i.test(spec.trim()))) {
     const repo = repoOfTarget(spec)
     if (repo !== null) return { identities: [repo], hints: [] }
-    const release = lookupRepoFromUrl(spec.trim())
+    const trimmed = spec.trim()
+    // pnpm rewrites GitHub installs into `git+https://github.com/o/r.git#<sha>`
+    // (or with `&path:/sub`). Keep `repoOfTarget` strict for update/rollback
+    // target routing, while still recognizing the repo identity here so the
+    // catalog card matches the installed package (#1474).
+    const remote = isGitHostedSpec(trimmed) ? parseGitHubRemote(trimmed) : null
+    if (remote !== null) {
+      const hash = trimmed.indexOf('#')
+      let subpath: string | null = null
+      if (hash !== -1) {
+        for (const part of trimmed.slice(hash + 1).split('&')) {
+          const m = /^path:\/(.+)$/.exec(part)
+          if (m !== null) { subpath = m[1]!; break }
+        }
+      }
+      const identity = githubRepoIdentity(`https://github.com/${remote.repo}`, subpath)
+      if (identity !== null) return { identities: [identity], hints: [] }
+    }
+    const release = lookupRepoFromUrl(trimmed)
     const key = release === null ? null : catalogRepoKey(release)
     return key === null ? { identities: [], hints: [] } : { identities: [key], hints: [] }
   }

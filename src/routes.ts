@@ -52,7 +52,7 @@ import {
   hasUnsettledPackageRun, loadHostProfileLock, PendingCheckoutLinks, withIdleProfile,
   type CheckoutRecoveryEntry, type CheckoutRecoveryStatus, type PendingCheckoutLink,
 } from './pending-checkout-links.ts'
-import { addProfileBundle, bundleExpressionRowIds, bundleGroupGateRowIds, bundleOptOutRowIds, bundlePatchInsertedIds, bundlesDroppedFromProfile, declareProfileDependency, dropFromManifest, dropReleaseAgeExcludes, generationManagedNames, gitResolutionCommitFromText, hasLoadableEntry, holdsNativeAddon, INBOX_BUNDLES, isDesktopBuiltinPlugin, isDshProfileName, localPackageWatchPaths, lockCommitsFromText, profileDir, readDependencyOwners, readGitResolutionCommit, readInstalled, readInstalledAndBundles, readInstalledManifest, readInstalledPackageName, readInstalledRepoEvidence, readInstalledVersion, readLockCommits, readManifestDeps, readProfileBundles, readProfileManifestSnapshot, removeProfileBundle, parsePatchRows, restoreProfileManifest, restoreRemovedProfileBundle, setAllowBuilds, shippedInsertedRowIds, type InstalledRepoEvidence, type ProfileManifestSnapshot } from './profile.ts'
+import { addProfileBundle, bundleExpressionRowIds, bundleGroupGateRowIds, bundleOptOutRowIds, bundlePatchInsertedIds, bundlesDroppedFromProfile, declareProfileDependency, dropFromManifest, dropReleaseAgeExcludes, generationManagedNames, gitResolutionCommitFromText, hasDshManifest, hasLoadableEntry, holdsNativeAddon, INBOX_BUNDLES, isDesktopBuiltinPlugin, isDshProfileName, localPackageWatchPaths, lockCommitsFromText, profileDir, readDependencyOwners, readGitResolutionCommit, readInstalled, readInstalledAndBundles, readInstalledManifest, readInstalledPackageName, readInstalledRepoEvidence, readInstalledVersion, readLockCommits, readManifestDeps, readProfileBundles, readProfileManifestSnapshot, removeProfileBundle, parsePatchRows, restoreProfileManifest, restoreRemovedProfileBundle, setAllowBuilds, shippedInsertedRowIds, type InstalledRepoEvidence, type ProfileManifestSnapshot } from './profile.ts'
 import { assessProfile, classifyPeer, introducedDuplicateNames, introducedRisks, type CompatibilityRisk } from './compatibility.ts'
 import { runningAgentIds, type AgentsLookup } from './agents.ts'
 import { DrainCoordinator, DrainNoop, DrainRefusal, type DrainExecutionResult, type DrainIntent, type DrainMutationGate } from './drain.ts'
@@ -5134,10 +5134,11 @@ export function mountMarketRoutes(
           // matching uses to disambiguate (#141) and need not be this package's
           // source. `split('#')` drops a monorepo subpath — the link is the repo.
           const repo = evidence.identities[0] ?? null
-          // Evidence cannot read every git spelling (`git+https://…`, what pnpm
-          // writes back — #803), so the spec answers next; the manifest never
-          // answers, since a fork keeps declaring upstream (#580).
-          const url = repo === null ? sourceWebUrl(spec) : `https://github.com/${repo.split('#')[0]}`
+          // Prefer the spec's own web URL first so exact repo casing is
+          // preserved for git specs (`git+https://github.com/Acme/GitWidget.git`);
+          // fall back to normalized repo evidence for npm/local packages. The
+          // manifest never answers for git specs since a fork keeps declaring upstream (#580).
+          const url = sourceWebUrl(spec) ?? (repo === null ? null : `https://github.com/${repo.split('#')[0]}`)
           sendJson(response, 200, { url })
         } catch (error) {
           sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
@@ -10922,6 +10923,7 @@ export function mountMarketRoutes(
             let addedNothing = false
             let removedBroken: string[] = []
             let conflicts: { name: string; id: string; owner: string }[] = []
+            let specReinstalled: string[] = []
             if ((result.exitCode === 0 || portCollisionLanded) && !cancelled) {
               if (!assertDrainMutation(request, response)) return
               const validated = await validateAddedPlugins(runPlugin, config.profile, before, activeProfileDir)
@@ -10931,12 +10933,33 @@ export function mountMarketRoutes(
                 logEvent('warn', 'install', `${target}: removed uninstallable pieces (no dsh manifest or missing build artifacts): ${removedBroken.join(', ')}`)
               }
               if (validated.keep.length === 0) {
-                ok = false
-                notAPlugin = true
-                addedNothing = validated.added.length === 0
-                logEvent('error', 'install', addedNothing
-                  ? `${target}: the plugin command reported success but added nothing to the profile`
-                  : `${target}: nothing installable survived validation (added: ${validated.added.join(', ')})`)
+                // A renamed GitHub repository (or a source switch from file:/npm
+                // to git+https) can resolve to a package name already present in
+                // `before`: pnpm exits 0 and rewrites its dependency spec in
+                // package.json without adding a brand-new package key (#1474).
+                // Accept it when an existing installed package's spec changed
+                // and the package on disk is still a loadable DSH plugin.
+                const currentInstalled = readInstalled(config.profile, activeProfileDir)
+                const changedExisting = validated.added.length === 0
+                  ? changedSince(beforeSpecs).changed.filter(name =>
+                      before.has(name)
+                      && currentInstalled[name] !== undefined
+                      && hasDshManifest(join(activeProfileDir, 'node_modules', name))
+                      && hasLoadableEntry(activeProfileDir, name),
+                    )
+                  : []
+                if (changedExisting.length > 0) {
+                  specReinstalled = changedExisting
+                  ok = true
+                  logEvent('info', 'install', `${target}: updated existing installed package spec (${changedExisting.join(', ')})`)
+                } else {
+                  ok = false
+                  notAPlugin = true
+                  addedNothing = validated.added.length === 0
+                  logEvent('error', 'install', addedNothing
+                    ? `${target}: the plugin command reported success but added nothing to the profile`
+                    : `${target}: nothing installable survived validation (added: ${validated.added.join(', ')})`)
+                }
               } else {
                 // Partial success across a collection still counts as success.
                 ok = true
@@ -10955,19 +10978,22 @@ export function mountMarketRoutes(
               rollbackUnavailable?: string
             } | undefined
             let addedPackages: string[] = []
+            let newlyAddedPackages: string[] = []
             if (ok) {
               installLanded = true
               const added = Object.keys(installed).filter(name => !before.has(name))
-              addedPackages = added
-              if (added.length > 0) {
+              newlyAddedPackages = added
+              const landed = added.length > 0 ? added : specReinstalled
+              addedPackages = landed
+              if (landed.length > 0) {
                 // When the market installed them (#1142): the only moment it
                 // knows a real install time, since nothing on disk carries
                 // one (`node_modules` mtime is rewritten by pnpm).
-                recordInstalled(activeProfileDir, added)
+                if (added.length > 0) recordInstalled(activeProfileDir, added)
                 // Fresh installs start enabled: drop any stale disable flag
                 // (e.g. reinstall after an uninstall while this process kept
                 // running) and persist before the activation loop.
-                for (const name of added) disabled.delete(name)
+                for (const name of landed) disabled.delete(name)
                 writeMarketState(activeProfileDir, { disabled, groups, groupOrder })
                 // Theme installs auto-activate (and deactivate the previous
                 // theme) so the result is visible right after the refresh.
@@ -10979,10 +11005,10 @@ export function mountMarketRoutes(
                   // and double-registers the plugin's routes.
                   const result = await hostActivation.activate()
                   hot = result.ok
-                  if (!result.ok) logEvent('warn', 'host-activation', `${added.join(', ')}: ${result.error}`)
+                  if (!result.ok) logEvent('warn', 'host-activation', `${landed.join(', ')}: ${result.error}`)
                 } else {
                   hot = true
-                  for (const name of added) {
+                  for (const name of landed) {
                     // Some hosts activate the install themselves — a
                     // composition watcher replays the profile the moment the
                     // manifest lands, so the install command can return AFTER
@@ -11049,7 +11075,7 @@ export function mountMarketRoutes(
                 // Same facts the mount decision above used, so the verdict
                 // cannot disagree with it within one request.
                 const hostFacts = defaultHostRuntimeFacts(activeProfileDir)
-                for (const name of added) {
+                for (const name of landed) {
                   const result = verifyActivation(config.profile, name, live, activeProfileDir, disabled.has(name), hostFacts)
                   const failure = themeFailures.get(name)
                   activation[name] = failure === undefined
@@ -11081,7 +11107,9 @@ export function mountMarketRoutes(
               )
               const needsRollback = risks.length > 0 || brokenBundles.length > 0
               if (needsRollback || shadowed.length > 0) {
-                const rollbackId = needsRollback ? savePendingRollback({ kind: 'install', names: addedPackages }) : null
+                const rollbackId = needsRollback && newlyAddedPackages.length > 0
+                  ? savePendingRollback({ kind: 'install', names: newlyAddedPackages })
+                  : null
                 compatibility = {
                   code: 'soft-incompatible',
                   risks,

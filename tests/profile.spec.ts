@@ -340,6 +340,13 @@ describe('readInstalledRepoEvidence (#141)', () => {
     // A host this build cannot parse yields nothing rather than a guess.
     expect(readInstalledRepoEvidence('web', 'dsh-plug', 'git+https://gitea.example/me/dsh-plug.git'))
       .toEqual({ identities: [], hints: [] })
+    // pnpm rewrites GitHub installs into `git+https://github.com/o/r.git#<sha>`
+    // (optionally with `&path:/sub`): recognize the repo identity so the
+    // installed package still matches its catalog entry (#1474).
+    expect(readInstalledRepoEvidence('web', 'dsh-plug', 'git+https://github.com/myfork/dsh-plug.git#64781e0dc650fc6c754c11a8322d0199f3c34a75'))
+      .toEqual({ identities: ['myfork/dsh-plug'], hints: [] })
+    expect(readInstalledRepoEvidence('web', 'dsh-plug', 'git+https://github.com/myfork/mono.git#64781e0dc650fc6c754c11a8322d0199f3c34a75&path:/packages/dsh-plug'))
+      .toEqual({ identities: ['myfork/mono#path:/packages/dsh-plug'], hints: [] })
   })
 
   it('reads package.json repository metadata, including monorepo directories', () => {
