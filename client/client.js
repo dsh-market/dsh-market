@@ -19799,16 +19799,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					})
 				]
 			});
+			const blockTargetOf = (plugin) => blockToggleName(blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints)));
 			const renderPluginMenu = (plugin, key = plugin.url) => {
-				const aliases = blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints));
-				const hidden = aliases.some((name) => blockedNameSet.has(name));
+				const hidden = blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints)).some((name) => blockedNameSet.has(name));
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 					open: pluginMenuUrl === key,
 					onClose: () => setPluginMenuUrl(null),
 					onSelect: (id) => {
 						setPluginMenuUrl(null);
 						if (id === "favorite") toggleFavorite(plugin.url);
-						if (id === "block") toggleBlock(blockToggleName(aliases));
+						if (id === "block") toggleBlock(blockTargetOf(plugin));
 					},
 					align: "end",
 					portal: true,
@@ -20917,6 +20917,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					},
 					children: updatingAll ? t("updating") : t("updateAll") + " (" + reminderBatchUpdatableNames.length + ")"
 				})] }),
+				blockTargetOf,
 				canOrganizeByCategory,
 				capabilityDetail,
 				categories,
@@ -24697,36 +24698,52 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			] });
 		}
 		function BlockedTab({ c }) {
-			const { blockedMissing, blockedNames, blockedPlugins, data, pluginCard, t, toggleBlock } = c;
+			const { blockTargetOf, blockedMissing, blockedNames, blockedPlugins, data, t, toggleBlock } = c;
 			return data === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CatalogStatus, { c }) : blockedNames.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: Market_module_css_default.empty,
 				children: t("blockedEmpty")
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: Market_module_css_default.blockedTabHint,
-					children: t("blockedTabHint")
-				}),
-				blockedPlugins.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Masonry, {
-					items: blockedPlugins,
-					render: (plugin) => pluginCard(plugin)
-				}),
-				blockedMissing.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: Market_module_css_default.blockedMissing,
-					children: blockedMissing.map((name) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: Market_module_css_default.blockedTabHint,
+				children: t("blockedTabHint")
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: Market_module_css_default.blockedMissing,
+				children: [blockedPlugins.map((plugin) => {
+					const repoId = plugin.owner ? `${plugin.owner}/${plugin.name}` : plugin.name;
+					const npmName = plugin.npm && plugin.npm !== plugin.name ? plugin.npm : "";
+					const identity = npmName !== "" ? `${repoId} · ${npmName}` : repoId;
+					const qualifier = plugin.owner ? `${plugin.owner}${npmName !== "" ? ` · ${npmName}` : ""}` : npmName;
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: Market_module_css_default.blockedBarRow,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 							className: Market_module_css_default.blockedBarName,
-							title: name,
-							children: name
+							title: identity,
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: pluginName(plugin.name, plugin.npm) }), qualifier !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: Market_module_css_default.metaInline,
+								children: [" · ", qualifier]
+							})]
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 							type: "button",
 							className: Market_module_css_default.blockedBarUndo,
-							onClick: () => toggleBlock(name),
+							"aria-label": `${t("blockRemove")} ${identity}`,
+							onClick: () => toggleBlock(blockTargetOf(plugin)),
 							children: t("blockRemove")
 						})]
-					}, name))
-				})
-			] });
+					}, plugin.url);
+				}), blockedMissing.map((name) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: Market_module_css_default.blockedBarRow,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: Market_module_css_default.blockedBarName,
+						title: name,
+						children: name
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: Market_module_css_default.blockedBarUndo,
+						"aria-label": `${t("blockRemove")} ${name}`,
+						onClick: () => toggleBlock(name),
+						children: t("blockRemove")
+					})]
+				}, name))]
+			})] });
 		}
 		// src/host-preview-versions.ts
 		function hostPreviewReleaseLine(version) {

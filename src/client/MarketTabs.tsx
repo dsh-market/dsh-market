@@ -17,7 +17,7 @@ import {
   IconFullscreenOutline16,
   IconLinkOutline14,
 } from './icons.ts'
-import { api, formatCount, hostCompatibilityKey, orderedCategories, themeSwatch } from './market-data.ts'
+import { api, formatCount, hostCompatibilityKey, orderedCategories, pluginName, themeSwatch } from './market-data.ts'
 import { SearchInput } from './SearchInput.tsx'
 import { MarketLogo } from './MarketLogo.tsx'
 import { SourceFilter, SourceProblems, useFailedSources } from './SourceParts.tsx'
@@ -969,10 +969,13 @@ type BlockedTabCtx = { props: MarketSectionProps } & CatalogStatusCtx
   & Pick<MarketStateCtx, 'blockedNames' | 'data'>
   & Pick<MarketInstallCtx, 'blockedMissing' | 'blockedPlugins'>
   & Pick<MarketOperationsCtx, 'toggleBlock'>
-  & Pick<MarketRenderCtx, 'pluginCard'>
+  & Pick<MarketRenderCtx, 'blockTargetOf'>
 
 export function BlockedTab({ c }: { c: BlockedTabCtx }) {
-  const { blockedMissing, blockedNames, blockedPlugins, data, pluginCard, t, toggleBlock } = c
+  const { blockTargetOf, blockedMissing, blockedNames, blockedPlugins, data, t, toggleBlock } = c
+  // Hidden is a management list: restore directly and give every hidden entry the
+  // same compact row, whether or not it is still in the catalog. Catalog rows used
+  // to fall back to full Discover cards with Unhide buried in "···".
   return (
     data === null
       ? <CatalogStatus c={c} />
@@ -981,17 +984,31 @@ export function BlockedTab({ c }: { c: BlockedTabCtx }) {
         : (
             <>
               <div className={css.blockedTabHint}>{t('blockedTabHint')}</div>
-              {blockedPlugins.length > 0 && <Masonry items={blockedPlugins} render={plugin => pluginCard(plugin)} />}
-              {blockedMissing.length > 0 && (
-                <div className={css.blockedMissing}>
-                  {blockedMissing.map(name => (
-                    <div key={name} className={css.blockedBarRow}>
-                      <span className={css.blockedBarName} title={name}>{name}</span>
-                      <button type="button" className={css.blockedBarUndo} onClick={() => toggleBlock(name)}>{t('blockRemove')}</button>
+              <div className={css.blockedMissing}>
+                {blockedPlugins.map((plugin) => {
+                  // Two authors can publish the same repo name (and even the same
+                  // label via `#subpath`); owner + npm keeps compact rows tellable.
+                  const repoId = plugin.owner ? `${plugin.owner}/${plugin.name}` : plugin.name
+                  const npmName = plugin.npm && plugin.npm !== plugin.name ? plugin.npm : ''
+                  const identity = npmName !== '' ? `${repoId} · ${npmName}` : repoId
+                  const qualifier = plugin.owner ? `${plugin.owner}${npmName !== '' ? ` · ${npmName}` : ''}` : npmName
+                  return (
+                    <div key={plugin.url} className={css.blockedBarRow}>
+                      <span className={css.blockedBarName} title={identity}>
+                        <span>{pluginName(plugin.name, plugin.npm)}</span>
+                        {qualifier !== '' && <span className={css.metaInline}> · {qualifier}</span>}
+                      </span>
+                      <button type="button" className={css.blockedBarUndo} aria-label={`${t('blockRemove')} ${identity}`} onClick={() => toggleBlock(blockTargetOf(plugin))}>{t('blockRemove')}</button>
                     </div>
-                  ))}
-                </div>
-              )}
+                  )
+                })}
+                {blockedMissing.map(name => (
+                  <div key={name} className={css.blockedBarRow}>
+                    <span className={css.blockedBarName} title={name}>{name}</span>
+                    <button type="button" className={css.blockedBarUndo} aria-label={`${t('blockRemove')} ${name}`} onClick={() => toggleBlock(name)}>{t('blockRemove')}</button>
+                  </div>
+                ))}
+              </div>
             </>
           )
   )
