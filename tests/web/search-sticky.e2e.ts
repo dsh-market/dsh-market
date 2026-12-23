@@ -256,6 +256,13 @@ describe.skipIf(!dshAvailable())('web e2e: search clear controls and sticky head
       const box = el.getBoundingClientRect()
       return el.contains(el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
     })).toBe(true)
+    // Hit testing alone misses catalog text bleeding through glass themes (#1473).
+    // The panel is unmounted on Escape, so the override leaves with it.
+    const background = await panel.evaluate(el => {
+      el.style.setProperty('--dsw-alias-bg-layer-1', 'transparent')
+      return el.ownerDocument.defaultView!.getComputedStyle(el).backgroundColor
+    })
+    expect(background).not.toBe('rgba(0, 0, 0, 0)')
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'detached' })
     await page.setViewportSize({ width: 1200, height: 800 })
