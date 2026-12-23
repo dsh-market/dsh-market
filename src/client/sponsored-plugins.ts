@@ -10,6 +10,16 @@ import { SPONSORS } from './sponsors.generated.ts'
 const today = (): string => new Date().toISOString().slice(0, 10)
 const keyOf = (value: string): string => value.trim().toLowerCase().replace(/\.git$/, '').replace(/\/+$/, '')
 
+/**
+ * Additional plugins pinned at the front of "Recently added" immediately after
+ * active sponsors' own plugins, without creating a sponsor bar/README entry or
+ * attaching another sponsor's logo or click tracking URL.
+ */
+export const PINNED_RECENT_PLUGINS: readonly string[] = [
+  'dsh-tokenbank-provider',
+  'https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider',
+]
+
 type Sponsor = (typeof SPONSORS)[number]
 const active = (sponsors: readonly Sponsor[] = SPONSORS): Sponsor[] =>
   sponsors.filter(sponsor => sponsor.until === null || sponsor.until >= today())
@@ -22,18 +32,20 @@ export function sponsorOfPlugin(plugin: RegistryPlugin, sponsors: readonly Spons
 }
 
 /**
- * The strip with sponsors' plugins first, in sponsor order, whether or not
- * they are recent. Each plugin appears once; `eligible` drops the ones the
- * user has blocked or the host cannot run.
+ * The strip with sponsors' plugins first, in sponsor order (followed by any
+ * extra pinned recent plugins), whether or not they are recent. Each plugin
+ * appears once; `eligible` drops the ones the user has blocked or the host
+ * cannot run.
  */
 export function withSponsoredFirst(
   all: readonly RegistryPlugin[],
   recent: readonly RegistryPlugin[],
   eligible: (plugin: RegistryPlugin) => boolean = () => true,
   sponsors: readonly Sponsor[] = SPONSORS,
+  extraPinned: readonly string[] = sponsors === SPONSORS ? PINNED_RECENT_PLUGINS : [],
 ): RegistryPlugin[] {
   if (!orgPolicy().sponsors) return [...recent]
-  const order = active(sponsors).flatMap(sponsor => sponsor.plugins.map(keyOf))
+  const order = [...active(sponsors).flatMap(sponsor => sponsor.plugins.map(keyOf)), ...extraPinned.map(keyOf)]
   if (order.length === 0) return [...recent]
   const rank = (plugin: RegistryPlugin): number => {
     const at = order.findIndex(item => item === keyOf(plugin.npm ?? '') || item === keyOf(plugin.url))

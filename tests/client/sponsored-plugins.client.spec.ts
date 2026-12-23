@@ -66,7 +66,7 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
     expect(orgPolicy().submitUrl).toBeNull()
   })
 
-  it('pins ModelGo first and Cheso second in the real SPONSORS list with their carousel URLs and Cheso square logo', () => {
+  it('pins ModelGo first, Cheso second, and TokenBank third in Recently added without altering sponsors', () => {
     const modelgo = plugin('dsh-modelgo-provider', {
       npm: '@model-go/dsh-modelgo-provider',
       url: 'https://github.com/modelgo/dsh-modelgo-provider',
@@ -75,11 +75,33 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
       npm: 'dsh-cheso-design',
       url: 'https://github.com/cheso-ai-platform/dsh-cheso-design',
     })
+    const tokenbank = plugin('skillpie/dsh-plugins#dsh-tokenbank-provider', {
+      npm: 'dsh-tokenbank-provider',
+      url: 'https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider',
+    })
     const qqbot = plugin('dsh-qqbot')
     const tavern = plugin('dsh-tavern-v3')
 
-    const ordered = withSponsoredFirst([qqbot, tavern, cheso, modelgo], [qqbot, tavern])
-    expect(ordered.map(p => p.name)).toEqual([modelgo.name, cheso.name, 'dsh-qqbot', 'dsh-tavern-v3'])
+    const ordered = withSponsoredFirst([qqbot, tavern, tokenbank, cheso, modelgo], [qqbot, tavern, tokenbank])
+    expect(ordered.map(p => p.name)).toEqual([modelgo.name, cheso.name, tokenbank.name, 'dsh-qqbot', 'dsh-tavern-v3'])
+
+    // Also matches by repository URL alone when npm is omitted.
+    const tokenbankUrlOnly = plugin('skillpie/dsh-plugins#dsh-tokenbank-provider', {
+      url: 'https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider',
+    })
+    expect(withSponsoredFirst([qqbot, tokenbankUrlOnly, cheso, modelgo], [qqbot]).map(p => p.name))
+      .toEqual([modelgo.name, cheso.name, tokenbankUrlOnly.name, 'dsh-qqbot'])
+
+    // TokenBank is pinned in Recently added without being attached to ModelGo, Cheso, or any other sponsor.
+    expect(sponsorOfPlugin(tokenbank)).toBeUndefined()
+    expect(trackSponsoredCarouselClick(tokenbank)).toBe(false)
+
+    // Respects orgPolicy().sponsors = false and eligible() filter.
+    expect(withSponsoredFirst([qqbot, tokenbank, cheso, modelgo], [qqbot], p => p !== tokenbank).map(p => p.name))
+      .toEqual([modelgo.name, cheso.name, 'dsh-qqbot'])
+    setOrgPolicy({ sponsors: false })
+    expect(withSponsoredFirst([qqbot, tokenbank, cheso, modelgo], [qqbot]).map(p => p.name)).toEqual(['dsh-qqbot'])
+    setOrgPolicy(undefined)
 
     const modelgoSponsor = sponsorOfPlugin(modelgo)
     expect(modelgoSponsor?.id).toBe('modelgo')
