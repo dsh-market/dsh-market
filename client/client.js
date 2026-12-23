@@ -26921,7 +26921,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 											onChange: (e) => setInstallVersion(e.target.value)
 										})
 									}),
-									requestedVersion === "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmFold, {
+									!confirmingInstalled && requestedVersion === "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmFold, {
 										icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ConfirmTerminalIcon, {}),
 										title: t("cmdDetails"),
 										open: cmdOpen,
