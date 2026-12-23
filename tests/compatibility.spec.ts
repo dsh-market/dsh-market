@@ -168,7 +168,7 @@ describe('introducedDuplicateNames (#230)', () => {
 })
 
 describe('manifest host compatibility matrix', () => {
-  it('admits every DSH host version tested in CI including 0.3.0-alpha.1 and 0.3.0-rc.3', () => {
+  it('admits every DSH host version tested in CI, including the 0.4 prerelease (#1481)', () => {
     const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       peerDependencies?: Record<string, string>
     }
@@ -179,6 +179,7 @@ describe('manifest host compatibility matrix', () => {
     expect(versions).toContain('0.3.0-alpha.1')
     expect(versions).toContain('0.3.0-rc.2')
     expect(versions).toContain('0.3.0-rc.3')
+    expect(versions).toContain('0.4.0-alpha.1')
     for (const version of versions) {
       expect(satisfiesRange(version, range, { includePrerelease: true }), `${version} vs ${range}`).toBe(true)
     }
