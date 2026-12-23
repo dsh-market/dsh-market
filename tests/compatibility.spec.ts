@@ -168,19 +168,25 @@ describe('introducedDuplicateNames (#230)', () => {
 })
 
 describe('manifest host compatibility matrix', () => {
-  it('admits every DSH host version tested in CI including 0.3.0-alpha.1 and 0.3.0-rc.3', () => {
+  it('admits every DSH host version tested in CI, including 0.3.0-rc.5 and 0.4.0-alpha.1 (#1481)', () => {
     const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      engines?: Record<string, string>
       peerDependencies?: Record<string, string>
     }
     const range = manifest.peerDependencies?.['@deepseek-ai/dsh-settings'] ?? ''
+    const enginesRange = manifest.engines?.dsh ?? ''
     const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     const matrix = ci.match(/^\s+dsh:\s*\[([^\]]+)\]/m)?.[1] ?? ''
     const versions = [...matrix.matchAll(/'([^']+)'/g)].map(match => match[1])
     expect(versions).toContain('0.3.0-alpha.1')
     expect(versions).toContain('0.3.0-rc.2')
     expect(versions).toContain('0.3.0-rc.3')
+    expect(versions).toContain('0.3.0-rc.5')
+    expect(versions).toContain('0.4.0-alpha.1')
     for (const version of versions) {
       expect(satisfiesRange(version, range, { includePrerelease: true }), `${version} vs ${range}`).toBe(true)
+      expect(satisfiesRange(version, enginesRange, { includePrerelease: true }), `${version} vs engines.dsh ${enginesRange}`).toBe(true)
     }
+    expect(satisfiesRange('0.5.0-alpha.1', enginesRange, { includePrerelease: true })).toBe(true)
   })
 })
