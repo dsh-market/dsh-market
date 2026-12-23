@@ -6,7 +6,12 @@
  * primitive (progress bar, banners, tabs, swatches). */
 
 .root{--dshm-dur-instant:120ms;--dshm-dur-fast:160ms;--dshm-dur-base:220ms;--dshm-dur-slow:280ms;--dshm-ease-out:cubic-bezier(.16,1,.3,1);--dshm-ease-std:cubic-bezier(.2,0,0,1);height:100%;display:flex;flex-direction:column;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);position:relative;container-type:inline-size}
-.head{display:flex;flex-direction:column;gap:8px;padding:0 4px 4px}
+/* Keep .head above sibling .body stacking contexts (e.g. .panelHost .body's
+   container-type: inline-size) and the back-to-top button (.top z-index: 20)
+   so .opPanel and .sponsorPop are never occluded by cards below (#1473).
+   The Plugins-tab surface overrides this below with position: sticky; z-index: 6
+   so it stays under the host's own sticky header while remaining above .cats. */
+.head{position:relative;z-index:30;display:flex;flex-direction:column;gap:8px;padding:0 4px 4px}
 /* One identity line: the sentence describes the section, the cluster on the
    right says which section — the host's pageHead already carries the name, so
    repeating it as a heading was a third title for the same thing. */
@@ -527,7 +532,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .card{background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4,#00000029));border-radius:var(--dsw-radius-xl,20px);padding:12px 14px;display:flex;flex-direction:column;gap:10px;align-self:start;min-width:0;contain:layout style}
 /* Newly appended cards ("Load more") enter smoothly via compositor-only
    opacity + translate3d; stagger is capped at 8 cards (~144ms max). */
-.cardEnter{--dshm-stagger:0;animation:dshmCardEnter var(--dshm-dur-base) var(--dshm-ease-out) calc(var(--dshm-stagger) * 18ms) both}
+.cardEnter{--dshm-stagger:0;animation:dshmCardEnter var(--dshm-dur-base) var(--dshm-ease-out) calc(var(--dshm-stagger) * 18ms) backwards}
 @keyframes dshmCardEnter{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 /* Card / recent-tile hover: wash only. Install stays outline until the
    pointer is on the button — black fill means "this is what you press".
