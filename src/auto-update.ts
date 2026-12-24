@@ -220,6 +220,21 @@ export function createAutoUpdateCoordinator(deps: AutoUpdateDependencies): AutoU
     }
     if (result.status >= 200 && result.status < 300 && body.ok === true) {
       delete stored.retries[candidate.name]
+      const activations = body.activation !== null && typeof body.activation === 'object' && !Array.isArray(body.activation)
+        ? body.activation as Record<string, unknown> : undefined
+      const activation = activations?.[candidate.name]
+      const state = activation !== null && typeof activation === 'object'
+        ? (activation as { state?: unknown }).state : undefined
+      if (state === 'restart') {
+        // A successful install can leave the previous host module running.
+        // The response then reports `restart`, without a failure code. Keep
+        // this updated version pending until the host actually restarts so a
+        // later timer does not treat it as a fresh, unapplied offer.
+        pendingRestart = true
+        stored.restartBoot = boot
+        outcome('restart-required')
+        return
+      }
       outcome('installed')
       return
     }

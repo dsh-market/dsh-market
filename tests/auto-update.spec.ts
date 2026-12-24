@@ -62,6 +62,24 @@ describe('automatic update coordinator', () => {
     disabled.dispose()
   })
 
+  it('treats a successful update that leaves the old host module running as pending restart', async () => {
+    const run = vi.fn(async () => ({
+      status: 200,
+      payload: { ok: true, activation: { widget: { state: 'restart', hot: false } } },
+    }))
+    const c = coordinator(run, { boot: 'boot-1' })
+    c.onScheduledCheck({ widget: status() })
+    await flush()
+    expect(c.snapshot()).toMatchObject({ running: false, pendingRestart: true, retryAt: null, lastOutcome: { status: 'restart-required' } })
+    c.onScheduledCheck({ widget: status() })
+    await flush()
+    expect(run).toHaveBeenCalledTimes(1)
+    c.dispose()
+    const restarted = coordinator(run, { boot: 'boot-2' })
+    expect(restarted.snapshot()).toMatchObject({ pendingRestart: false, lastOutcome: { status: 'installed' } })
+    restarted.dispose()
+  })
+
   it('persists exponential backoff across restart and only retries when due', async () => {
     let now = 1_000_000
     const run = vi.fn(async () => ({ status: 502, payload: { ok: false } }))
