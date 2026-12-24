@@ -15379,6 +15379,38 @@ describe('catalogs beyond the public one', () => {
     await screen.findAllByRole('button', { name: 'badge' })
   })
 
+  it('shows only the categories used by the selected catalog (#1484)', async () => {
+    serve(MERGED)
+    const { container } = render(<MarketSection {...props()} />)
+    await screen.findAllByRole('button', { name: 'badge' })
+    const chipLabels = () => [...container.querySelectorAll('[data-chip="1"]')]
+      .map(el => el.textContent?.trim() ?? '')
+    const group = screen.getByRole('group', { name: en.srcFilterLabel })
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+    await waitFor(() => { expect(screen.queryAllByRole('button', { name: 'dsh-notify' })).toHaveLength(0) })
+    expect(chipLabels()).toEqual(['All (4)', 'People'])
+
+    fireEvent.click(within(group).getByRole('button', { name: en.srcAll }))
+    await screen.findAllByRole('button', { name: 'dsh-notify' })
+    expect(chipLabels()).toEqual([expect.stringMatching(/^All \(/), 'Tools', 'Skills', 'Themes', 'People'])
+  })
+
+  it('clears a selected category the chosen catalog does not offer (#1484)', async () => {
+    serve(MERGED)
+    render(<MarketSection {...props()} />)
+    await screen.findAllByRole('button', { name: 'badge' })
+    const group = screen.getByRole('group', { name: en.srcFilterLabel })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }))
+    await waitFor(() => { expect(screen.queryAllByRole('button', { name: 'dsh-notify' })).toHaveLength(0) })
+    expect(screen.getByText('dsh-loop')).toBeTruthy()
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+    await screen.findAllByRole('button', { name: 'badge' })
+    expect(screen.queryByText('dsh-loop')).toBeNull()
+  })
+
   it('shows no filter, no tag and no notice to someone who uses only the public catalog', async () => {
     serve(REGISTRY)
     render(<MarketSection {...props()} />)

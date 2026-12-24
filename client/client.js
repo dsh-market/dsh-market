@@ -5771,6 +5771,22 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}).sort((a, b) => b.relevance - a.relevance || comparePlugins(a.plugin, b.plugin, options.sort) || a.index - b.index).map((row) => row.plugin);
 		}
 		/**
+		* The category chips offered by Discover: with every source selected the
+		* catalog's full list stays as before; with one source selected, only
+		* categories that source actually has a (non-market) entry in remain.
+		* Uses the same source identity rule as visiblePlugins above.
+		*/
+		function categoriesForSource(plugins, categories, source) {
+			const all = Object.keys(categories);
+			if (source === "all") return all;
+			const present = /* @__PURE__ */ new Set();
+			for (const plugin of plugins) {
+				if (isMarketItself(plugin) || (plugin.source?.id ?? "public") !== source) continue;
+				for (const id of pluginCategories(plugin)) present.add(id);
+			}
+			return all.filter((id) => present.has(id));
+		}
+		/**
 		* Favorites tab listing: only bookmarked catalog entries, then the usual
 		* search/sort window. Pure — the section renders exactly this.
 		*/
@@ -19704,7 +19720,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		/** derived display values and the card/row render helpers. */
 		function useMarketRender(c) {
-			const { activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId, busyUrl, cancelling, capsOpen, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel, catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel, doGroupAction, doRemoveDeclaration, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls, effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups, hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes, installed, installedFiles, installedMenuName, installedSort, installedView, lang, localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup, pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct, progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames, reminderBatchUpdatableNames, reminderUpdatableNames, removedCount, removingName, repoHints, repoIdentities, restartNames, restartNoticeDismissed, selfName, setAddPanel, setCapsOpen, setCat, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup, setGroupMenuFor, setInstallError, setInstalledMenuName, setPluginMenuUrl, setRemoveConfirm, setRenamingGroup, setStuckExpanded, setTab, setThemePanel, setThemePick, setVisibleCats, skins, stuckExpanded, surface, t, tab, themeSnap, toggleBlock, toggleFavorite, toggleRestart, toggleUpdateExempt, togglingName, updateCheck, updateExemptSet, updatedNames, updates, updatingAll, updatingName, visibleCats } = c;
+			const { activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId, busyUrl, cancelling, capsOpen, cat, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel, catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel, doGroupAction, doRemoveDeclaration, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls, effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups, hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes, installed, installedFiles, installedMenuName, installedSort, installedView, lang, localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup, pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct, progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames, reminderBatchUpdatableNames, reminderUpdatableNames, removedCount, source, removingName, repoHints, repoIdentities, restartNames, restartNoticeDismissed, selfName, setAddPanel, setCapsOpen, setCat, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup, setGroupMenuFor, setInstallError, setInstalledMenuName, setPluginMenuUrl, setRemoveConfirm, setRenamingGroup, setStuckExpanded, setTab, setThemePanel, setThemePick, setVisibleCats, skins, stuckExpanded, surface, t, tab, themeSnap, toggleBlock, toggleFavorite, toggleRestart, toggleUpdateExempt, togglingName, updateCheck, updateExemptSet, updatedNames, updates, updatingAll, updatingName, visibleCats } = c;
 			const discoverCatalog = data ?? catalogPreview;
 			const categoryNames = discoverCatalog?.categories;
 			const sessionPendingRestart = doneUrls.length + restartNames.length + removedCount + toggleRestart + (backupRestored ? 1 : 0);
@@ -20662,10 +20678,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					})]
 				}, "th-" + id);
 			};
-			const categories = discoverCatalog === null ? [] : Object.keys(discoverCatalog.categories);
+			const categories = (0, react.useMemo)(() => discoverCatalog === null ? [] : categoriesForSource(discoverCatalog.plugins, discoverCatalog.categories, source), [discoverCatalog, source]);
+			(0, react.useEffect)(() => {
+				if (discoverCatalog !== null && cat !== "all" && !categories.includes(cat)) setCat("all");
+			}, [
+				discoverCatalog,
+				cat,
+				categories,
+				setCat
+			]);
 			(0, react.useLayoutEffect)(() => {
 				setVisibleCats(null);
-			}, [lang, categories.length]);
+			}, [lang, categories]);
 			(0, react.useLayoutEffect)(() => {
 				const el = catsWrapRef.current;
 				if (el === null || typeof ResizeObserver === "undefined") return;
