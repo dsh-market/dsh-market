@@ -501,6 +501,8 @@ export interface MarketState {
   backgroundUpdateChecks?: boolean
   /** Polling cadence; absent or invalid legacy values use the six-hour default. */
   backgroundUpdateIntervalHours?: UpdateCheckIntervalHours
+  /** Apply an eligible update after a complete scheduled check. Off unless explicitly enabled. */
+  autoUpdateEnabled?: boolean
   /** User-supplied HTTPS prefix used when the built-in GitHub routes fail. */
   githubProxy?: string
   /**
@@ -887,6 +889,7 @@ export function readMarketState(profileDir: string): MarketState {
       updateExempt?: unknown
       backgroundUpdateChecks?: unknown
       backgroundUpdateIntervalHours?: unknown
+      autoUpdateEnabled?: unknown
       brokenPlugins?: unknown
       sidebarEntry?: unknown
       settingsSection?: unknown
@@ -937,6 +940,7 @@ export function readMarketState(profileDir: string): MarketState {
       updateExempt: updateExemptNames(state.updateExempt),
       ...(typeof state.backgroundUpdateChecks === 'boolean' ? { backgroundUpdateChecks: state.backgroundUpdateChecks } : {}),
       ...(isUpdateCheckIntervalHours(state.backgroundUpdateIntervalHours) ? { backgroundUpdateIntervalHours: state.backgroundUpdateIntervalHours } : {}),
+      ...(typeof state.autoUpdateEnabled === 'boolean' ? { autoUpdateEnabled: state.autoUpdateEnabled } : {}),
       ...(githubProxy === null ? {} : { githubProxy }),
       ...(userCatalogs.length === 0 ? {} : { userCatalogs }),
       ...(brokenPlugins === undefined ? {} : { brokenPlugins }),
@@ -1048,6 +1052,9 @@ function writeState(profileDir: string, state: MarketState, ownStamps: boolean):
   const updateExempt = state.updateExempt ?? onDisk.updateExempt ?? []
   const backgroundUpdateChecks = state.backgroundUpdateChecks ?? onDisk.backgroundUpdateChecks
   const backgroundUpdateIntervalHours = state.backgroundUpdateIntervalHours ?? onDisk.backgroundUpdateIntervalHours
+  const autoUpdateEnabled = Object.prototype.hasOwnProperty.call(state, 'autoUpdateEnabled')
+    ? state.autoUpdateEnabled
+    : onDisk.autoUpdateEnabled
   // This field does have a clear action ("restore automatic"). As with
   // regionAuto, omission preserves while an explicit undefined removes it.
   const githubProxy = Object.prototype.hasOwnProperty.call(state, 'githubProxy')
@@ -1080,6 +1087,7 @@ function writeState(profileDir: string, state: MarketState, ownStamps: boolean):
     ...(updateExempt.length > 0 ? { updateExempt } : {}),
     ...(typeof backgroundUpdateChecks === 'boolean' ? { backgroundUpdateChecks } : {}),
     ...(isUpdateCheckIntervalHours(backgroundUpdateIntervalHours) ? { backgroundUpdateIntervalHours } : {}),
+    ...(typeof autoUpdateEnabled === 'boolean' ? { autoUpdateEnabled } : {}),
     ...(Object.keys(notes).length > 0 ? { notes } : {}),
     // Omitted while unchosen, so "never picked" survives a round trip and
     // keeps deriving from the running build — but only when disk has not

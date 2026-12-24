@@ -209,7 +209,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateChecksInterval: "检查周期",
 			updateChecksEveryHours: "每 {0} 小时",
 			updateChecksEveryDays: "每 {0} 天",
-			updateChecksHint: "默认关闭。开启后按所选周期检查。只提醒，不自动安装。",
+			updateChecksHint: "默认关闭。开启后按所选周期检查。自动安装在下面单独开启。",
+			autoUpdateLabel: "自动安装更新",
+			autoUpdateHint: "默认关闭。开启后也会打开后台检查；完整检查发现可固定版本的更新时安装一项，不自动重启。有插件运行时先跳过。忽略提醒不会关闭这里。",
+			autoUpdateRunning: "正在自动更新…",
+			autoUpdateInstalled: "已自动安装 {0} {1} → {2}。",
+			autoUpdateRestart: "已更新 {0} 到 {1}，重启 DSH 后可继续自动更新。",
+			autoUpdateFailed: "{0} 没有自动更新成功。稍后会自动重试，也可以在下面手动更新。",
+			autoUpdateDeferred: "有插件正在运行或市场正忙，这次没有自动更新。下次检查再试。",
+			autoUpdateStale: "{0} 的版本信息已变化，这次没有更新。下次检查会重新确认。",
+			autoUpdateRetryAt: "下次最早自动重试：{0}",
 			updateChecksPending: "尚未检查",
 			updateChecksChecking: "正在检查…",
 			updateChecksFound: "发现 {0} 个可用更新",
@@ -1311,7 +1320,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateChecksInterval: "Check interval",
 			updateChecksEveryHours: "Every {0} hours",
 			updateChecksEveryDays: "Every {0} days",
-			updateChecksHint: "Off by default. When enabled, checks at the selected interval while running. Updates are never installed automatically.",
+			updateChecksHint: "Off by default. When enabled, checks at the selected interval while running. Automatic installation is a separate setting below.",
+			autoUpdateLabel: "Install updates automatically",
+			autoUpdateHint: "Off by default. Turning this on also enables background checks. A complete check can install one update with an exact version, then stops; it never restarts DSH. Updates wait while a plugin is running. Ignoring reminders does not turn this off.",
+			autoUpdateRunning: "Installing an update automatically…",
+			autoUpdateInstalled: "Automatically installed {0} {1} → {2}.",
+			autoUpdateRestart: "Updated {0} to {1}. Restart DSH to continue automatic updates.",
+			autoUpdateFailed: "Could not automatically update {0}. It will retry later; you can also update it manually below.",
+			autoUpdateDeferred: "A plugin is running or the market is busy, so this update was skipped. It will try again after the next check.",
+			autoUpdateStale: "{0}'s version information changed, so it was not updated. The next check will confirm the target again.",
+			autoUpdateRetryAt: "Earliest automatic retry: {0}",
 			updateChecksPending: "Not checked yet",
 			updateChecksChecking: "Checking…",
 			updateChecksFound: "{0} updates available",
@@ -2412,7 +2430,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateChecksInterval: "確認の間隔",
 			updateChecksEveryHours: "{0} 時間ごと",
 			updateChecksEveryDays: "{0} 日ごと",
-			updateChecksHint: "初期設定はオフです。オンにすると選択した間隔で確認します。自動でインストールはしません。",
+			updateChecksHint: "初期設定はオフです。オンにすると選択した間隔で確認します。自動インストールは下で別にオンにします。",
+			autoUpdateLabel: "更新を自動でインストール",
+			autoUpdateHint: "初期設定はオフです。オンにするとバックグラウンド確認も有効になります。完全な確認で、バージョンを固定できる更新を 1 件インストールし、自動では再起動しません。プラグインの実行中は見送ります。通知の無視はこの設定をオフにしません。",
+			autoUpdateRunning: "自動で更新中…",
+			autoUpdateInstalled: "{0} を {1} → {2} に自動でインストールしました。",
+			autoUpdateRestart: "{0} を {1} に更新しました。自動更新を続けるには DSH を再起動してください。",
+			autoUpdateFailed: "{0} を自動で更新できませんでした。後で再試行します。下から手動で更新することもできます。",
+			autoUpdateDeferred: "プラグインの実行中かマーケットが処理中のため、今回は更新を見送りました。次の確認で再試行します。",
+			autoUpdateStale: "{0} のバージョン情報が変わったため、今回は更新しませんでした。次の確認で対象を確かめ直します。",
+			autoUpdateRetryAt: "次回の自動再試行（予定）：{0}",
 			updateChecksPending: "未確認",
 			updateChecksChecking: "確認中…",
 			updateChecksFound: "{0} 件の更新があります",
@@ -3511,7 +3538,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateChecksInterval: "Период проверки",
 			updateChecksEveryHours: "Каждые {0} ч",
 			updateChecksEveryDays: "Каждые {0} дн.",
-			updateChecksHint: "По умолчанию выключено. Когда включено, проверяет с выбранным периодом. Только уведомление, без автоматической установки.",
+			updateChecksHint: "По умолчанию выключено. Когда включено, проверяет с выбранным периодом. Автоматическая установка включается отдельно ниже.",
+			autoUpdateLabel: "Устанавливать обновления автоматически",
+			autoUpdateHint: "По умолчанию выключено. При включении также включаются фоновые проверки. Полная проверка может установить одно обновление с точной версией и на этом остановиться; DSH сам не перезапускается. Пока плагин выполняется, обновления ждут. Игнорирование напоминаний не отключает эту настройку.",
+			autoUpdateRunning: "Автоматическая установка обновления…",
+			autoUpdateInstalled: "Автоматически установлено: {0} {1} → {2}.",
+			autoUpdateRestart: "{0} обновлён до {1}. Перезапустите DSH, чтобы продолжить автоматические обновления.",
+			autoUpdateFailed: "Не удалось автоматически обновить {0}. Повторим позже; обновить вручную можно ниже.",
+			autoUpdateDeferred: "Плагин выполняется или магазин занят, поэтому обновление пропущено. Повторим после следующей проверки.",
+			autoUpdateStale: "Сведения о версии {0} изменились, поэтому обновление не установлено. Следующая проверка снова подтвердит цель.",
+			autoUpdateRetryAt: "Ближайший автоматический повтор: {0}",
 			updateChecksPending: "Ещё не проверялось",
 			updateChecksChecking: "Проверка…",
 			updateChecksFound: "Доступно обновлений: {0}",
@@ -10850,6 +10886,19 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				"compatibleVersion"
 			].every((key) => value[key] === void 0 || typeof value[key] === "string") && (value.hostUpdateBlocked === void 0 || isRecord(value.hostUpdateBlocked) && typeof value.hostUpdateBlocked.version === "string" && typeof value.hostUpdateBlocked.hostVersion === "string" && (typeof value.hostUpdateBlocked.requirement === "string" || value.hostUpdateBlocked.requirement === null)) && (value.checkError === void 0 || value.checkError === "unavailable") && (value.checkFailed === void 0 || value.checkFailed === true);
 		}
+		function isAutoUpdateSnapshot(value) {
+			if (!isRecord(value) || typeof value.enabled !== "boolean" || typeof value.running !== "boolean" || typeof value.pendingRestart !== "boolean" || !(value.retryAt === null || typeof value.retryAt === "number" && Number.isFinite(value.retryAt))) return false;
+			if (value.lastOutcome === null) return true;
+			if (!isRecord(value.lastOutcome)) return false;
+			const outcome = value.lastOutcome;
+			return typeof outcome.at === "number" && Number.isFinite(outcome.at) && typeof outcome.name === "string" && outcome.name !== "" && (outcome.from === null || typeof outcome.from === "string") && typeof outcome.to === "string" && outcome.to !== "" && [
+				"installed",
+				"restart-required",
+				"failed",
+				"deferred",
+				"stale"
+			].includes(String(outcome.status));
+		}
 		/** Reject a malformed local response instead of replacing a useful cached result. */
 		function readSnapshot(value) {
 			if (!isRecord(value) || typeof value.enabled !== "boolean" || value.intervalHours !== void 0 && !isUpdateCheckIntervalHours(value.intervalHours) || typeof value.checking !== "boolean" || value.profileKey !== void 0 && (typeof value.profileKey !== "string" || value.profileKey === "") || typeof value.stale !== "boolean" || typeof value.boot !== "string" || !(value.error === null || typeof value.error === "string") || ![
@@ -10860,7 +10909,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				"updateExempt",
 				"disabled",
 				"blocked"
-			].every((key) => Array.isArray(value[key]) && value[key].every((name) => typeof name === "string")) || !isRecord(value.updates) || !Object.values(value.updates).every(isUpdateStatus$1)) throw new Error("The update notification response was incomplete. Try checking again.");
+			].every((key) => Array.isArray(value[key]) && value[key].every((name) => typeof name === "string")) || value.autoUpdate !== void 0 && !isAutoUpdateSnapshot(value.autoUpdate) || !isRecord(value.updates) || !Object.values(value.updates).every(isUpdateStatus$1)) throw new Error("The update notification response was incomplete. Try checking again.");
 			return {
 				...value,
 				intervalHours: value.intervalHours ?? null
@@ -11016,6 +11065,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				check: () => mutate({ check: true }),
 				setEnabled: (enabled) => mutate({ enabled }),
 				setIntervalHours: (intervalHours) => state.intervalHours === null ? Promise.reject(/* @__PURE__ */ new Error("This server does not support changing the check interval. Restart Harness to use this setting.")) : mutate({ intervalHours }),
+				setAutoUpdate: (enabled) => mutate({ autoUpdateEnabled: enabled }),
 				acknowledge: (snapshot = state) => {
 					if (acknowledgeSnapshot(snapshot)) preferencesChanged();
 				},
@@ -11030,6 +11080,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		const checkUpdateNotifications = updateNotifications.check;
 		const setUpdateNotificationsEnabled = updateNotifications.setEnabled;
 		const setUpdateNotificationsIntervalHours = updateNotifications.setIntervalHours;
+		const setAutoUpdateNotifications = updateNotifications.setAutoUpdate;
 		const notifyUpdatePreferencesChanged = updateNotifications.preferencesChanged;
 		const acknowledgeUpdateNotifications = updateNotifications.acknowledge;
 		function useUpdateNotifications() {
@@ -21776,7 +21827,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		// src/client/UpdateNotificationsPanel.tsx
 		/** The same snapshot that drives the sidebar; actions keep their existing owner. */
-		function UpdateNotificationsPanel({ snapshot, t, busy, onCheck, onEnabled, onIntervalHours, onUpdate, onOpenHost }) {
+		function UpdateNotificationsPanel({ snapshot, t, busy, onCheck, onEnabled, onIntervalHours, onAutoUpdate, onUpdate, onOpenHost }) {
 			const [pending, setPending] = (0, react.useState)(false);
 			const [failed, setFailed] = (0, react.useState)(false);
 			const run = async (action) => {
@@ -21790,6 +21841,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					setPending(false);
 				}
 			};
+			const auto = snapshot.autoUpdate;
+			const outcome = auto?.lastOutcome;
+			const outcomeText = outcome === void 0 || outcome === null ? null : (outcome.status === "installed" ? t("autoUpdateInstalled") : outcome.status === "restart-required" ? t("autoUpdateRestart") : outcome.status === "deferred" ? t("autoUpdateDeferred") : outcome.status === "stale" ? t("autoUpdateStale") : t("autoUpdateFailed")).replace("{0}", outcome.name).replace("{1}", outcome.from ?? "—").replace("{2}", outcome.to);
 			const entries = notificationNames(snapshot).map((name) => [name, snapshot.updates[name]]);
 			const waiting = hostBlockedNotificationNames(snapshot).map((name) => [name, snapshot.updates[name]]);
 			const failedNotice = failed || snapshot.stale && snapshot.error !== null;
@@ -21864,6 +21918,56 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						className: Market_module_css_default.updateChecksHint,
 						children: t(snapshot.intervalHours === null ? "updateChecksLegacyHint" : "updateChecksHint")
 					}),
+					auto !== void 0 && onAutoUpdate !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: Market_module_css_default.updateChecksControls,
+							children: HostSwitch !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: Market_module_css_default.updateChecksToggle,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(HostSwitch, {
+									checked: auto.enabled,
+									disabled: pending,
+									label: t("autoUpdateLabel"),
+									onChange: (next) => {
+										run(() => onAutoUpdate(next));
+									}
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("autoUpdateLabel") })]
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+									type: "checkbox",
+									checked: auto.enabled,
+									disabled: pending,
+									onChange: (event) => {
+										const next = event.target.checked;
+										run(() => onAutoUpdate(next));
+									}
+								}),
+								" ",
+								t("autoUpdateLabel")
+							] })
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: Market_module_css_default.updateChecksHint,
+							children: t("autoUpdateHint")
+						}),
+						auto.running ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							role: "status",
+							className: Market_module_css_default.updateChecksHint,
+							children: t("autoUpdateRunning")
+						}) : auto.pendingRestart && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							role: "status",
+							className: Market_module_css_default.updateChecksHint,
+							children: t("autoUpdateRestart").replace("{0}", outcome?.name ?? "").replace("{1}", outcome?.to ?? "")
+						}),
+						!auto.running && !auto.pendingRestart && outcomeText !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							role: "status",
+							className: Market_module_css_default.updateChecksHint,
+							children: outcomeText
+						}),
+						auto.retryAt !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: Market_module_css_default.updateChecksHint,
+							children: t("autoUpdateRetryAt").replace("{0}", new Date(auto.retryAt).toLocaleString())
+						})
+					] }),
 					(failedNotice || changedNotice) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "status",
 						className: Market_module_css_default.updateChecksHint,
@@ -22496,6 +22600,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						onCheck: checkUpdateNotifications,
 						onEnabled: setUpdateNotificationsEnabled,
 						onIntervalHours: setUpdateNotificationsIntervalHours,
+						onAutoUpdate: setAutoUpdateNotifications,
 						onUpdate: (name, selectedCompatibleVersion) => {
 							if (updates[name]?.restoreRequired === true) askRestore(name);
 							else doUpdate(name, false, false, void 0, false, void 0, false, selectedCompatibleVersion);

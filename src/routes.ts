@@ -82,6 +82,7 @@ import { activeReleaseBlockers, headlineBlocker, releaseBlockedMessage } from '.
 import { applyProfileBlockers, checkUpdates, isUpdatablePlugin, compareVersions, fetchNpmLatest, fetchRegistryLatest, invalidateUpdates, readVersionMaturity, resolveDesktopMatureUpdate, resolveGitRemoteHead, isUpgrade, latestPublishedRecently, setUpdateRegistry, versionOnChannel } from './updates.ts'
 import { isExactReleaseVersion, isStableReleaseVersion } from './release-candidates.ts'
 import { createUpdateNotificationMonitor, type UpdateNotificationInventory, type UpdateNotificationSnapshot } from './update-notifications.ts'
+import { createAutoUpdateCoordinator } from './auto-update.ts'
 import { DEFAULT_UPDATE_CHECK_INTERVAL_HOURS, isUpdateCheckIntervalHours } from './update-notification-settings.ts'
 import { createThemeManager, type LoaderEntry } from './themes.ts'
 import {
@@ -1045,6 +1046,8 @@ export function mountMarketRoutes(
     marketState.updateExempt = fresh.updateExempt
     marketState.backgroundUpdateChecks = fresh.backgroundUpdateChecks
     marketState.backgroundUpdateIntervalHours = fresh.backgroundUpdateIntervalHours
+    marketState.autoUpdateEnabled = fresh.autoUpdateEnabled
+    autoUpdates?.setEnabled(fresh.autoUpdateEnabled === true)
     // Snapshot restore replaces the persisted choices, so its live scheduler
     // must follow too. An older snapshot has neither choice: off, six hours.
     updateNotifications.setEnabled(fresh.backgroundUpdateChecks === true)
@@ -3835,10 +3838,11 @@ export function mountMarketRoutes(
     }
     return notificationLocalCache
   }
+  let autoUpdates: ReturnType<typeof createAutoUpdateCoordinator> | undefined
   const readNotificationSnapshot = (): UpdateNotificationSnapshot => {
     pinnedNotificationLocalState = readNotificationLocalState()
     try {
-      return updateNotifications.snapshot()
+      return { ...updateNotifications.snapshot(), ...(autoUpdates === undefined ? {} : { autoUpdate: autoUpdates.snapshot() }) }
     } finally {
       pinnedNotificationLocalState = null
     }
@@ -3870,6 +3874,7 @@ export function mountMarketRoutes(
     },
     inventory: () => readNotificationLocalState().inventory,
     preferences: () => readNotificationLocalState().preferences,
+    onScheduledCheck: updates => { autoUpdates?.onScheduledCheck(updates) },
     check: async force => {
       const installed = readInstalled(config.profile, activeProfileDir)
       if (Object.keys(installed).length === 0) return { updates: {} }
@@ -3896,6 +3901,21 @@ export function mountMarketRoutes(
       }
       return { updates, ...(lookupFailed ? { error: 'Plugin sources could not be checked. Try again later.' } : {}) }
     },
+  })
+
+  autoUpdates = createAutoUpdateCoordinator({
+    boot: BOOT_ID,
+    enabled: marketState.autoUpdateEnabled === true,
+    stateFile: join(activeProfileDir, '.dsh-market', 'auto-update-state.json'),
+    quiet: () => readNotificationLocalState().preferences,
+    run: async candidate => {
+      const source = {
+        headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage
+      return invokeLegacy('/dsh-market/update', source, 'POST', { name: candidate.name, ...candidate.pin })
+    },
+    onError: error => logEvent('warn', 'auto-update', error instanceof Error ? error.message : String(error)),
   })
 
   /**
@@ -4196,24 +4216,39 @@ export function mountMarketRoutes(
             sendJson(response, 400, { error: 'expected an update-check setting or check request' })
             return
           }
-          const { enabled, intervalHours, check } = body as { enabled?: unknown; intervalHours?: unknown; check?: unknown }
+          const { enabled, intervalHours, check, autoUpdateEnabled } = body as { enabled?: unknown; intervalHours?: unknown; check?: unknown; autoUpdateEnabled?: unknown }
           if ((enabled !== undefined && typeof enabled !== 'boolean') || (check !== undefined && check !== true)
+            || (autoUpdateEnabled !== undefined && typeof autoUpdateEnabled !== 'boolean')
             || (intervalHours !== undefined && !isUpdateCheckIntervalHours(intervalHours))
-            || (enabled === undefined && intervalHours === undefined && check === undefined)) {
-            sendJson(response, 400, { error: 'enabled must be a boolean; intervalHours must be 6, 12, 72 or 168; check must be true' })
+            || (enabled === undefined && intervalHours === undefined && check === undefined && autoUpdateEnabled === undefined)) {
+            sendJson(response, 400, { error: 'enabled and autoUpdateEnabled must be booleans; intervalHours must be 6, 12, 72 or 168; check must be true' })
             return
           }
-          if (typeof enabled === 'boolean' || isUpdateCheckIntervalHours(intervalHours)) {
+          if (autoUpdateEnabled === true && enabled === false) {
+            sendJson(response, 400, { error: 'automatic updates need background checks; enable both or turn off automatic updates' })
+            return
+          }
+          if (typeof enabled === 'boolean' || isUpdateCheckIntervalHours(intervalHours) || typeof autoUpdateEnabled === 'boolean') {
             const state = readMarketState(activeProfileDir)
+            if (typeof autoUpdateEnabled === 'boolean') state.autoUpdateEnabled = autoUpdateEnabled
+            // An automatic update needs a scheduled check to know when it is
+            // safe to run. Asking for it also opts into those checks.
+            if (autoUpdateEnabled === true) state.backgroundUpdateChecks = true
             if (typeof enabled === 'boolean') state.backgroundUpdateChecks = enabled
+            // A timer is the only trigger. Turning checks off also turns off
+            // automatic installation instead of leaving a setting that can never run.
+            if (enabled === false) state.autoUpdateEnabled = false
             if (isUpdateCheckIntervalHours(intervalHours)) state.backgroundUpdateIntervalHours = intervalHours
             // Validate the complete request, then persist both choices before
             // changing the live timer. Partial preference writes keep the other.
             writeMarketState(activeProfileDir, state)
             marketState.backgroundUpdateChecks = state.backgroundUpdateChecks
             marketState.backgroundUpdateIntervalHours = state.backgroundUpdateIntervalHours
+            marketState.autoUpdateEnabled = state.autoUpdateEnabled
+            autoUpdates.setEnabled(state.autoUpdateEnabled === true)
             if (isUpdateCheckIntervalHours(intervalHours)) updateNotifications.setIntervalHours(intervalHours)
             if (typeof enabled === 'boolean') updateNotifications.setEnabled(enabled)
+            if (autoUpdateEnabled === true) updateNotifications.setEnabled(true)
             invalidateNotificationLocalState()
           }
           if (check === true) await updateNotifications.check(true)
@@ -11267,6 +11302,7 @@ export function mountMarketRoutes(
    */
   const releasePreamble = (): void => {
     updateNotifications.dispose()
+    autoUpdates?.dispose()
     // Release Agent maintenance holds before the routes disappear. This is the
     // disposer half of the single-finally + disposer guarantee (#411): an
     // unloaded market must never leave an Agent parked behind a hold.

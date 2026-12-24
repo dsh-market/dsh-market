@@ -58,6 +58,31 @@ describe('shared update review', () => {
     expect(onEnabled).not.toHaveBeenCalled()
   })
 
+  it('opts into automatic installation separately and explains progress, failure and restart states', async () => {
+    const onAutoUpdate = vi.fn().mockResolvedValue(undefined)
+    const auto = () => ({ enabled: false, running: false, pendingRestart: false, lastOutcome: null as null | { at: number; name: string; from: string | null; to: string; status: 'installed' | 'restart-required' | 'failed' | 'deferred' | 'stale' }, retryAt: null as null | number })
+    const base = ["onCheck", "onEnabled", "onIntervalHours"].map(name => [name, vi.fn()] as const)
+    const first = snapshot({ autoUpdate: auto() })
+    const { rerender } = render(<UpdateNotificationsPanel t={t} busy={false} onUpdate={vi.fn()} {...Object.fromEntries(base)} onAutoUpdate={onAutoUpdate} snapshot={first} />)
+    fireEvent.click(screen.getByText(en.updateChecksTitle))
+    const box = screen.getByRole('checkbox', { name: en.autoUpdateLabel }) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    await waitFor(() => expect(onAutoUpdate).toHaveBeenCalledWith(true))
+
+    const failed = { ...auto(), enabled: true, lastOutcome: { at: 1, name: 'widget', from: '1.0.0', to: '2.0.0', status: 'failed' as const }, retryAt: 1234567890 }
+    rerender(<UpdateNotificationsPanel t={t} busy={false} onUpdate={vi.fn()} {...Object.fromEntries(base)} onAutoUpdate={onAutoUpdate} snapshot={snapshot({ autoUpdate: failed })} />)
+    expect(screen.getByText(en.autoUpdateFailed.replace('{0}', 'widget'))).toBeTruthy()
+    expect(screen.getByText(new RegExp(en.autoUpdateRetryAt.split('{0}')[0]!))).toBeTruthy()
+
+    rerender(<UpdateNotificationsPanel t={t} busy={false} onUpdate={vi.fn()} {...Object.fromEntries(base)} onAutoUpdate={onAutoUpdate} snapshot={snapshot({ autoUpdate: { ...failed, running: true } })} />)
+    expect(screen.getByText(en.autoUpdateRunning)).toBeTruthy()
+
+    const restart = { ...auto(), enabled: true, pendingRestart: true, lastOutcome: { at: 1, name: 'widget', from: '1.0.0', to: '2.0.0', status: 'restart-required' as const } }
+    rerender(<UpdateNotificationsPanel t={t} busy={false} onUpdate={vi.fn()} {...Object.fromEntries(base)} onAutoUpdate={onAutoUpdate} snapshot={snapshot({ autoUpdate: restart })} />)
+    expect(screen.getByText(en.autoUpdateRestart.replace('{0}', 'widget').replace('{1}', '2.0.0'))).toBeTruthy()
+  })
+
   it('keeps legacy controls and results without showing unsupported interval options', () => {
     render(<UpdateNotificationsPanel t={t} busy={false} onUpdate={vi.fn()} onCheck={vi.fn()}
       onEnabled={vi.fn()} onIntervalHours={vi.fn()} snapshot={snapshot({ enabled: true, intervalHours: null })} />)

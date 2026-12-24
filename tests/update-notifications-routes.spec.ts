@@ -382,4 +382,66 @@ describe('update notification HTTP routes', () => {
     expect(after.json.updates).toEqual({})
     expect(after.json.stale).toBe(true)
   })
+
+  it('keeps automatic installation opt-in, persisted, and tied to scheduled checks', async () => {
+    const initial = await hit('GET')
+    expect(initial.json.autoUpdate).toEqual({ enabled: false, running: false, pendingRestart: false, lastOutcome: null, retryAt: null })
+    expect(readMarketState(dir).autoUpdateEnabled).toBeUndefined()
+
+    const enabled = await hit('POST', PATH, { autoUpdateEnabled: true })
+    expect(enabled.status).toBe(200)
+    expect(enabled.json).toMatchObject({ enabled: true, autoUpdate: { enabled: true, running: false } })
+    expect(readMarketState(dir).autoUpdateEnabled).toBe(true)
+    expect(readMarketState(dir).backgroundUpdateChecks).toBe(true)
+
+    const checksOff = await hit('POST', PATH, { enabled: false })
+    expect(checksOff.status).toBe(200)
+    expect(checksOff.json).toMatchObject({ enabled: false, autoUpdate: { enabled: false } })
+    expect(readMarketState(dir).autoUpdateEnabled).toBe(false)
+
+    const contradiction = await hit('POST', PATH, { autoUpdateEnabled: true, enabled: false })
+    expect(contradiction.status).toBe(400)
+    expect((await hit('GET')).json).toMatchObject({ enabled: false, autoUpdate: { enabled: false } })
+  })
+
+  it('never starts an automatic install from a manual check', async () => {
+    await hit('POST', PATH, { autoUpdateEnabled: true })
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ version: '2.0.0' }))
+    profile({ widget: 'file:./local-widget' })
+    mkdirSync(join(dir, 'local-widget'), { recursive: true })
+    writeFileSync(join(dir, 'local-widget/package.json'), JSON.stringify({ name: 'widget', version: '1.0.0' }))
+    const realCheck = updates.checkUpdates
+    vi.spyOn(updates, 'checkUpdates').mockImplementation(async (...args) => {
+      const result = await realCheck(...args)
+      return { ...result, widget: {
+        kind: 'npm' as const, version: '1.0.0', current: '1.0.0', latest: '2.0.0', updateAvailable: true,
+      } }
+    })
+    const checked = await hit('POST', PATH, { check: true })
+    expect(checked.status).toBe(200)
+    expect(checked.json.updates.widget).toMatchObject({ updateAvailable: true })
+    for (let i = 0; i < 12; i += 1) await Promise.resolve()
+    expect(checked.json.autoUpdate).toMatchObject({ enabled: true, running: false, lastOutcome: null, retryAt: null })
+  })
+
+  it('runs one pinned update through the ordinary route after a successful scheduled check', async () => {
+    profile({ widget: 'file:./local-widget' })
+    mkdirSync(join(dir, 'local-widget'), { recursive: true })
+    writeFileSync(join(dir, 'local-widget/package.json'), JSON.stringify({ name: 'widget', version: '1.0.0' }))
+    const realCheck = updates.checkUpdates
+    const check = vi.spyOn(updates, 'checkUpdates').mockImplementation(async (...args) => {
+      const result = await realCheck(...args)
+      return { ...result, widget: {
+        kind: 'npm' as const, version: '1.0.0', current: '1.0.0', latest: '2.0.0', updateAvailable: true,
+      } }
+    })
+    await hit('POST', PATH, { autoUpdateEnabled: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    for (let i = 0; i < 25; i += 1) await Promise.resolve()
+    const after = await hit('GET')
+    expect(check).toHaveBeenCalled()
+    expect(after.json.autoUpdate?.lastOutcome).toMatchObject({ name: 'widget', from: '1.0.0', to: '2.0.0', status: 'failed' })
+    expect(after.json.autoUpdate?.retryAt).toBeTypeOf('number')
+    expect(after.json.updates.widget).toMatchObject({ updateAvailable: true })
+  })
 })
