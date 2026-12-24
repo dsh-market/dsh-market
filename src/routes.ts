@@ -77,6 +77,7 @@ import { resolveRegion } from './region-probe.ts'
 import { acceleratedTarget, resolveHeadCommit } from './accelerate.ts'
 import { mismatchedWorkspaceRoot } from './github-install-target.ts'
 import { sourceWebUrl, updateNotesFor } from './changelog.ts'
+import { isUpdateReviewLang, reviewUpdate, updateReviewErrorStatus, updateReviewTarget, UpdateReviewError } from './update-review.ts'
 import { isCommitId } from './release-history.ts'
 import { activeReleaseBlockers, headlineBlocker, releaseBlockedMessage } from './release-blockers.ts'
 import { applyProfileBlockers, checkUpdates, isUpdatablePlugin, compareVersions, fetchNpmLatest, fetchRegistryLatest, invalidateUpdates, readVersionMaturity, resolveDesktopMatureUpdate, resolveGitRemoteHead, isUpgrade, latestPublishedRecently, setUpdateRegistry, versionOnChannel } from './updates.ts'
@@ -7093,6 +7094,69 @@ export function mountMarketRoutes(
       },
     }),
 
+    // Optional model review of the changes the existing update button would
+    // install. The client sends only a name and language: eligibility, the
+    // target version and the notes are all resolved again on this side. This
+    // route only reads; it never installs, updates, or changes admission.
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/update-review',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) {
+          sendJson(response, 403, { error: 'untrusted origin' })
+          return
+        }
+        try {
+          const read = await readAdmittedJsonBody<{ name?: unknown; lang?: unknown }>(request, response, {
+            maxBytes: 1024, invalidAsNull: true,
+          })
+          if (!read.ok) return
+          const body = read.value
+          if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+            sendJson(response, 400, { error: 'request body must be a JSON object' })
+            return
+          }
+          if (Object.keys(body).some(key => key !== 'name' && key !== 'lang')) {
+            sendJson(response, 400, { error: 'only name and lang may be sent' })
+            return
+          }
+          if (typeof body.name !== 'string' || !NPM_NAME_RE.test(body.name)) {
+            sendJson(response, 400, { error: 'name must be a package name' })
+            return
+          }
+          if (!isUpdateReviewLang(body.lang)) {
+            sendJson(response, 400, { error: 'lang must be zh, en, ja, or ru' })
+            return
+          }
+          const checked = await updateNotifications.check(false)
+          const offered = updateReviewTarget(checked[body.name])
+          if (!offered.ok) {
+            const status = updateReviewErrorStatus(offered.code)
+            sendJson(response, status, { error: offered.code, code: offered.code })
+            return
+          }
+          const notes = await updateNotesFor(config.profile, activeProfileDir, body.name, offered.target)
+          const result = await reviewUpdate({
+            name: body.name, current: offered.current, target: offered.target, lang: body.lang, notes,
+          })
+          sendJson(response, 200, {
+            review: result.review, name: body.name, current: offered.current, target: offered.target, cached: result.cached,
+          })
+        } catch (error) {
+          if (error instanceof UpdateReviewError) {
+            sendJson(response, updateReviewErrorStatus(error.code), { error: error.message, code: error.code })
+            return
+          }
+          sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }),
+
 
     registerRoute({
       kind: 'exact',
@@ -11340,6 +11404,4 @@ export function mountMarketRoutes(
     await Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
   }
 }
-
-
 
