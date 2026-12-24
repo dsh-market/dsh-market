@@ -69,11 +69,12 @@ browser, and never carries a path, a plugin list, a hostname or a username.
   set `DSH_MARKET_TELEMETRY=0` or `DO_NOT_TRACK=1` in the environment. It is
   also never sent when `CI` is set or under test runs.
 
-## AI search, `/find-plugin` and AI recommendations
+## AI search, `/find-plugin`, AI recommendations and update review
 
-These call the model **you** configured in DSH, through DSH's own model
-service, with your API key; the market runs no model and has no server of its
-own in this path. What goes to that model: your request, and short catalog
+Each of these optional features calls the model **you** configured in DSH,
+through DSH's own model service, with your API key; the market runs no model
+and has no server of its own in this path. For AI search, `/find-plugin` and
+AI recommendations, what goes to that model: your request, and short catalog
 entries (name, author, npm package name when available, categories, description,
 download and star counts) for the candidates.
 
@@ -83,6 +84,25 @@ call, or after you click *Allow* under an AI result, which keeps the choice in
 `<DSH_HOME>/dsh-market/ai-consent.json` until you click *Stop* under a later
 result. Nothing of this runs on its own: AI search runs on Enter with its
 switch on, `/find-plugin` when you send it, recommendations when you click.
+
+### Model review of an update
+
+The optional **Ask a model to review** button in the What changed dialog sends
+only when you click it. Each click is consent for that one call; it neither
+reads nor stores the AI recommendation consent. The call contains the plugin
+name, the installed and target versions, the output language, fixed
+instructions, and the readable release notes or commit messages (with short
+commit hashes) for the offered update range. A release held back as newer than
+the offered target is not sent. It does not send profile paths, other plugins,
+favorites, your personal plugin notes, credentials or your identity. The update
+text comes from outside the market and is passed as untrusted data; the prompt
+tells the model to ignore instructions inside it and to answer in a fixed JSON
+shape, and an answer that does not match is rejected rather than guessed. The
+model has no tools in this path. A successful answer may be kept in process
+memory for up to an hour for an identical request; failures and timeouts are
+not kept. This review is read-only advice from the notes, not a compatibility
+check or a guarantee of safety, and it never installs, updates or changes what
+may be installed.
 
 ## Private catalogs and the policy file
 

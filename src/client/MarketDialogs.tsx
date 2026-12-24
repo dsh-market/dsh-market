@@ -24,6 +24,7 @@ import {
 import { ScreenshotLightbox } from './MarketLayout.tsx'
 import { sourceMigrationCopy } from './market-helpers.ts'
 import { UpdateNotesContent } from './MarketNotes.tsx'
+import { UpdateReview } from './UpdateReview.tsx'
 import type { MarketStateCtx } from './market-state.tsx'
 import type { MarketSyncCtx } from './market-sync.ts'
 import type { MarketGroupsBackupCtx } from './market-groups-backup.ts'
@@ -87,6 +88,7 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
   } = c
   const [installVersion, setInstallVersion] = useState('')
   const [versionOpen, setVersionOpen] = useState(false)
+  const reviewLang = uiLocale === 'zh-CN' ? 'zh' : uiLocale === 'ja' ? 'ja' : uiLocale === 'ru-RU' ? 'ru' : 'en'
   useEffect(() => {
     setInstallVersion('')
     setVersionOpen(false)
@@ -665,8 +667,12 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
           {notesState === 'loading' && <div className={css.spec}>{t('loading')}</div>}
           {notesState === 'fail' && <div className={css.spec}>{t('notesLoadFail')}</div>}
           {notesState === 'ready' && updateNotes !== null && (
-            <UpdateNotesContent notes={updateNotes} name={notesFor.name} target={notesFor.target ?? notesFor.latest}
-              repoUrl={notesFor.repoUrl} t={t} lang={lang} />
+            <>
+              <UpdateNotesContent notes={updateNotes} name={notesFor.name} target={notesFor.target ?? notesFor.latest}
+                repoUrl={notesFor.repoUrl} t={t} lang={lang} />
+              <UpdateReview notes={updateNotes} name={notesFor.name} current={notesFor.current}
+                target={notesFor.target ?? notesFor.latest} lang={reviewLang} t={t} />
+            </>
           )}
         </Modal>
       )}
