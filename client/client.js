@@ -5338,6 +5338,22 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		function loadedSources(registry) {
 			return (registry?.sources ?? []).filter((source) => source.status === "ok");
 		}
+		/**
+		* Category ids that can actually offer entries from one catalog source, in the
+		* registry's declared order. With no source picked, every declared category
+		* stays: it still describes the whole catalog, empty or not.
+		*/
+		function categoriesForSource(registry, source) {
+			if (registry === null || registry === void 0) return [];
+			const declared = Object.keys(registry.categories);
+			if (source === "all") return declared;
+			const offered = /* @__PURE__ */ new Set();
+			for (const plugin of registry.plugins) {
+				if (isMarketItself(plugin) || (plugin.source?.id ?? "public") !== source) continue;
+				for (const category of pluginCategories(plugin)) offered.add(category);
+			}
+			return declared.filter((id) => offered.has(id));
+		}
 		/** The one-line reason a source failed, in the reader's words (what happened, what to do). */
 		function sourceErrorText(error, t) {
 			if (error === void 0) return t("srcErrNetwork");
@@ -24323,8 +24339,28 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			});
 		}
 		function DiscoverTab({ c }) {
-			const { basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
+			const { basePage, bodyRef, cat, catalogPreview, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, setVisibleCats, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
 			const data = catalog ?? catalogPreview;
+			const availableCategories = (0, react.useMemo)(() => categoriesForSource(data, source), [data, source]);
+			(0, react.useLayoutEffect)(() => {
+				setVisibleCats(null);
+			}, [
+				availableCategories,
+				lang,
+				setVisibleCats
+			]);
+			const activeCat = cat === "all" || availableCategories.includes(cat) ? cat : "all";
+			(0, react.useEffect)(() => {
+				if (activeCat !== cat) setCat("all");
+			}, [
+				activeCat,
+				cat,
+				setCat
+			]);
+			const pickSource = (id) => {
+				if (cat !== "all" && !categoriesForSource(data, id).includes(cat)) setCat("all");
+				setSource(id);
+			};
 			const recentRowRef = (0, react.useRef)(null);
 			const failedSources = useFailedSources();
 			const aiSearch = useAiSearch(t);
@@ -24398,16 +24434,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 										className: visibleCats === null && !catsExpanded ? `${Market_module_css_default.catsWrap} ${Market_module_css_default.catsCollapsed}` : Market_module_css_default.catsWrap,
 										children: (() => {
 											const budget = visibleCats;
-											const ordered = orderedCategories(categories, cat, catsExpanded, budget);
+											const ordered = orderedCategories(availableCategories, activeCat, catsExpanded, budget);
 											const shown = catsExpanded ? ordered : budget === null ? ordered : ordered.slice(0, Math.max(0, budget - 1));
 											return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Pill, {
 												"data-chip": "1",
-												active: cat === "all",
+												active: activeCat === "all",
 												onClick: () => setCat("all"),
 												children: t("all") + " (" + formatCount(data.count) + ")"
 											}), shown.map((id) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Pill, {
 												"data-chip": "1",
-												active: cat === id,
+												active: activeCat === id,
 												onClick: () => setCat(id),
 												children: data.categories[id] && (data.categories[id][lang] || data.categories[id].en) || id
 											}, id))] });
@@ -24428,7 +24464,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SourceFilter, {
 									data,
 									active: source,
-									onPick: setSource,
+									onPick: pickSource,
 									lang,
 									t
 								}),

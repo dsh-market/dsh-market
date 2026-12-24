@@ -3,7 +3,7 @@
  */
 
 import { Button, Input, Menu, Pill, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import css from './Market.module.css'
 import { IconCloseOutline16 } from './icons.ts'
@@ -17,7 +17,7 @@ import {
   IconFullscreenOutline16,
   IconLinkOutline14,
 } from './icons.ts'
-import { api, formatCount, hostCompatibilityKey, orderedCategories, themeSwatch } from './market-data.ts'
+import { api, categoriesForSource, formatCount, hostCompatibilityKey, orderedCategories, themeSwatch } from './market-data.ts'
 import { SearchInput } from './SearchInput.tsx'
 import { MarketLogo } from './MarketLogo.tsx'
 import { SourceFilter, SourceProblems, useFailedSources } from './SourceParts.tsx'
@@ -551,7 +551,7 @@ type DiscoverTabCtx = { props: MarketSectionProps } & CatalogStatusCtx
     'bodyRef' | 'cat' | 'catalogPreview' | 'catsStuck' | 'catsWrapRef' | 'compatibleWithHost' | 'data' |
     'discoverSearchReset' | 'hostCompatibility' | 'hostVersion' | 'lang' | 'q' | 'resetDiscoverSearch' |
     'setCat' | 'source' | 'setSource' | 'setCatsOpen' | 'setCatsSentinel' | 'setCompatibleWithHost' | 'setQ' | 'setSortDir' |
-    'setSortField' | 'setStuckExpanded' | 'setTimeRange' | 'sortDir' | 'sortField' | 'surface' |
+    'setSortField' | 'setStuckExpanded' | 'setTimeRange' | 'setVisibleCats' | 'sortDir' | 'sortField' | 'surface' |
     'timeRange' | 'visibleCats'>
   & Pick<MarketInstallCtx,
     'basePage' | 'blockedPlugins' | 'changePageSize' | 'currentPage' | 'discoverMore' | 'goToPage' | 'hasRecent' |
@@ -563,16 +563,33 @@ type DiscoverTabCtx = { props: MarketSectionProps } & CatalogStatusCtx
 
 export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
   const {
-    basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize,
+    basePage, bodyRef, cat, catalogPreview, catsExpanded, catsStuck, catsWrapRef, changePageSize,
     compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent,
     hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError,
     pagePlugins, pageSize, pluginCard, pluginsAll,
     pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile,
     resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ,
-    setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField,
+    setSortDir, setSortField, setStuckExpanded, setTimeRange, setVisibleCats, showRecent, sortDir, sortField,
     surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats,
   } = c
   const data = catalog ?? catalogPreview
+  // A picked catalog shows only the categories it has entries for; a category
+  // selected under another source falls back to "All" instead of an empty list.
+  const availableCategories = useMemo(() => categoriesForSource(data, source), [data, source])
+  // The measured chip budget is tied to the categories on screen: a narrower
+  // source leaves a smaller budget, and switching to a wider one must not keep
+  // that stale measurement (it would hide chips that fit).
+  useLayoutEffect(() => {
+    setVisibleCats(null)
+  }, [availableCategories, lang, setVisibleCats])
+  const activeCat = cat === 'all' || availableCategories.includes(cat) ? cat : 'all'
+  useEffect(() => {
+    if (activeCat !== cat) setCat('all')
+  }, [activeCat, cat, setCat])
+  const pickSource = (id: string) => {
+    if (cat !== 'all' && !categoriesForSource(data, id).includes(cat)) setCat('all')
+    setSource(id)
+  }
   const recentRowRef = useRef<HTMLDivElement | null>(null)
   const failedSources = useFailedSources()
   const aiSearch = useAiSearch(t)
@@ -645,7 +662,7 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                     // Collapsed, the selected category is pulled to the front so it
                     // never hides: the one row in view always contains the choice.
                     const budget = visibleCats
-                    const ordered = orderedCategories(categories, cat, catsExpanded, budget)
+                    const ordered = orderedCategories(availableCategories, activeCat, catsExpanded, budget)
                     // Collapsed is a single row; expanded shows every category —
                     // including while the header is pinned, where the chevron has
                     // to keep working (a pinned list that ignores the click read as
@@ -656,12 +673,12 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                       : budget === null ? ordered : ordered.slice(0, Math.max(0, budget - 1))
                     return (
                       <>
-                        <Pill data-chip="1" active={cat === 'all'} onClick={() => setCat('all')}>{t('all') + ' (' + formatCount(data!.count) + ')'}</Pill>
+                        <Pill data-chip="1" active={activeCat === 'all'} onClick={() => setCat('all')}>{t('all') + ' (' + formatCount(data!.count) + ')'}</Pill>
                         {shown.map(id => (
                           <Pill
                             key={id}
                             data-chip="1"
-                            active={cat === id}
+                            active={activeCat === id}
                             onClick={() => setCat(id)}
                           >{(data.categories[id] && (data.categories[id]![lang] || data.categories[id]!.en)) || id}</Pill>
                         ))}
@@ -682,7 +699,7 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                   }}
                 />
                 </div>
-                <SourceFilter data={data} active={source} onPick={setSource} lang={lang} t={t} />
+                <SourceFilter data={data} active={source} onPick={pickSource} lang={lang} t={t} />
                 {/* Quiet unless something is actually hidden or unchecked: a line that
                     says "hid 0" on every visit trains people to skip it. */}
                 {compatibleWithHost && typeof hostVersion === 'string' && pageHostPackages.length > 0

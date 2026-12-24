@@ -173,6 +173,26 @@ export function loadedSources(registry: Pick<Registry, 'sources'> | null): Catal
   return (registry?.sources ?? []).filter(source => source.status === 'ok')
 }
 
+/**
+ * Category ids that can actually offer entries from one catalog source, in the
+ * registry's declared order. With no source picked, every declared category
+ * stays: it still describes the whole catalog, empty or not.
+ */
+export function categoriesForSource(
+  registry: Pick<Registry, 'categories' | 'plugins'> | null | undefined,
+  source: string,
+): string[] {
+  if (registry === null || registry === undefined) return []
+  const declared = Object.keys(registry.categories)
+  if (source === 'all') return declared
+  const offered = new Set<string>()
+  for (const plugin of registry.plugins) {
+    if (isMarketItself(plugin) || (plugin.source?.id ?? 'public') !== source) continue
+    for (const category of pluginCategories(plugin)) offered.add(category)
+  }
+  return declared.filter(id => offered.has(id))
+}
+
 /** The one-line reason a source failed, in the reader's words (what happened, what to do). */
 export function sourceErrorText(error: SourceError | undefined, t: Translate): string {
   if (error === undefined) return t('srcErrNetwork')

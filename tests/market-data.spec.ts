@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
+  categoriesForSource, displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
 import { imageAllowed, orgPolicy, setOrgPolicy } from '../src/client/org-policy.ts'
 import type { RegistryPlugin, ScreenshotCandidate, ScreenshotRejection } from '../src/client/market-data.ts'
 
@@ -1446,6 +1446,23 @@ describe('catalog sources on the client', () => {
     expect(visiblePlugins(LIST, { ...query, source: 'acme' }).map(p => p.name)).toEqual(['priv'])
     expect(visiblePlugins(LIST, { ...query, source: 'public' }).map(p => p.name)).toEqual(['pub'])
     expect(visiblePlugins(LIST, { ...query, source: 'nope' })).toEqual([])
+  })
+
+  it('shows only the categories the selected catalog has entries for (#1484)', () => {
+    const categories = {
+      tools: { en: 'Tools' }, hr: { en: 'People' }, theme: { en: 'Themes' }, empty: { en: 'Empty' },
+    }
+    const plugins = [
+      plugin({ name: 'loop', category: ['tools', 'theme'] }),
+      plugin({ name: 'badge', category: 'hr', source: acme }),
+      plugin({ name: 'unlisted', category: 'not-in-registry', source: acme }),
+      // The market hides itself from its list, so its own categories do not count.
+      plugin({ name: 'dsh-market', category: 'tools', source: acme }),
+    ]
+    expect(categoriesForSource({ categories, plugins }, 'all')).toEqual(['tools', 'hr', 'theme', 'empty'])
+    expect(categoriesForSource({ categories, plugins }, 'acme')).toEqual(['hr'])
+    expect(categoriesForSource({ categories, plugins }, 'public')).toEqual(['tools', 'theme'])
+    expect(categoriesForSource({ categories, plugins }, 'nope')).toEqual([])
   })
 
   it('names a source in the reader\'s language, then English, then anything', () => {

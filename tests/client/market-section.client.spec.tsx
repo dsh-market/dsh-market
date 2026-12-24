@@ -15379,6 +15379,110 @@ describe('catalogs beyond the public one', () => {
     await screen.findAllByRole('button', { name: 'badge' })
   })
 
+  it('narrows the category chips to the selected catalog (#1484)', async () => {
+    serve(MERGED)
+    const { container } = render(<MarketSection {...props()} />)
+    await screen.findAllByRole('button', { name: 'badge' })
+    const chipLabels = () => [...container.querySelectorAll('[data-chip="1"]')]
+      .map(el => el.textContent?.trim() ?? '')
+    expect(chipLabels()).toContain('Tools')
+    expect(chipLabels()).toContain('People')
+
+    const group = screen.getByRole('group', { name: en.srcFilterLabel })
+    fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+    await waitFor(() => { expect(chipLabels()).not.toContain('Tools') })
+    expect(chipLabels()).toEqual([`${en.all} (4)`, 'People'])
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Public catalog' }))
+    await waitFor(() => { expect(chipLabels()).toContain('Tools') })
+    expect(chipLabels()).not.toContain('People')
+  })
+
+  it('remeasures the chip budget when switching to a source with more categories (#1487)', async () => {
+    const offsetTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+    const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    const clientWidthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    let wrapWidth = 400
+    const chipsPerRow = 4
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.dataset.chip !== '1') return 0
+        const siblings = [...(this.parentElement?.children ?? [])]
+          .filter(el => (el as HTMLElement).dataset?.chip === '1')
+        return Math.floor(siblings.indexOf(this) / chipsPerRow) * 32
+      },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) { return this.className.includes('catsWrap') ? 90 : 26 },
+    })
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) { return this.className.includes('catsWrap') ? wrapWidth : 300 },
+    })
+    let resizeCats: (width: number) => void = () => { throw new Error('cats wrap is not observed') }
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (!(target instanceof HTMLElement) || !target.className.includes('catsWrap')) return
+        resizeCats = width => {
+          wrapWidth = width
+          this.callback([
+            { target, contentRect: { width } } as ResizeObserverEntry,
+          ], this as unknown as ResizeObserver)
+        }
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    try {
+      serve(MERGED)
+      const { container } = render(<MarketSection {...props()} />)
+      await screen.findAllByRole('button', { name: 'badge' })
+      const group = screen.getByRole('group', { name: en.srcFilterLabel })
+      const chipCount = () => container.querySelectorAll('[data-chip="1"]').length
+
+      // Acme has one category: only 全部 + People. A width change while it is
+      // picked measures the budget at those two chips.
+      fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+      await waitFor(() => expect(chipCount()).toBe(2))
+      act(() => resizeCats(500))
+      await waitFor(() => expect(chipCount()).toBe(2))
+
+      // Switching back to the public catalog brings three categories; the
+      // stale two-chip budget must not hide one of them.
+      fireEvent.click(within(group).getByRole('button', { name: 'Public catalog' }))
+      await waitFor(() => expect(chipCount()).toBe(4))
+    } finally {
+      if (offsetTopDesc) Object.defineProperty(HTMLElement.prototype, 'offsetTop', offsetTopDesc)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetTop')
+      if (offsetHeightDesc) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeightDesc)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight')
+      if (clientWidthDesc) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidthDesc)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('falls back to all plugins when the chosen category is missing from the picked catalog (#1484)', async () => {
+    serve(MERGED)
+    render(<MarketSection {...props()} />)
+    await screen.findAllByRole('button', { name: 'dsh-notify' })
+    const themes = [...document.querySelectorAll('[data-chip="1"]')]
+      .find(el => el.textContent?.trim() === 'Themes')
+    expect(themes).toBeTruthy()
+    fireEvent.click(themes!)
+    await waitFor(() => { expect(screen.queryAllByRole('button', { name: 'badge' })).toHaveLength(0) })
+    expect(screen.getByText('Whale theme')).toBeTruthy()
+
+    // Acme has no themes; selecting it must show its plugins, not an empty list.
+    const group = screen.getByRole('group', { name: en.srcFilterLabel })
+    fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+    await screen.findAllByRole('button', { name: 'badge' })
+    expect(screen.getByText('Show a badge')).toBeTruthy()
+  })
+
   it('shows no filter, no tag and no notice to someone who uses only the public catalog', async () => {
     serve(REGISTRY)
     render(<MarketSection {...props()} />)
