@@ -269,6 +269,19 @@ export function routeErrorLogDetail(error: unknown): string {
   return frames.length > 0 ? `${headline} [${frames.join(' <- ')}]` : headline
 }
 
+/**
+ * True for cordis refusing a service read from a context the host already
+ * disposed (`cannot get required service "<name>" in inactive context`).
+ *
+ * A route handler runs on the context the market mounted from, and a host
+ * that reloads the market mid-request leaves that context inactive: from then
+ * on every `host.loader` read throws this, while the mutation the request
+ * already performed is final (#1360, #1491).
+ */
+function inactiveContextError(error: unknown): boolean {
+  return error instanceof Error && /inactive context/u.test(error.message)
+}
+
 export interface WebServerService {
   register(route: {
     kind: 'exact' | 'prefix'
@@ -10173,6 +10186,15 @@ export function mountMarketRoutes(
             // package (and its rows) are exactly as they were.
             if (!ok && !halfGone && !cancelled) rowJournal.finish(config.profile, name)
             let hot = false
+            // #1491: the host can reload this market as soon as the remove
+            // rewrites the manifest — a plain `dsh web` watches the profile —
+            // disposing this context while the route is still finishing. From
+            // that moment every `host.loader` read throws `cannot get required
+            // service "loader" in inactive context`. The removal has already
+            // committed by then, so that throw says nothing about the outcome:
+            // stop talking to the host, finish the bookkeeping that is only
+            // disk state, and answer as the reloaded market (#1360's shape).
+            let marketReloaded = false
             if (ok || halfGone) {
               invalidateUpdates()
               // #662: the removal is final (confirmed exit or reconciled
@@ -10186,32 +10208,40 @@ export function mountMarketRoutes(
               // what keeps the market from looking for an entry it never
               // created, and then telling the user to restart about a plugin
               // the host has already unmounted.
-              const hostResult = hostActivation ? await hostActivation.activate() : undefined
-              hot = hostActivation ? hostResult!.ok : await hotUnmount(name)
-              if (hostResult !== undefined && !hostResult.ok) {
-                logEvent('warn', 'host-activation', `${name}: ${hostResult.error}`)
+              try {
+                const hostResult = hostActivation ? await hostActivation.activate() : undefined
+                hot = hostActivation ? hostResult!.ok : await hotUnmount(name)
+                if (hostResult !== undefined && !hostResult.ok) {
+                  logEvent('warn', 'host-activation', `${name}: ${hostResult.error}`)
+                }
+                // Bundle-layer plugins never hot-mount, but their loader entry
+                // is still LIVE in this process — after the remove deleted the
+                // package, the next refresh would 404 on its client bundle and
+                // wedge the whole page until a dsh restart (#37 by
+                // @1123762794). Live-disable the entry so the refresh composes
+                // without it; after a real restart the entry is gone anyway.
+                //
+                // Both run, unconditionally. This used to short-circuit on the
+                // hot unmount, which is right only while a package has ONE
+                // activation source — a package that is both hot-mounted AND
+                // reachable through the bundle layer got half its cleanup, and
+                // the surviving half is exactly the 404-on-refresh wedge above
+                // (#213). setEntryDisabled just scans entries by name and
+                // returns false when none match, so calling it after a
+                // successful unmount costs a lookup and nothing else.
+                //
+                // The same reasoning holds when the HOST reported success: it
+                // owns the entry it created, the market owns whatever entry it
+                // can still see, and neither is evidence about the other.
+                const entryDisabled = await themes.setEntryDisabled(name, true)
+                hot = hot || entryDisabled
+              } catch (error) {
+                if (!disposed && !inactiveContextError(error)) throw error
+                // The context is gone under a replacement market, which now
+                // owns the composition: nothing here needs a restart.
+                marketReloaded = true
+                hot = true
               }
-              // Bundle-layer plugins never hot-mount, but their loader entry
-              // is still LIVE in this process — after the remove deleted the
-              // package, the next refresh would 404 on its client bundle and
-              // wedge the whole page until a dsh restart (#37 by
-              // @1123762794). Live-disable the entry so the refresh composes
-              // without it; after a real restart the entry is gone anyway.
-              //
-              // Both run, unconditionally. This used to short-circuit on the
-              // hot unmount, which is right only while a package has ONE
-              // activation source — a package that is both hot-mounted AND
-              // reachable through the bundle layer got half its cleanup, and
-              // the surviving half is exactly the 404-on-refresh wedge above
-              // (#213). setEntryDisabled just scans entries by name and
-              // returns false when none match, so calling it after a
-              // successful unmount costs a lookup and nothing else.
-              //
-              // The same reasoning holds when the HOST reported success: it
-              // owns the entry it created, the market owns whatever entry it
-              // can still see, and neither is evidence about the other.
-              const entryDisabled = await themes.setEntryDisabled(name, true)
-              hot = hot || entryDisabled
               if (heldNativeAddon && hot) {
                 logEvent('info', 'uninstall', `${name} ships or depends on a native addon, which this process cannot release — reporting the uninstall as needing a restart`)
               }
@@ -10231,7 +10261,7 @@ export function mountMarketRoutes(
               // its write-finish debounce lets an immediate reinstall coalesce
               // the remove+add into a no-op, leaving the disabled entry behind
               // and preventing the reinstalled version from loading (#1317).
-              if (!hostActivation) {
+              if (!hostActivation && !marketReloaded) {
                 const ownedSet = new Set(ownedRows)
                 const hasHostLoaderEntry = (): boolean => [...host.loader.entries()].some(entry => {
                   const id = loaderEntryId(entry)
@@ -10241,16 +10271,26 @@ export function mountMarketRoutes(
                   if (typeof entryName === 'string' && (entryName === name || packageOfEntryName(entryName) === name)) return true
                   return ownedSet.has(bare)
                 })
-                const replayWaitMs = hasHostLoaderEntry()
-                  ? (config.hostReplayWaitMs ?? (liveNames().has(PROFILE_HMR_ENTRY) ? PROFILE_HMR_REPLAY_WAIT_MS : 0))
-                  : 0
-                if (replayWaitMs > 0) {
-                  const waitUntil = Date.now() + replayWaitMs
-                  while (hasHostLoaderEntry() && Date.now() < waitUntil && !disposed) {
-                    await new Promise(resolve => setTimeout(resolve, 250))
+                try {
+                  const replayWaitMs = hasHostLoaderEntry()
+                    ? (config.hostReplayWaitMs ?? (liveNames().has(PROFILE_HMR_ENTRY) ? PROFILE_HMR_REPLAY_WAIT_MS : 0))
+                    : 0
+                  if (replayWaitMs > 0) {
+                    const waitUntil = Date.now() + replayWaitMs
+                    while (hasHostLoaderEntry() && Date.now() < waitUntil && !disposed) {
+                      await new Promise(resolve => setTimeout(resolve, 250))
+                    }
                   }
+                } catch (error) {
+                  // The host reloaded the market while waiting for its own
+                  // replay (#1491): the replacement instance is the one that
+                  // finishes settling the entry, so there is nothing left to
+                  // wait for here.
+                  if (!disposed && !inactiveContextError(error)) throw error
+                  marketReloaded = true
                 }
               }
+              if (disposed) marketReloaded = true
               // The disable list must not keep a removed plugin: a later
               // reinstall starts enabled. Group memberships follow the same
               // rule so no group toggle ever targets a ghost member.
@@ -10288,6 +10328,9 @@ export function mountMarketRoutes(
               // reconciled: the manifest lists match disk truth again, the
               // removal is final (a retry would 400 on "not installed").
               reconciled: reconciled || undefined,
+              // #1491: the host reloaded the market while the route was
+              // finishing; the replacement instance owns the live state now.
+              ...(marketReloaded ? { marketReloaded: true } : {}),
               hot,
               // A client-part plugin's UI is already injected into the page; after
               // uninstall the injected bundle stays live until a refresh, so the

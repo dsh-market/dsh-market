@@ -902,6 +902,13 @@ interface Testbed {
   /** Fire a host event the market subscribes to, e.g. a plugin fiber coming up. */
   emit(event: string, payload: unknown): void
   dispose(): void
+  /**
+   * Make the mounted host context inactive the way a host reload does:
+   * every `host.loader` read then throws cordis' `cannot get required service
+   * "loader" in inactive context`. Stays readable until called so tests that
+   * only dispose keep working.
+   */
+  loseHostContext(): void
 }
 
 function createTestbed(
@@ -914,6 +921,7 @@ function createTestbed(
   const loaderEntries: Testbed['loaderEntries'] = []
   const hostPluginCalls: unknown[] = []
   const listeners = new Map<string, ((payload: unknown) => void)[]>()
+  let hostContextLost = false
   const host = {
     webServer: {
       register(route: { path: string; handler: Handler }) {
@@ -921,7 +929,10 @@ function createTestbed(
         return () => routes.delete(route.path)
       },
     },
-    loader: { entries: () => loaderEntries },
+    get loader() {
+      if (hostContextLost) throw new Error('cannot get required service "loader" in inactive context')
+      return { entries: () => loaderEntries }
+    },
     plugin: (plugin: unknown) => {
       // Recorded, not asserted here: `hotMount` creates its `.dsh-market`
       // loader entry through this call, so a count of these IS the count of
@@ -994,7 +1005,10 @@ function createTestbed(
   function emit(event: string, payload: unknown): void {
     for (const callback of listeners.get(event) ?? []) callback(payload)
   }
-  return { dispatch, loaderEntries, emit, hostPluginCalls, dispose }
+  function loseHostContext(): void {
+    hostContextLost = true
+  }
+  return { dispatch, loaderEntries, emit, hostPluginCalls, dispose, loseHostContext }
 }
 
 // ---------------------------------------------------------------- suite
@@ -13092,6 +13106,35 @@ describe('a pinned install is judged on its own release, not on latest (#581)', 
     expect(answer.status, JSON.stringify(answer.json)).toBe(200)
     expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
     expect(installedSpec('dsh-loop')).toBe('^1.0.0')
+  })
+
+  it('reports a committed uninstall as succeeded when the host reloads the market mid-request (#1491)', async () => {
+    // A plain `dsh web` watches the profile: the remove rewrites the manifest,
+    // the host reloads the composition and disposes this market's context,
+    // and the route's next `host.loader` read throws `inactive context`. The
+    // package is already gone from disk, so that read must not turn the
+    // answer into a 500 — and the bookkeeping that needs no host still runs.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+    hot.disabled = new Set(['dsh-loop'])
+    hot.groups = { picks: ['dsh-loop'] }
+    bed.loaderEntries.push({
+      options: { id: 'dsh-loop', name: 'dsh-loop', disabled: false },
+      // The loader entry starts disabled by the uninstall itself; the host
+      // reload lands while that update is being awaited.
+      async update() {
+        bed.dispose()
+        bed.loseHostContext()
+      },
+    } as never)
+
+    const removed = await bed.dispatch('POST', '/dsh-market/uninstall', { name: 'dsh-loop' })
+
+    expect(removed.status, JSON.stringify(removed.json)).toBe(200)
+    expect(removed.json).toMatchObject({ ok: true, hot: true, marketReloaded: true })
+    expect(installedSpec('dsh-loop')).toBeUndefined()
+    expect(hot.disabled.has('dsh-loop')).toBe(false)
+    expect(hot.groups).toEqual({})
   })
 
   it('keeps an applied update as succeeded with marketReloaded when HMR unloads the market mid-update (#1360)', async () => {
