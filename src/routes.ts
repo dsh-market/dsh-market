@@ -719,6 +719,15 @@ export function mountMarketRoutes(
   hostActivation?: HostPluginActivation,
 ): () => Promise<void> {
   let disposed = false
+  // Cordis marks a fiber's context inactive before or independently of our
+  // dispose callback; reading `host.loader` or `host.logger` there throws
+  // `cannot get required service "<name>" in inactive context` (#1360, #1491).
+  const isInactiveContextError = (error: unknown): boolean =>
+    error instanceof Error && /in inactive context/iu.test(error.message)
+  const warnHost = (line: string): void => {
+    if (inProbe() || disposed) return
+    try { host.logger?.warn(line) } catch { /* host context already disposed */ }
+  }
   const catalogSnapshots = new Map<string, { registry: DiscoveryCatalog; expiresAt: number }>()
   // An ordinary profile must resolve under DSH_HOME by the same rules as the
   // DSH CLI. A host-authoritative explicit directory (DSH Desktop) does not
@@ -2944,7 +2953,14 @@ export function mountMarketRoutes(
     // The host owns the entry it created; the market owns any it can still
     // see, and "some other activation source succeeded" is not evidence about
     // this one.
-    const entryDisabled = await themes.setEntryDisabled(name, true)
+    let entryDisabled = false
+    if (!disposed) {
+      try {
+        entryDisabled = await themes.setEntryDisabled(name, true)
+      } catch (error) {
+        if (!disposed && !isInactiveContextError(error)) throw error
+      }
+    }
     const hot = (unmounted || entryDisabled) && !native
     if (native) {
       logEvent('info', 'uninstall', `${name} ships or depends on a native addon; a restart is needed before it can be installed again`)
@@ -9165,9 +9181,9 @@ export function mountMarketRoutes(
           }, request)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          if (!inProbe()) host.logger?.warn(`[dsh-market] update failed: ${message}`)
+          warnHost(`[dsh-market] update failed: ${message}`)
           logEvent('error', 'update', `route error: ${routeErrorLogDetail(error)}`)
-          if (updateLanded && disposed) {
+          if (updateLanded && (disposed || isInactiveContextError(error))) {
             sendJson(response, 200, { ok: true, marketReloaded: true })
             return
           }
@@ -10007,6 +10023,8 @@ export function mountMarketRoutes(
           sendJson(response, 403, { error: 'untrusted origin' })
           return
         }
+        let uninstallLanded = false
+        let contextDisposed = false
         try {
           const read = await readAdmittedJsonBody<{
             name?: unknown
@@ -10174,6 +10192,7 @@ export function mountMarketRoutes(
             if (!ok && !halfGone && !cancelled) rowJournal.finish(config.profile, name)
             let hot = false
             if (ok || halfGone) {
+              uninstallLanded = true
               invalidateUpdates()
               // #662: the removal is final (confirmed exit or reconciled
               // from disk truth) — the host node_modules bridge the boot
@@ -10210,7 +10229,21 @@ export function mountMarketRoutes(
               // The same reasoning holds when the HOST reported success: it
               // owns the entry it created, the market owns whatever entry it
               // can still see, and neither is evidence about the other.
-              const entryDisabled = await themes.setEntryDisabled(name, true)
+              let entryDisabled = false
+              if (!disposed) {
+                try {
+                  entryDisabled = await themes.setEntryDisabled(name, true)
+                } catch (error) {
+                  // The host's profile HMR watcher can reload the profile (and
+                  // dispose this market fiber) right after `pnpm remove` lands
+                  // on disk; an inactive-context throw here must not turn a
+                  // committed uninstall into HTTP 500 or skip disk cleanup (#1491).
+                  if (!disposed && !isInactiveContextError(error)) throw error
+                  contextDisposed = true
+                }
+              } else {
+                contextDisposed = true
+              }
               hot = hot || entryDisabled
               if (heldNativeAddon && hot) {
                 logEvent('info', 'uninstall', `${name} ships or depends on a native addon, which this process cannot release — reporting the uninstall as needing a restart`)
@@ -10231,22 +10264,41 @@ export function mountMarketRoutes(
               // its write-finish debounce lets an immediate reinstall coalesce
               // the remove+add into a no-op, leaving the disabled entry behind
               // and preventing the reinstalled version from loading (#1317).
-              if (!hostActivation) {
+              // If the replay disposes this market context while we are checking
+              // or waiting, stop waiting cleanly instead of throwing 500 (#1491).
+              if (!hostActivation && !disposed && !contextDisposed) {
                 const ownedSet = new Set(ownedRows)
-                const hasHostLoaderEntry = (): boolean => [...host.loader.entries()].some(entry => {
-                  const id = loaderEntryId(entry)
-                  const bare = id.split(':').pop() ?? id
-                  if (bare.startsWith('mkt-')) return false
-                  const entryName = entry.options.name
-                  if (typeof entryName === 'string' && (entryName === name || packageOfEntryName(entryName) === name)) return true
-                  return ownedSet.has(bare)
-                })
-                const replayWaitMs = hasHostLoaderEntry()
-                  ? (config.hostReplayWaitMs ?? (liveNames().has(PROFILE_HMR_ENTRY) ? PROFILE_HMR_REPLAY_WAIT_MS : 0))
-                  : 0
+                const hasHostLoaderEntry = (): boolean => {
+                  if (disposed || contextDisposed) return false
+                  try {
+                    return [...host.loader.entries()].some(entry => {
+                      const id = loaderEntryId(entry)
+                      const bare = id.split(':').pop() ?? id
+                      if (bare.startsWith('mkt-')) return false
+                      const entryName = entry.options.name
+                      if (typeof entryName === 'string' && (entryName === name || packageOfEntryName(entryName) === name)) return true
+                      return ownedSet.has(bare)
+                    })
+                  } catch (error) {
+                    if (!disposed && !isInactiveContextError(error)) throw error
+                    contextDisposed = true
+                    return false
+                  }
+                }
+                const replayWaitMs = (() => {
+                  if (!hasHostLoaderEntry()) return 0
+                  if (config.hostReplayWaitMs !== undefined) return config.hostReplayWaitMs
+                  try {
+                    return liveNames().has(PROFILE_HMR_ENTRY) ? PROFILE_HMR_REPLAY_WAIT_MS : 0
+                  } catch (error) {
+                    if (!disposed && !isInactiveContextError(error)) throw error
+                    contextDisposed = true
+                    return 0
+                  }
+                })()
                 if (replayWaitMs > 0) {
                   const waitUntil = Date.now() + replayWaitMs
-                  while (hasHostLoaderEntry() && Date.now() < waitUntil && !disposed) {
+                  while (!disposed && !contextDisposed && Date.now() < waitUntil && hasHostLoaderEntry()) {
                     await new Promise(resolve => setTimeout(resolve, 250))
                   }
                 }
@@ -10289,6 +10341,7 @@ export function mountMarketRoutes(
               // removal is final (a retry would 400 on "not installed").
               reconciled: reconciled || undefined,
               hot,
+              ...(disposed || contextDisposed ? { marketReloaded: true } : {}),
               // A client-part plugin's UI is already injected into the page; after
               // uninstall the injected bundle stays live until a refresh, so the
               // same banner as enable/disable prompts the user to reload.
@@ -10313,8 +10366,17 @@ export function mountMarketRoutes(
           }, request)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          if (!inProbe()) host.logger?.warn(`[dsh-market] uninstall failed: ${message}`)
+          warnHost(`[dsh-market] uninstall failed: ${message}`)
           logEvent('error', 'uninstall', `route error: ${routeErrorLogDetail(error)}`)
+          if (uninstallLanded && (disposed || isInactiveContextError(error))) {
+            sendJson(response, 200, {
+              ok: true,
+              hot: false,
+              marketReloaded: true,
+              installed: readInstalled(config.profile, activeProfileDir),
+            })
+            return
+          }
           sendJson(response, 500, { error: message })
         }
       },
@@ -11036,8 +11098,9 @@ export function mountMarketRoutes(
                     const replayWaitMs = config.hostReplayWaitMs
                       ?? (declaresBundle(activeProfileDir, name) && liveNames().has(PROFILE_HMR_ENTRY) ? PROFILE_HMR_REPLAY_WAIT_MS : 0)
                     const waitUntil = Date.now() + replayWaitMs
-                    while (!adopted && Date.now() < waitUntil) {
+                    while (!disposed && !adopted && Date.now() < waitUntil) {
                       await new Promise(resolve => setTimeout(resolve, 250))
+                      if (disposed) break
                       adopted = isAdopted()
                     }
                     if (adopted && replayWaitMs > 0) {
@@ -11240,14 +11303,14 @@ export function mountMarketRoutes(
           }, request)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
-          if (!inProbe()) host.logger?.warn(`[dsh-market] install failed: ${message}`)
+          warnHost(`[dsh-market] install failed: ${message}`)
           logEvent('error', 'install', `route error: ${routeErrorLogDetail(error)}`)
           // A plugin that brings its own host half can make the host reload the
           // market while this request is still checking the result. The old
           // instance is gone, so what it throws now says nothing about the
           // install: the package landed, and the new instance reports the
           // real state of the plugin on the next refresh.
-          if (installLanded && disposed) {
+          if (installLanded && (disposed || isInactiveContextError(error))) {
             sendJson(response, 200, { ok: true, hot: true, marketReloaded: true })
             return
           }
