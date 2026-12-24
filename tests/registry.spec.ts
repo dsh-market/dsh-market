@@ -19,7 +19,7 @@ import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { describeFetchFailure, forgetCatalog, loadRegistry, pluginPreviousNpm, resetServedMemoryForTests } from '../src/registry.ts'
 import { exportLogs } from '../src/log.ts'
-import { configuredProxy, marketFetch } from '../src/net.ts'
+import { configuredProxy, describeFetchError, marketFetch } from '../src/net.ts'
 import {
   flushServedWrites, readServed, servedSnapshotPath, setServedCacheRootForTests,
   setServedForgetFailForTests, setServedWritesFailForTests,
@@ -312,6 +312,27 @@ describe('loadRegistry download regions', () => {
   it('reports every attempt it made when the whole list fails', async () => {
     byUrl([[/./, new Error('fetch failed')]])
     await expect(loadRegistry('china')).rejects.toThrow(/6 attempts/)
+  })
+
+  it('keeps each source\'s transport code in the failure message (#1489)', async () => {
+    // A DNS outage and a dead mirror both say "fetch failed" unless the
+    // cause code is carried through: here the primary mirror could not
+    // resolve and the fallback was refused — the report needs to tell the
+    // user the first one points at their own network.
+    const dns = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('getaddrinfo EAI_AGAIN mirrors.cloud.tencent.com'), { code: 'EAI_AGAIN' }),
+    })
+    const refused = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' }),
+    })
+    byUrl([[/mirrors\.cloud\.tencent\.com/, dns], [/./, refused]])
+    const message = await loadRegistry('china').then(
+      () => { throw new Error('expected the whole list to fail') },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    expect(message).toContain('fetch failed [code=ECONNREFUSED]')
+    expect(message).toContain('earlier:')
+    expect(message).toContain('fetch failed [code=EAI_AGAIN]')
   })
 
   it('stops at its own region when that region answers (#891)', async () => {
@@ -616,6 +637,33 @@ describe('describeFetchFailure', () => {
 
   it('survives something thrown that is not an Error', () => {
     expect(describeFetchFailure('just a string', 0)).toBe('just a string (0s, 2 attempts)')
+  })
+
+  it('names the transport code Node hides in the fetch cause (#1489)', () => {
+    // Node's fetch rejects with a bare "fetch failed" for every transport
+    // failure: DNS, reset, refused all read the same, so a local DNS outage
+    // looked like every mirror being down. The code on the cause is the
+    // diagnosis.
+    const error = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('getaddrinfo EAI_AGAIN mirrors.cloud.tencent.com'), { code: 'EAI_AGAIN' }),
+    })
+    expect(describeFetchFailure(error, 30_000, 6)).toBe('fetch failed [code=EAI_AGAIN] (30s, 6 attempts)')
+  })
+
+  it('walks nested causes and aggregate connection attempts for the code', () => {
+    const aggregate = new AggregateError([
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' }),
+    ], '')
+    expect(describeFetchError(new TypeError('fetch failed', { cause: aggregate }))).toBe('fetch failed [code=ECONNREFUSED]')
+  })
+
+  it('falls back to the cause message when it carries no code', () => {
+    expect(describeFetchError(new TypeError('fetch failed', { cause: new Error('socket hang up') })))
+      .toBe('fetch failed (socket hang up)')
+  })
+
+  it('leaves an error with no cause exactly as it was', () => {
+    expect(describeFetchError(new Error('fetch failed'))).toBe('fetch failed')
   })
 })
 

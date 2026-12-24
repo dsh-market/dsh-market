@@ -190,3 +190,48 @@ function isLoopbackProxy(proxy: string | null): boolean {
     return false
   }
 }
+
+/**
+ * A failed request as text, including the transport code Node hides in
+ * `error.cause`.
+ *
+ * Node's `fetch` rejects with a bare `fetch failed` for every transport
+ * failure and puts the real reason on the cause — `EAI_AGAIN` when this
+ * machine's DNS cannot resolve, `ECONNRESET` / `UND_ERR_SOCKET` when the
+ * connection broke. Reporting only `error.message` made a local DNS outage
+ * look identical to every mirror being down: the user saw six sources "fetch
+ * failed" and could not tell which side to check (#1489). Causes nest
+ * (undici wraps per-address attempts in an AggregateError), so walk the
+ * chain for a code and, failing that, for a message that adds something.
+ *
+ * @param error - whatever the request rejected with.
+ * @returns the outer message plus `[code=…]`, or `(cause message)` when the
+ *   cause carried no code. Unchanged when the error has no cause.
+ */
+export function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const message = error.message
+  let code: string | null = null
+  let detail = ''
+  let current: unknown = error
+  for (let depth = 0; depth < 5; depth++) {
+    if (current === null || typeof current !== 'object') break
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown }
+    if (code === null && typeof record.code === 'string' && record.code !== '') code = record.code
+    if (depth > 0 && detail === '' && typeof record.message === 'string' && record.message !== ''
+      && record.message !== message && !/^fetch failed$/iu.test(record.message)) {
+      detail = record.message
+    }
+    let next: unknown = record.cause
+    if (next === undefined && Array.isArray(record.errors)) {
+      next = record.errors.find(item => item !== null && typeof item === 'object'
+        && typeof (item as { code?: unknown }).code === 'string')
+        ?? record.errors[0]
+    }
+    current = next
+  }
+  const base = message.trim() === '' ? 'fetch failed' : message
+  if (code !== null) return base.includes(code) ? base : `${base} [code=${code}]`
+  if (detail !== '') return base.includes(detail) ? base : `${base} (${detail})`
+  return base
+}

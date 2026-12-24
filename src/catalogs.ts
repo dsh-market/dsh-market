@@ -34,7 +34,7 @@ import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } f
 import { compareSemver, isSemver } from './check.ts'
 import { expandHomePath } from './home-paths.ts'
 import { logEvent } from './log.ts'
-import { marketFetch } from './net.ts'
+import { describeFetchError, marketFetch } from './net.ts'
 import { isInsideOfflineRoot, resolveBundleFile } from './offline.ts'
 import {
   asLabel, CATALOG_ID_RE, expandEnv, getPolicy, globMatch, pinnedVersion, PUBLIC_SOURCE_ID, type LocalizedLabel, type Policy,
@@ -205,8 +205,7 @@ function failure(error: unknown, secrets: readonly string[]): SourceError {
   if (error instanceof SourceFailure) return { code: error.code, detail: scrub(error.detail, secrets).slice(0, 200) }
   const name = error instanceof Error ? error.name : ''
   const message = error instanceof Error ? error.message : String(error)
-  const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : ''
-  const detail = scrub(cause !== '' && /fetch failed/iu.test(message) ? cause : message, secrets).slice(0, 200)
+  const detail = scrub(describeFetchError(error), secrets).slice(0, 200)
   if (name === 'TimeoutError' || /timeout|timed out|no new data/iu.test(message)) return { code: 'timeout', detail }
   return { code: 'network', detail }
 }
