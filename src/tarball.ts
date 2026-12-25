@@ -25,10 +25,15 @@ export const SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES = 1024 * 1024
  * "Failed to parse URL" instead, the npm source dropped out of the list, and
  * the market read the catalog from somewhere else without saying so (#1117).
  *
- * Relative resolution follows the URL rules: a value starting with `/` is
- * root-relative and a bare path is relative to the registry's own directory,
- * which is where the registry serves it from. Nothing is rewritten when the
- * field is already absolute.
+ * A root-relative path and a bare one (`dsh-plugin-catalog/-/…`) are both
+ * read under the registry's own directory, which is where the registry
+ * serves them from. A leading `/` does not mean the host root here: such a
+ * registry writes paths from its own mount point, and the host root answered
+ * an HTML page that failed gunzip with "incorrect header check" (#1497).
+ * npm's registry client joins these paths onto the registry the same way. A
+ * path that already starts with the registry's prefix, and a
+ * protocol-relative `//host/…`, follow the URL rules. Nothing is rewritten
+ * when the field is already absolute.
  */
 export function absoluteTarballUrl(tarball: string, registry: string): string {
   try {
@@ -38,7 +43,9 @@ export function absoluteTarballUrl(tarball: string, registry: string): string {
     // so the error still names what the registry answered.
   }
   try {
-    return new URL(tarball, `${registry.replace(/\/+$/u, '')}/`).href
+    const base = new URL(`${registry.replace(/\/+$/u, '')}/`)
+    const underPrefix = tarball.startsWith('/') && !tarball.startsWith('//') && !tarball.startsWith(base.pathname)
+    return new URL(underPrefix ? `.${tarball}` : tarball, base).href
   } catch {
     return tarball
   }
