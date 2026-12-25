@@ -64,7 +64,7 @@ jobs:
         run: node scripts/sponsors-rollout.mjs check-expiry --warn-days 3
 
   abort:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'abort'
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'abort' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: sponsors-release
     permissions:
@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 24
