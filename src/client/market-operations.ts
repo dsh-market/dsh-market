@@ -359,6 +359,14 @@ export function useMarketOperations(c: MarketOperationsIn) {
           setRecords(list => patchRecord(list, updateRecordId, { state: 'warned', reason: t('restartFirstNote') }))
           return
         }
+        // The preflight already names the missing plugin and explains how to
+        // repair it. Keep that message intact for both the banner and Tasks.
+        if (body.failureCode === 'MISSING_OTHER_BUNDLE' && typeof body.error === 'string') {
+          const reason = body.error
+          setRecords(list => patchRecord(list, updateRecordId, { state: 'failed', reason }))
+          setInstallError(reason)
+          return
+        }
         if (status === 409 && body.staleTarget === true) {
           setRecords(list => patchRecord(list, updateRecordId, { state: 'failed', reason: String(body.error ?? 'Update target changed') }))
           setInstallError(localizeBilingual(String(body.error ?? 'Update target changed'), lang))

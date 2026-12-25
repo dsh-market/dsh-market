@@ -113,6 +113,12 @@ pnpm provides it. Terminal operations include:
 - a stable failure code, bounded user-facing message and retryability;
 - whether a compatibility rollback is currently available.
 
+If another enabled plugin is already missing, the update stops before
+changing the requested package. The failure code is `MISSING_OTHER_BUNDLE`
+with `retryable: false`. With `busyPolicy: "drain"` the initial check can
+return HTTP `422` before an operation is queued. Show the message so the
+user can reinstall the missing plugin or remove its declaration before retrying.
+
 For npm updates, Market verifies the package version that pnpm actually placed
 on disk before reporting success. This prevents pnpm's release-age policy or a
 lagging registry mirror from silently turning `@latest` into an older or

@@ -17,7 +17,7 @@
  * unparseable ranges, and optional peers never produce a risk here.
  */
 
-import { analyzeProfile, compareSemver, expandPartialComparator, type CheckOptions, type DuplicateName, type PeerMismatch, type PeerRisk, type PeerWarning, type PeerVerdict } from './check.ts'
+import { analyzeProfile, compareSemver, expandPartialComparator, type CheckOptions, type CheckReport, type DuplicateName, type PeerMismatch, type PeerRisk, type PeerWarning, type PeerVerdict } from './check.ts'
 import { profileDir, readInstalledManifest } from './profile.ts'
 
 export type CompatibilityRisk = PeerRisk
@@ -248,7 +248,11 @@ export function isOptionalPeer(profileDirectory: string, plugin: string, peer: s
 
 /** Evaluate the current profile with the same machinery `/dsh-market/check` uses. */
 export function assessCompatibility(profileDirectory: string, options?: CheckOptions): CompatibilityAssessment {
-  const report = analyzeProfile(profileDirectory, options)
+  return assessCompatibilityFromReport(profileDirectory, analyzeProfile(profileDirectory, options))
+}
+
+/** Reuse the update preflight's bundle scan for the compatibility baseline. */
+export function assessCompatibilityFromReport(profileDirectory: string, report: CheckReport): CompatibilityAssessment {
   const risks: CompatibilityRisk[] = []
   const warnings: CompatibilityWarning[] = []
   for (const mismatch of report.peerMismatches) {

@@ -53,12 +53,12 @@ import {
   type CheckoutRecoveryEntry, type CheckoutRecoveryStatus, type PendingCheckoutLink,
 } from './pending-checkout-links.ts'
 import { addProfileBundle, bundleExpressionRowIds, bundleGroupGateRowIds, bundleOptOutRowIds, bundlePatchInsertedIds, bundlesDroppedFromProfile, declareProfileDependency, dropFromManifest, dropReleaseAgeExcludes, generationManagedNames, gitResolutionCommitFromText, hasDshManifest, hasLoadableEntry, holdsNativeAddon, INBOX_BUNDLES, isDesktopBuiltinPlugin, isDshProfileName, localPackageWatchPaths, lockCommitsFromText, profileDir, readDependencyOwners, readGitResolutionCommit, readInstalled, readInstalledAndBundles, readInstalledManifest, readInstalledPackageName, readInstalledRepoEvidence, readInstalledVersion, readLockCommits, readManifestDeps, readProfileBundles, readProfileManifestSnapshot, removeProfileBundle, parsePatchRows, restoreProfileManifest, restoreRemovedProfileBundle, setAllowBuilds, shippedInsertedRowIds, type InstalledRepoEvidence, type ProfileManifestSnapshot } from './profile.ts'
-import { assessProfile, classifyPeer, introducedDuplicateNames, introducedRisks, type CompatibilityRisk } from './compatibility.ts'
+import { assessCompatibilityFromReport, assessProfile, classifyPeer, introducedDuplicateNames, introducedRisks, type CompatibilityRisk } from './compatibility.ts'
 import { runningAgentIds, type AgentsLookup } from './agents.ts'
 import { DrainCoordinator, DrainNoop, DrainRefusal, type DrainExecutionResult, type DrainIntent, type DrainMutationGate } from './drain.ts'
 import { DrainJournal } from './drain-journal.ts'
 import { inProbe, runInProbe } from './probe-context.ts'
-import { analyzeProfile, corePackageNames, isSemver, type DuplicateName } from './check.ts'
+import { analyzeProfile, corePackageNames, isSemver, type CheckReport, type DuplicateName } from './check.ts'
 import { applyBundleOrder, mergeOrder, readBundleRules, readBundleStack, validateOrder } from './order.ts'
 import { applyPreset, deletePreset, listPresets, previewPreset, savePreset } from './presets.ts'
 import { createProfileSnapshot, DEFAULT_MAX_SNAPSHOTS, deleteSnapshot, listSnapshots, restoreSnapshot } from './snapshot.ts'
@@ -3059,9 +3059,9 @@ export function mountMarketRoutes(
     logEvent('info', 'update-reinstalled', `${name}: installed again — the removed-declaration notice for it is cleared`)
   }
 
-  function orphanBundles(): string[] {
+  function orphanBundles(report?: CheckReport): string[] {
     try {
-      return analyzeActiveProfile().bundles
+      return (report ?? analyzeActiveProfile()).bundles
         // Not an in-box bundle we merely could not locate (#369): those are
         // supplied by the dsh installation, and failing to find one is a gap
         // in what this process can see rather than a profile that will not
@@ -4560,7 +4560,8 @@ export function mountMarketRoutes(
                 ? error.payload as Record<string, unknown>
                 : {}
               const message = typeof refused.error === 'string' ? refused.error : 'the update was refused before it could be deferred'
-              const code = refused.targetChanged === true ? 'TARGET_CHANGED' : 'UPDATE_REJECTED'
+              const code = refused.targetChanged === true ? 'TARGET_CHANGED'
+                : refused.failureCode === 'MISSING_OTHER_BUNDLE' ? 'MISSING_OTHER_BUNDLE' : 'UPDATE_REJECTED'
               sendJson(response, error.status, {
                 schema: UPDATE_API_V1_SCHEMA,
                 error: message,
@@ -8249,6 +8250,23 @@ export function mountMarketRoutes(
             const addArgs = inPlaceUpdate
               ? (force ? ['update', RELEASE_AGE_OVERRIDE, name] : ['update', name])
               : (force && marketFlags && config.desktopHost !== true ? ['add', RELEASE_AGE_OVERRIDE, target] : ['add', target])
+            // Rolling back this plugin cannot repair another package that was
+            // already missing (#1502). Check both before queuing and again under
+            // the mutation lock after a wait. The target itself may be a repair.
+            const beforeReport = analyzeActiveProfile()
+            if (!restore) {
+              const missing = orphanBundles(beforeReport).filter(other => other !== name)
+              if (missing.length > 0) {
+                const plugins = missing.join(', ')
+                sendJson(response, 422, {
+                  ok: false,
+                  failureCode: 'MISSING_OTHER_BUNDLE',
+                  orphanBundles: missing,
+                  error: `找不到插件 ${plugins}，${name} 尚未更新。下次启动可能失败。请重新安装缺失的插件，或移除不再使用的插件后重试。 / ${name} was not updated because ${plugins} could not be found. The next start may fail. Reinstall the missing plugins or remove the ones you no longer use, then try again.`,
+                })
+                return
+              }
+            }
             if (drainCall !== undefined) {
               // Only a deferred operation needs an immutable target. An inline
               // drain runs now, with the ordinary route's tolerance for an
@@ -8291,7 +8309,7 @@ export function mountMarketRoutes(
             // host can write dependencies AND dsh.profile.bundles before a
             // hard-failed add, leaving residue that breaks the next boot.
             pendingRollbacks.clear()
-            const compatibilityBefore = assessProfile(config.profile, activeProfileDir)
+            const compatibilityBefore = assessCompatibilityFromReport(activeProfileDir, beforeReport)
             // pnpm re-extracts the whole tree on any operation, so a plugin
             // nobody touched can come back pristine-and-broken, or lose a
             // patch that was holding it together (#222). Only what THIS run
@@ -9005,9 +9023,11 @@ export function mountMarketRoutes(
                 const rollback = await rollbackAttemptBuild()
                 rollbackOk = rollback.ok
                 rollbackDetail = rollback.detail
+                // Keep the rollback trace in the log. Repeating it in both
+                // languages can push the recovery command past the UI limit.
                 trialError = rollback.ok
-                  ? `${name} 更新后的组合无法启动（${first}），已自动回滚并恢复原版本文件。 / ${name} updated to a composition that cannot boot (${first}); the previous build was restored.`
-                  : `${name} 更新后的组合无法启动（${first}），回滚未能恢复原版本文件（${rollback.detail ?? 'unknown'}）；请运行 dsh plugin --profile ${config.profile} install 手工恢复。 / ${name} updated to a composition that cannot boot (${first}); the previous files could not be restored (${rollback.detail ?? 'unknown'}) — run 'dsh plugin --profile ${config.profile} install' to recover manually.`
+                  ? `${name} 更新后未通过启动检查（${first}）。已恢复原版本文件，请解决上述问题后重试。 / The startup check failed after updating ${name} (${first}). The previous build was restored. Resolve the reported problem before trying again.`
+                  : `${name} 更新后未通过启动检查（${first}）。回滚未能恢复原版本文件，请运行 dsh plugin --profile ${config.profile} install 手工恢复。详情见市场日志。 / The startup check failed after updating ${name} (${first}). The previous files could not be restored. Run 'dsh plugin --profile ${config.profile} install' to recover. See the market log for details.`
                 logEvent('error', 'update',
                   `${name}: trial validation failed — ${first}${rollback.ok ? '; previous build restored' : `; could not restore previous files: ${rollback.detail ?? 'unknown'}`}`)
               }
@@ -9045,7 +9065,7 @@ export function mountMarketRoutes(
                   // The host disposed this market context while reloading the updated plugin (#1360).
                 }
               }
-              const after = assessProfile(config.profile, activeProfileDir)
+              const after = assessCompatibilityFromReport(activeProfileDir, analyzeActiveProfile())
               const risks = introducedRisks(compatibilityBefore, after)
               // An update can introduce shadowing too: a bundle migration
               // moves a plugin between layers, which is exactly the shape

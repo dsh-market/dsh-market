@@ -3318,6 +3318,93 @@ describe('update flow — no npm publishing required', () => {
     expect(r.json.versionUnverified).toEqual({ installed: '1.2.0' })
   })
 
+  it('stops before changing a working plugin when another declared bundle is already missing (#1502)', async () => {
+    advanceNpmLatest('1.2.0')
+    // The host supplies its own bundles even when the market cannot see them.
+    addProfileBundle(fake.profileDir, '@deepseek-ai/dsh-base')
+    addProfileBundle(fake.profileDir, 'ghost-bundle')
+    const entry = join(fake.profileDir, 'node_modules', 'dsh-loop', 'lib', 'index.js')
+    writeFileSync(entry, 'original build')
+    const files = [join(fake.profileDir, 'package.json'), join(fake.profileDir, 'pnpm-lock.yaml'), entry]
+    const snapshot = () => files.map(file => readFileSync(file, 'utf8'))
+    const before = snapshot()
+    const callsBefore = fake.calls.length
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status, JSON.stringify(r.json)).toBe(422)
+    expect(r.json).toMatchObject({ ok: false, failureCode: 'MISSING_OTHER_BUNDLE', orphanBundles: ['ghost-bundle'] })
+    const zh = localizeBilingual(r.json.error, 'zh')
+    const en = localizeBilingual(r.json.error, 'en')
+    expect(zh).toContain('重新安装')
+    expect(en).toMatch(/reinstall/i)
+    expect(en).not.toBe(zh)
+    for (const message of [zh, en]) {
+      expect(message).toContain('dsh-loop')
+      expect(message).toContain('ghost-bundle')
+    }
+    // A successful rollback could also put the original files back.
+    expect(fake.calls.slice(callsBefore)).toEqual([])
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('allows an update to repair the missing bundle itself (#1502)', async () => {
+    addProfileBundle(fake.profileDir, 'dsh-loop')
+    const manifest = join(fake.profileDir, 'node_modules', 'dsh-loop', 'package.json')
+    unlinkSync(manifest)
+    advanceNpmLatest('1.2.0')
+    fake.npm['dsh-loop'].versions['1.2.0'] = {
+      manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } }, main: 'lib/index.js' },
+      artifacts: ['lib/index.js', 'cordis.patch.yml'],
+      artifactContents: { 'cordis.patch.yml': '- insert:\n    - id: loop-id\n      name: dsh-loop\n' },
+    }
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status, JSON.stringify(r.json)).toBe(200)
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).version).toBe('1.2.0')
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles).toContain('dsh-loop')
+  })
+
+  it('still rolls back when the update introduces an unresolved bundle (#1502)', async () => {
+    advanceNpmLatest('1.2.0')
+    fake.profileBundleOnNextAdd = 'ghost-bundle'
+    const callsBefore = fake.calls.length
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status).toBe(502)
+    expect(r.json.error).toContain('ghost-bundle: bundle package is not installed')
+    expect(localizeBilingual(r.json.error, 'en')).toContain('previous build was restored')
+    expect(fake.calls.slice(callsBefore).some(call => call.includes('dsh-loop@1.0.0'))).toBe(true)
+    expect(installedSpec('dsh-loop')).toBe('^1.0.0')
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('ghost-bundle')
+  })
+
+  it('keeps the recovery command visible when a failed trial rollback produces a long error (#1502)', async () => {
+    advanceNpmLatest('1.2.0')
+    fake.profileBundleOnNextAdd = 'ghost-bundle'
+    fake.failAddTargetOnce = {
+      target: 'dsh-loop@1.0.0',
+      stderr: 'trace '.repeat(300) + 'rollback-fixture-detail',
+    }
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status).toBe(502)
+    expect(r.json.error).not.toContain('rollback-fixture-detail')
+    const zh = localizeBilingual(r.json.error, 'zh')
+    const en = localizeBilingual(r.json.error, 'en')
+    expect(zh).toContain('未能恢复')
+    expect(en).toContain('could not be restored')
+    for (const message of [zh, en]) {
+      expect(message).toContain('ghost-bundle')
+      expect(message).toContain('dsh-loop')
+      expect(message).toContain('dsh plugin --profile web install')
+    }
+    expect((await bed.dispatch('GET', '/dsh-market/logs')).text).toContain('rollback-fixture-detail')
+  })
+
   it('leaves a bystander with its bundle row after a failed update restores nothing (#1040)', async () => {
     // The rollback rewrites the manifest through pnpm and the plugin command,
     // neither of which carries rows it did not own. A bystander kept its
@@ -13622,6 +13709,41 @@ describe('Agent-safe drain mode (#411)', () => {
     }
     throw new Error('drain operation did not settle')
   }
+
+  it('refuses a missing sibling before queuing a public update for idle (#1502)', async () => {
+    await seedInstalledLoop()
+    advanceLatest('1.2.0')
+    addProfileBundle(fake.profileDir, 'ghost-bundle')
+    const agent = new FakeAgent('main', 'running')
+    const drainBed = createTestbed({}, undefined, agentsService([agent]))
+    try {
+      const result = await drainBed.dispatch('POST', '/dsh-market/api/v1/updates', {
+        packageName: 'dsh-loop', busyPolicy: 'drain',
+      })
+      expect(result.status).toBe(422)
+      expect(result.json.failure).toMatchObject({ code: 'MISSING_OTHER_BUNDLE', retryable: false })
+      expect(result.json.operation).toBeUndefined()
+      expect(agent.held).toBe(false)
+    } finally { drainBed.dispose() }
+  })
+
+  it('checks for newly missing bundles again after the wait for idle (#1502)', async () => {
+    await seedInstalledLoop()
+    advanceLatest('1.2.0')
+    const agent = new FakeAgent('main', 'running')
+    const drainBed = createTestbed({}, undefined, agentsService([agent]))
+    try {
+      const callsBefore = fake.calls.length
+      const accepted = await drainBed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', busyPolicy: 'drain' })
+      expect(accepted.status).toBe(202)
+      addProfileBundle(fake.profileDir, 'ghost-bundle')
+      agent.finishTurn()
+      const completed = await settled(drainBed, accepted.json.operationId)
+      expect(completed).toMatchObject({ state: 'failed', failure: { code: 'MISSING_OTHER_BUNDLE' } })
+      expect(fake.calls.length).toBe(callsBefore)
+      expect(agent.held).toBe(false)
+    } finally { drainBed.dispose() }
+  })
 
   it('defers an update while an Agent runs and applies it after idle', async () => {
     await seedInstalledLoop()
