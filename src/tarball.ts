@@ -88,13 +88,34 @@ function extractFileFromTar(buf: Buffer, wanted: string): Buffer | null {
   return null
 }
 
+/** Thrown when inflating a gzipped tarball exceeds the caller's byte cap (#1500). */
+export class TarballTooLargeError extends Error {
+  readonly maxBytes: number
+  constructor(maxBytes: number) {
+    super(`tarball decompressed output exceeds ${String(maxBytes)} bytes`)
+    this.name = 'TarballTooLargeError'
+    this.maxBytes = maxBytes
+  }
+}
+
+function isBufferTooLarge(error: unknown): boolean {
+  return error instanceof RangeError || (error as { code?: unknown })?.code === 'ERR_BUFFER_TOO_LARGE'
+}
+
 function gunzipBoundedSync(gz: Buffer, maxDecompressedBytes: number): Buffer {
   try {
     return gunzipSync(gz, { maxOutputLength: maxDecompressedBytes })
   } catch (error) {
-    if (error instanceof RangeError || (error as { code?: unknown })?.code === 'ERR_BUFFER_TOO_LARGE') {
-      throw new Error(`tarball decompressed output exceeds ${String(maxDecompressedBytes)} bytes`)
-    }
+    if (isBufferTooLarge(error)) throw new TarballTooLargeError(maxDecompressedBytes)
+    throw error
+  }
+}
+
+async function gunzipBoundedAsync(gz: Buffer, maxDecompressedBytes: number): Promise<Buffer> {
+  try {
+    return await gunzipAsync(gz, { maxOutputLength: maxDecompressedBytes })
+  } catch (error) {
+    if (isBufferTooLarge(error)) throw new TarballTooLargeError(maxDecompressedBytes)
     throw error
   }
 }
@@ -143,7 +164,7 @@ export async function fileFromTarballAsync(
   wanted: string,
   maxDecompressedBytes = DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES,
 ): Promise<Buffer | null> {
-  return extractFileFromTar(await gunzipAsync(gz, { maxOutputLength: maxDecompressedBytes }), wanted)
+  return extractFileFromTar(await gunzipBoundedAsync(gz, maxDecompressedBytes), wanted)
 }
 
 /**
@@ -162,6 +183,6 @@ export async function tarFileReaderAsync(
   gz: Buffer,
   maxDecompressedBytes = DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES,
 ): Promise<(wanted: string) => Buffer | null> {
-  const tar = await gunzipAsync(gz, { maxOutputLength: maxDecompressedBytes })
+  const tar = await gunzipBoundedAsync(gz, maxDecompressedBytes)
   return (wanted: string): Buffer | null => extractFileFromTar(tar, wanted)
 }

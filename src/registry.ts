@@ -6,7 +6,7 @@
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from './body-progress.ts'
 import { logEvent } from './log.ts'
 import { configuredProxy, describeFetchError, marketFetch } from './net.ts'
-import { catalogFromPackage } from './catalog-npm.ts'
+import { TarballTooLargeError, catalogFromPackage } from './catalog-npm.ts'
 import {
   discardServed, forgetServedAll, readServed, scheduleServedWrite, type ServedRecord,
 } from './catalog-served-cache.ts'
@@ -614,6 +614,11 @@ async function fetchCatalog(region: Region, ownSources: number, catalogSources: 
           source: sourceKey(source),
           reason: describeFetchError(error),
         })
+        // Exceeding the decompressed size cap is a deterministic property of
+        // the published tarball, not a transient network glitch; retrying the
+        // same mirror would only re-download the same multi-megabyte archive
+        // (#1500).
+        if (error instanceof TarballTooLargeError) break
       }
     }
     // Every source here is a fallback for the one before it, so this failure
