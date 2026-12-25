@@ -120,18 +120,32 @@ afterEach(() => {
 })
 
 describe('sponsors disk cache, two-channel fetch, revocation, and zero-network guards (src/sponsors.ts)', () => {
-  it('safely skips remote fetch and rejects signatures when built-in keys are placeholders', async () => {
-    expect(hasRealSponsorPublicKeys(DEFAULT_SPONSOR_PUBLIC_KEYS)).toBe(false)
+  it('ships real built-in Ed25519 k1/k2 public keys and rejects unknown signers', () => {
+    expect(hasRealSponsorPublicKeys(DEFAULT_SPONSOR_PUBLIC_KEYS)).toBe(true)
+    expect(DEFAULT_SPONSOR_PUBLIC_KEYS.k1).toContain('-----BEGIN PUBLIC KEY-----')
+    expect(DEFAULT_SPONSOR_PUBLIC_KEYS.k2).toContain('-----BEGIN PUBLIC KEY-----')
+    const unknown = makeKeypair()
+    const raw = Buffer.from(JSON.stringify(makePayload(10)), 'utf8')
+    const sig = JSON.parse(signBytes(raw, unknown.privateKey, 'k1').toString('utf8')) as unknown
+    expect(verifySponsorsSignature(raw, sig, DEFAULT_SPONSOR_PUBLIC_KEYS).ok).toBe(false)
+  })
+
+  it('safely skips remote fetch and rejects signatures when keyring only has placeholders', async () => {
+    const placeholderKeys = {
+      k1: 'PLACEHOLDER_SPONSORS_ED25519_PUBLIC_KEY_K1',
+      k2: 'PLACEHOLDER_SPONSORS_ED25519_PUBLIC_KEY_K2',
+    }
+    expect(hasRealSponsorPublicKeys(placeholderKeys)).toBe(false)
     const k1 = makeKeypair()
     const raw = Buffer.from(JSON.stringify(makePayload(10)), 'utf8')
     const sig = JSON.parse(signBytes(raw, k1.privateKey, 'k1').toString('utf8')) as unknown
-    expect(verifySponsorsSignature(raw, sig, DEFAULT_SPONSOR_PUBLIC_KEYS).ok).toBe(false)
+    expect(verifySponsorsSignature(raw, sig, placeholderKeys).ok).toBe(false)
 
     const fetchSpy = vi.fn(() => { throw new Error('must not call network with placeholder keys') })
     const res = await refreshRemoteSponsors({
       home: makeTemp('dshm-ph-'),
       env: { DSH_MARKET_SPONSORS_URL: 'https://mock.example/sponsors-market.json' },
-      keyring: DEFAULT_SPONSOR_PUBLIC_KEYS,
+      keyring: placeholderKeys,
       fetch: fetchSpy as never,
       policy: {},
       offlineOrPrivateOnly: false,

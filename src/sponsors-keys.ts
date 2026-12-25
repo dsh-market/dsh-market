@@ -2,18 +2,30 @@
  * Built-in Ed25519 public keys for verifying signed dynamic sponsor payloads
  * (Spec v1.0 §4.2, §4.3, §4.4).
  *
- * Production keys are provisioned separately (k1 in GitHub Actions protected
- * environment `sponsors-release`, k2 offline). Until real SPKI PEM public keys
- * replace the placeholders below, `hasRealSponsorPublicKeys()` returns false
- * so the remote loader safely skips outbound fetches and the verifier safely
- * rejects signatures without ever impacting the main market.
+ * Production keys:
+ * - k1: signing private key stored in GitHub Actions protected environment
+ *   `sponsors-release` (never in repo).
+ * - k2: offline backup key for rotation/recovery (never in repo).
+ *
+ * If a test or custom keyring only contains non-PEM placeholder sentinels,
+ * `hasRealSponsorPublicKeys()` returns false so the remote loader safely skips
+ * outbound fetches and the verifier safely rejects signatures without ever
+ * impacting the main market.
  */
 
 const PEM_PUBLIC_KEY_RE = /-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----/u
 
 export const DEFAULT_SPONSOR_PUBLIC_KEYS: Readonly<Record<string, string>> = Object.freeze({
-  k1: 'PLACEHOLDER_SPONSORS_ED25519_PUBLIC_KEY_K1',
-  k2: 'PLACEHOLDER_SPONSORS_ED25519_PUBLIC_KEY_K2',
+  k1: [
+    '-----BEGIN PUBLIC KEY-----',
+    'MCowBQYDK2VwAyEAPfIZsx3CN6EVKm5hGaByX9YynHkOQV93qKFz7YwM0vo=',
+    '-----END PUBLIC KEY-----',
+  ].join('\n'),
+  k2: [
+    '-----BEGIN PUBLIC KEY-----',
+    'MCowBQYDK2VwAyEAXs16IdYRMtZr8oxpwBToX1JqvFIbKX8q2o6l1p9+OQY=',
+    '-----END PUBLIC KEY-----',
+  ].join('\n'),
 })
 
 let testOverrideKeys: Readonly<Record<string, string>> | null = null
