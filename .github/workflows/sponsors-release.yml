@@ -1,0 +1,206 @@
+name: Sponsors release
+
+# Dynamic sponsors publishing pipeline (Spec v1.0 §4.3, §4.4, §5.5).
+#
+# Security isolation:
+#   - `sign` runs inside the protected environment `sponsors-release` (requires
+#     maintainer approval) with ONLY `contents: read` — it never sees an npm
+#     token or write credentials.
+#   - `publish` receives only the already-signed artifact, self-verifies it
+#     against the built-in public keys in `src/sponsors-keys.ts`, publishes the
+#     pure-data package `dsh-market-sponsors` to npm (idempotent if the exact
+#     same bytes are already published), and dispatches `build-site.yml` so
+#     GitHub Pages (`dshmarket.com`) serves the exact same signed bytes.
+#   - `abort` (emergency workflow_dispatch action=abort) runs `sponsors-rollout
+#     abort`, regenerates built-in artifacts + `client/client.js`, commits to
+#     main, and flows directly into `sign` -> `publish`.
+#   - `expiry-watch` runs daily and warns when an active canary is within 3 days
+#     of `canary.until`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sponsors.json'
+      - 'sponsors.canary.json'
+      - 'assets/partners/**'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to run (publish current main, or emergency abort of active rollout)
+        type: choice
+        default: publish
+        options:
+          - publish
+          - abort
+  schedule:
+    - cron: '17 1 * * *'
+
+concurrency:
+  group: sponsors-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  expiry-watch:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check canary expiry window (3 days)
+        run: node scripts/sponsors-rollout.mjs check-expiry --warn-days 3
+
+  abort:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'abort'
+    runs-on: ubuntu-latest
+    environment: sponsors-release
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Abort active canary rollout and rebuild generated artifacts
+        run: |
+          node scripts/sponsors-rollout.mjs abort
+          node scripts/sponsors.mjs
+          npm run build:client
+      - name: Commit and push abort to main
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm --ignore-unmatch sponsors.canary.json
+          git add sponsors.json src/client/sponsors.generated.ts src/sponsors-builtin.generated.ts README.md README.zh.md client/client.js
+          git commit -m "chore(sponsors): emergency abort active rollout"
+          git push origin main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  sign:
+    needs: [abort]
+    if: |
+      !cancelled() && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.action == 'publish') ||
+        (github.event_name == 'workflow_dispatch' && inputs.action == 'abort' && needs.abort.result == 'success')
+      )
+    runs-on: ubuntu-latest
+    # Protected environment holding SPONSORS_SIGNING_PRIVATE_KEY (k1) with
+    # required reviewer approval. Strictly isolated from npm publishing tokens.
+    environment: sponsors-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.abort.outputs.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build and validate sponsors payload + npm data package
+        run: |
+          mkdir -p dist/pkg
+          node scripts/sponsors-rollout.mjs build \
+            --out dist/sponsors-market.json \
+            --pkg-dir dist/pkg
+
+      - name: Sign payload with Ed25519 key (k1)
+        env:
+          SPONSORS_SIGNING_PRIVATE_KEY: ${{ secrets.SPONSORS_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/sponsors-rollout.mjs sign \
+            --in dist/sponsors-market.json \
+            --out dist/sponsors-market.json.sig \
+            --key-env SPONSORS_SIGNING_PRIVATE_KEY \
+            --key-id k1
+          cp dist/sponsors-market.json.sig dist/pkg/sponsors-market.json.sig
+
+      - name: Self-verify signature against built-in public keys & report sizes
+        run: |
+          node scripts/sponsors-rollout.mjs verify \
+            --in dist/sponsors-market.json \
+            --sig dist/sponsors-market.json.sig
+          echo "=== Sponsors artifact sizes ==="
+          wc -c dist/sponsors-market.json dist/sponsors-market.json.sig
+          (cd dist/pkg && npm pack --dry-run)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sponsors-signed
+          path: dist
+          retention-days: 7
+
+  publish:
+    needs: [sign]
+    # Explicit condition required because `sign` depends on optional `abort`
+    # (skipped during normal pushes/publishes), which would otherwise skip this job.
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: ubuntu-latest
+    # Separate from signing secrets: receives only the signed artifact.
+    environment: sponsors-publish
+    permissions:
+      contents: read
+      id-token: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sponsors-signed
+          path: dist
+
+      - name: Re-verify signed artifact before publishing
+        id: meta
+        run: |
+          node scripts/sponsors-rollout.mjs verify \
+            --in dist/sponsors-market.json \
+            --sig dist/sponsors-market.json.sig
+          cmp -s dist/sponsors-market.json dist/pkg/sponsors-market.json
+          cmp -s dist/sponsors-market.json.sig dist/pkg/sponsors-market.json.sig
+          PKG_VERSION=$(node -p "require('./dist/pkg/package.json').version")
+          echo "version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Publish pure-data npm package dsh-market-sponsors
+        env:
+          PKG_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          # If this exact version is already on npm, verify byte-for-byte
+          # equality so a retry never fails to sync dshmarket.com and never
+          # masks a same-revision conflict.
+          if npm view "dsh-market-sponsors@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "dsh-market-sponsors@${PKG_VERSION} already exists on npm; verifying identical bytes..."
+            node scripts/sponsors-rollout.mjs fetch-signed --out-dir dist/npm-existing --version "${PKG_VERSION}" --retries 2
+            cmp -s dist/sponsors-market.json dist/npm-existing/sponsors-market.json
+            cmp -s dist/sponsors-market.json.sig dist/npm-existing/sponsors-market.json.sig
+            echo "Existing npm package matches signed bytes; proceeding to sync dshmarket.com."
+          else
+            (cd dist/pkg && npm publish --provenance --access public)
+          fi
+
+      - name: Trigger GitHub Pages fallback sync (build-site.yml)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          gh workflow run build-site.yml --ref main -f "sponsors_version=${PKG_VERSION}"

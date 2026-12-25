@@ -78,9 +78,9 @@ export interface SponsorsSignature {
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/u
-const KEY_ID_RE = /^k[0-9]{1,3}$/u
-const ROLLOUT_ID_RE = /^[a-z0-9][a-z0-9.-]{2,63}$/u
+export const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/u
+export const KEY_ID_RE = /^k[0-9]{1,3}$/u
+export const ROLLOUT_ID_RE = /^[a-z0-9][a-z0-9.-]{2,63}$/u
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u
 const DATA_IMAGE_RE = /^data:image\/(png|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/u
@@ -146,8 +146,8 @@ function parseIsoDateTime(value: unknown, field: string): ValidationResult<{ iso
 
 function checkSvgForbiddenConstructs(text: string): string | null {
   if (/<!\[CDATA\[/iu.test(text)) return 'svg must not contain <![CDATA[ sections'
-  if (/<script\b/iu.test(text)) return 'svg must not contain <script>'
-  if (/<foreignObject\b/iu.test(text)) return 'svg must not contain <foreignObject>'
+  if (/<(?:[a-z_][\w.-]*:)?script\b/iu.test(text)) return 'svg must not contain <script>'
+  if (/<(?:[a-z_][\w.-]*:)?foreignObject\b/iu.test(text)) return 'svg must not contain <foreignObject>'
   if (/<!ENTITY\b/iu.test(text) || /<!DOCTYPE\b/iu.test(text)) {
     return 'svg must not contain <!DOCTYPE> or <!ENTITY>'
   }

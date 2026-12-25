@@ -141,8 +141,12 @@ describe('resolveEffective & effectiveHash — Scenarios A & B (Spec §10)', () 
     }
     const builtin = builtinEffective()
 
-    // applyPercent=0 returns built-in snapshot for ordinary release.
-    expect(resolveEffective(payload, { seed: seedA, now, prerelease: false })!.hash).toBe(builtin.hash)
+    // applyPercent=0 returns built-in snapshot for ordinary release while
+    // preserving payload.revision so open clients do not drop the kill-switch update.
+    const killed = resolveEffective(payload, { seed: seedA, now, prerelease: false })!
+    expect(killed.variant).toBe('builtin')
+    expect(killed.hash).toBe(builtin.hash)
+    expect(killed.revision).toBe(50)
 
     // Prerelease (beta/dev) bypasses applyPercent and always sees live canary.
     expect(resolveEffective(payload, { seed: seedC, now, prerelease: true })!.hash).toBe(hashC)

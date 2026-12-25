@@ -98,7 +98,14 @@ import {
 } from './http.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { asHmr, claimInstance, reloadSelf, selfReloadReply, type SelfReloadOutcome } from './self-reload.ts'
-import { resolveLocalSponsors, toWireSponsors } from './sponsors.ts'
+import {
+  getSponsorsDiagnosticsStatus,
+  maybeRefreshSponsorsOnOpen,
+  recordSponsorClientFault,
+  resolveLocalSponsors,
+  startSponsorsRefresh,
+  toWireSponsors,
+} from './sponsors.ts'
 import { readTelemetryState, sendOpened, setTelemetryEnabled, startHeartbeat, type HeartbeatOptions } from './telemetry.ts'
 import { clearWebdavSecret, readWebdavSecret, webdavSecretFor, writeWebdavSecret } from './webdav-secret.ts'
 import {
@@ -4152,6 +4159,26 @@ export function mountMarketRoutes(
         response.end()
       },
     }),
+    // Local-only circuit breaker fault report from the frontend sponsor
+    // ErrorBoundary (Spec §6 Gate ③): trips a 24h pause on this host only.
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/sponsors/fault',
+      handler: (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) {
+          sendJson(response, 403, { error: 'untrusted origin' })
+          return
+        }
+        recordSponsorClientFault()
+        response.writeHead(204)
+        response.end()
+      },
+    }),
     registerRoute({
       kind: 'exact',
       path: '/dsh-market/telemetry',
@@ -5070,9 +5097,15 @@ export function mountMarketRoutes(
             const sendCatalog = (registry: DiscoveryCatalog, paging?: { snapshot: string; page: number; pages: number }) => {
               const policy = clientPolicy()
               const includeSponsors = paging === undefined || paging.page === 0
+              const version = marketVersion()
               const sponsors = includeSponsors
-                ? toWireSponsors(resolveLocalSponsors({ version: marketVersion() }))
+                ? toWireSponsors(resolveLocalSponsors({ version }))
                 : undefined
+              if (includeSponsors) {
+                // Phase 1: background refresh only when cache > 30m old; never
+                // delays page 0 and takes effect on the next open.
+                maybeRefreshSponsorsOnOpen({ version })
+              }
               sendJson(response, 200, {
                 registry, hostVersion: dshHostInfo()?.version ?? null,
                 ...(Object.keys(policy).length > 0 ? { policy } : {}),
@@ -5676,6 +5709,7 @@ export function mountMarketRoutes(
               name => report.rows.filter(row => row.layer === name).map(row => row.id),
               activeProfileDir,
             ),
+            sponsorsStatus: getSponsorsDiagnosticsStatus({ version: marketVersion() }),
           })
         } catch (error) {
           sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
@@ -11394,6 +11428,7 @@ export function mountMarketRoutes(
   setActionCardBridge(actionCardBridge)
   startCheckoutRepair()
   const stopHeartbeat = startHeartbeat(telemetryOptions)
+  const stopSponsorsRefresh = startSponsorsRefresh({ version: marketVersion() })
   instanceClaim = claimInstance(marketVersion())
   return async () => {
     disposed = true
@@ -11402,6 +11437,7 @@ export function mountMarketRoutes(
     if (swappingSelf) forgetMarketVersion()
     resetHotState()
     stopHeartbeat()
+    stopSponsorsRefresh()
     checkoutRepairRound = undefined
     if (checkoutRepairTimer !== undefined) clearTimeout(checkoutRepairTimer)
     releasePreamble()

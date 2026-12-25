@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SponsorMark } from '../../src/client/MarketCardParts.tsx'
+import { SponsorErrorBoundary, SponsorMark } from '../../src/client/MarketCardParts.tsx'
 import type { RegistryPlugin, Translate } from '../../src/client/market-data.ts'
 import { setOrgPolicy } from '../../src/client/org-policy.ts'
 import {
   applySponsorSlot,
+  armSponsorsApplyOnNextOpen,
+  disarmSponsorsApplyOnNextOpen,
   getSponsorsState,
   isSponsorActive,
   markSponsorsReady,
@@ -76,9 +79,9 @@ describe('sponsors-store reactive state machine (Spec §7.3, §12)', () => {
     expect(getSponsorsState().latest.revision).toBe(43)
     expect(renders).toBe(2)
 
-    // Older/equal revision -> ignored completely, ZERO re-renders!
+    // Same revision with SAME hash or strictly older revision -> ignored completely, ZERO re-renders!
     act(() => {
-      receiveSponsors({ revision: 43, hash: 'bbbb2222bbbb2222', list: [wireSponsor('beta')], pinned: [] })
+      receiveSponsors({ revision: 43, hash: 'aaaa1111aaaa1111', list: [wireSponsor('alpha')], pinned: ['p1'] })
       receiveSponsors({ revision: 41, hash: 'cccc3333cccc3333', list: [wireSponsor('gamma')], pinned: [] })
     })
     expect(getSponsorsState().latest.revision).toBe(43)
@@ -221,5 +224,169 @@ describe('sponsors-store reactive state machine (Spec §7.3, §12)', () => {
     vi.setSystemTime(new Date('2026-12-31T16:00:00.000Z'))
     rerender(<SponsorMark lang="en" t={t} waitForCatalog />)
     expect(container.innerHTML).toBe('')
+  })
+
+  it('accepts a same-revision different-hash update (e.g. canary.until expiry) while still rejecting strictly older revisions', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    receiveSponsors({
+      revision: 50,
+      hash: 'canary-hash-0050',
+      list: [wireSponsor('stable'), wireSponsor('canary')],
+      pinned: [],
+    }, { initial: true })
+
+    // Strictly older revision is ignored even with a different hash.
+    expect(receiveSponsors({
+      revision: 49,
+      hash: 'older-hash-0049',
+      list: [wireSponsor('stable')],
+      pinned: [],
+    })).toBe(false)
+    expect(getSponsorsState().latest.hash).toBe('canary-hash-0050')
+
+    // Same revision with DIFFERENT hash (canary.until expired on host) is accepted!
+    expect(receiveSponsors({
+      revision: 50,
+      hash: 'stable-hash-0050',
+      list: [wireSponsor('stable')],
+      pinned: [],
+    })).toBe(true)
+    expect(getSponsorsState().latest.hash).toBe('stable-hash-0050')
+    expect(getSponsorsState().pending).toEqual({ bar: true, strip: true })
+    // Canary click reporting stops immediately because canary is no longer in `latest`.
+    expect(trackSponsoredCarouselClick(plugin('canary-p', '@canary/plugin'))).toBe(false)
+
+    // Applying slots commits the post-expiry list cleanly.
+    expect(applySponsorSlot('bar')).toBe(true)
+    expect(applySponsorSlot('strip')).toBe(true)
+    expect(getSponsorsState().applied.bar.hash).toBe('stable-hash-0050')
+    expect(getSponsorsState().pending).toEqual({ bar: false, strip: false })
+  })
+
+  it('catches sponsor rendering errors in SponsorErrorBoundary, hides only sponsors, and posts local /dsh-market/sponsors/fault', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
+    vi.stubGlobal('fetch', fetchMock)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    function BrokenSponsor(): never {
+      throw new Error('boom inside sponsor surface')
+    }
+
+    const { container } = render(
+      <div>
+        <span data-testid="market-ok">Market stays alive</span>
+        <SponsorErrorBoundary>
+          <BrokenSponsor />
+        </SponsorErrorBoundary>
+      </div>,
+    )
+    expect(container.textContent).toBe('Market stays alive')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/dsh-market/sponsors/fault')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', credentials: 'same-origin' })
+    errSpy.mockRestore()
+  })
+
+  it('uses plain-language diagnostics copy with no internal terms (revision/canary/bucket) across zh/en/ja/ru', async () => {
+    const dicts = await import('../../src/client/locales.ts')
+    const diagKeys = [
+      'diagSponsorsSection',
+      'diagSponsorsVersionBuiltin',
+      'diagSponsorsVersionUpdated',
+      'diagSponsorsEnvCanary',
+      'diagSponsorsEnvStable',
+      'diagSponsorsEnvFile',
+      'diagSponsorsEnvOff',
+      'diagSponsorsPausedFailures',
+      'diagSponsorsPausedFault',
+    ] as const
+    for (const locale of ['zh', 'en', 'ja', 'ru'] as const) {
+      for (const key of diagKeys) {
+        const text = dicts[locale][key]
+        expect(text, `${locale}.${key}`).toBeTruthy()
+        expect(text.toLowerCase(), `${locale}.${key} must not expose internal jargon`).not.toMatch(/\b(revision|canary|bucket)\b/)
+      }
+    }
+  })
+
+  it('applies a newer sponsor list immediately when closing and reopening the market panel, without mid-glance hot-swapping while open', () => {
+    function PanelShell() {
+      useEffect(() => {
+        const appliedBar = applySponsorSlot('bar')
+        const appliedStrip = applySponsorSlot('strip')
+        if (appliedBar || appliedStrip) disarmSponsorsApplyOnNextOpen()
+        return () => { armSponsorsApplyOnNextOpen() }
+      }, [])
+      return <SponsorMark lang="en" t={t} waitForCatalog />
+    }
+
+    // Flow A: Mount -> rev 10 -> Unmount -> rev 11 arrives while closed -> Remount immediately renders rev 11.
+    const first = render(<PanelShell />)
+    act(() => {
+      receiveSponsors({
+        revision: 10,
+        hash: 'rev10-hash-00001',
+        list: [wireSponsor('alpha')],
+        pinned: [],
+      }, { initial: true })
+    })
+    expect(first.container.innerHTML).toContain('alpha')
+    first.unmount()
+
+    act(() => {
+      receiveSponsors({
+        revision: 11,
+        hash: 'rev11-hash-00002',
+        list: [wireSponsor('beta')],
+        pinned: [],
+      })
+    })
+    const second = render(<PanelShell />)
+    expect(second.container.innerHTML).toContain('beta')
+    expect(second.container.innerHTML).not.toContain('alpha')
+
+    // While panel remains open, a later page-0 refresh (rev 12) does NOT hot-swap mid-glance.
+    act(() => {
+      receiveSponsors({
+        revision: 12,
+        hash: 'rev12-hash-00003',
+        list: [wireSponsor('gamma')],
+        pinned: [],
+      }, { initial: true })
+    })
+    expect(second.container.innerHTML).toContain('beta')
+    expect(getSponsorsState().pending).toEqual({ bar: true, strip: true })
+
+    // Flow B: Unmount -> Remount (applies pending rev 12) -> Unmount -> Remount with nothing pending
+    // -> page-0 arrives AFTER mount with rev 13 -> adopted immediately!
+    second.unmount()
+    const third = render(<PanelShell />)
+    expect(third.container.innerHTML).toContain('gamma')
+    third.unmount()
+
+    const fourth = render(<PanelShell />)
+    act(() => {
+      receiveSponsors({
+        revision: 13,
+        hash: 'rev13-hash-00004',
+        list: [wireSponsor('delta')],
+        pinned: [],
+      }, { initial: true })
+    })
+    expect(fourth.container.innerHTML).toContain('delta')
+    // While fourth stays open, rev 14 stays pending (no mid-glance swap).
+    act(() => {
+      receiveSponsors({
+        revision: 14,
+        hash: 'rev14-hash-00005',
+        list: [wireSponsor('epsilon')],
+        pinned: [],
+      }, { initial: true })
+    })
+    expect(fourth.container.innerHTML).toContain('delta')
+    expect(getSponsorsState().pending).toEqual({ bar: true, strip: true })
+    fourth.unmount()
   })
 })

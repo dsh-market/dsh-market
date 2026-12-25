@@ -135,15 +135,28 @@ let directAgent: Agent | null = null
  */
 export async function marketFetch(
   url: string,
-  given?: { signal?: AbortSignal; headers?: Record<string, string>; method?: 'GET' | 'HEAD' | 'POST'; body?: string; redirect?: 'follow' | 'manual' },
+  given?: {
+    signal?: AbortSignal
+    headers?: Record<string, string>
+    method?: 'GET' | 'HEAD' | 'POST'
+    body?: string
+    redirect?: 'follow' | 'manual'
+    /** Do not attach `.npmrc` Authorization credentials (e.g. anonymous sponsor list fetches). */
+    omitAuth?: boolean
+  },
 ): Promise<Response> {
+  const { omitAuth, ...fetchInit } = given ?? {}
   // A private npm registry's credential (an `.npmrc` scope routes there) rides
-  // along; a caller that set its own Authorization keeps it. A cross-origin
-  // redirect drops the header again, per the fetch spec.
-  const credential = given?.headers !== undefined && Object.keys(given.headers).some(name => name.toLowerCase() === 'authorization')
-    ? null
-    : authorizationFor(url)
-  const init = credential === null ? given : { ...given, headers: { ...given?.headers, authorization: credential } }
+  // along unless `omitAuth` is set; a caller that set its own Authorization
+  // keeps it. A cross-origin redirect drops the header again, per the fetch spec.
+  const hasExplicitAuth = fetchInit.headers !== undefined
+    && Object.keys(fetchInit.headers).some(name => name.toLowerCase() === 'authorization')
+  const credential = omitAuth === true || hasExplicitAuth ? null : authorizationFor(url)
+  const init = given === undefined && credential === null
+    ? undefined
+    : credential === null
+      ? fetchInit
+      : { ...fetchInit, headers: { ...fetchInit.headers, authorization: credential } }
   const { http, https } = proxyFromEnv()
   if (http === null && https === null) {
     directAgent ??= new Agent()

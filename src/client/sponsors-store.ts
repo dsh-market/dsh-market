@@ -74,6 +74,7 @@ function initialState(): SponsorsStoreState {
 
 let current: SponsorsStoreState = initialState()
 let hasServerRevision = false
+let applyOnNextInitial = true
 const listeners = new Set<() => void>()
 
 function emit(): void {
@@ -144,10 +145,13 @@ export interface ReceiveSponsorsOptions {
 /**
  * Ingest a server-resolved sponsors snapshot.
  *
- * - `revision <= latest.revision` (once server-initialized): ignored.
- * - `revision > latest.revision` with same `hash`: updates `latest.revision`
- *   silently without notifying subscribers or triggering re-renders.
- * - `revision > latest.revision` with different `hash`: updates `latest` and
+ * - `revision < latest.revision` (once server-initialized): ignored (monotonic
+ *   anti-rollback floor).
+ * - `revision >= latest.revision` with same `hash`: if `revision` increased,
+ *   updates `latest.revision` silently without notifying subscribers or
+ *   triggering re-renders.
+ * - `revision >= latest.revision` with different `hash` (including a same-
+ *   revision transition when `canary.until` expires): updates `latest` and
  *   marks slots whose applied hash differs as `pending` (or clears `pending`
  *   if a rollback matches what is still applied on screen).
  */
@@ -158,8 +162,25 @@ export function receiveSponsors(
   const next = parseWirePayload(wire)
   if (next === null) return false
 
-  if (!hasServerRevision && options.initial === true) {
+  if (options.initial === true && (!hasServerRevision || applyOnNextInitial)) {
+    if (hasServerRevision && next.revision < current.latest.revision) {
+      return false
+    }
+    const unchanged = hasServerRevision
+      && next.hash === current.latest.hash
+      && next.hash === current.applied.bar.hash
+      && next.hash === current.applied.strip.hash
+      && !current.pending.bar
+      && !current.pending.strip
+      && current.ready
     hasServerRevision = true
+    applyOnNextInitial = false
+    if (unchanged) {
+      if (next.revision > current.latest.revision) {
+        current.latest = { ...current.latest, revision: next.revision }
+      }
+      return false
+    }
     current = {
       latest: next,
       applied: { bar: next, strip: next },
@@ -170,14 +191,16 @@ export function receiveSponsors(
     return true
   }
 
-  if (hasServerRevision && next.revision <= current.latest.revision) {
+  if (hasServerRevision && next.revision < current.latest.revision) {
     return false
   }
 
   if (hasServerRevision && next.hash === current.latest.hash) {
     // Advance the monotonic floor in place without changing snapshot identity
     // or notifying subscribers so components do not re-render.
-    current.latest = { ...current.latest, revision: next.revision }
+    if (next.revision > current.latest.revision) {
+      current.latest = { ...current.latest, revision: next.revision }
+    }
     return false
   }
 
@@ -193,6 +216,20 @@ export function receiveSponsors(
   }
   emit()
   return true
+}
+
+/**
+ * Arm immediate slot adoption for the next market open (called when the market
+ * panel unmounts, so closing and reopening applies the newly fetched page-0
+ * sponsor list right away without hot-swapping an already-open view).
+ */
+export function armSponsorsApplyOnNextOpen(): void {
+  applyOnNextInitial = true
+}
+
+/** Disarm one-shot initial adoption (e.g. when pending slots were already applied on mount). */
+export function disarmSponsorsApplyOnNextOpen(): void {
+  applyOnNextInitial = false
 }
 
 /** Commit `latest` into a specific display slot at a safe moment. */
@@ -239,6 +276,7 @@ export function useSponsorsStore(): SponsorsStoreState {
 /** Reset module state between tests. */
 export function resetSponsorsStore(): void {
   hasServerRevision = false
+  applyOnNextInitial = true
   current = initialState()
   emit()
 }

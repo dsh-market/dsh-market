@@ -229,6 +229,8 @@ describe('sponsors JSON schema & strict validator (src/sponsors-verify.ts)', () 
       '<svg><![CDATA[<!--]]><image href="https://evil.example/a.png"/><![CDATA[-->]]></svg>',
       '<svg><![CDATA[plain]]></svg>',
       '<svg><scr<!--x-->ipt>alert(1)</script></svg>',
+      '<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>',
+      '<svg xmlns:ns="http://www.w3.org/2000/svg"><ns:foreignObject><div>hi</div></ns:foreignObject></svg>',
     ]
     for (const badSvg of unsafeSvgs) {
       expect(sanitizeSvgText(badSvg).ok, `expected unsafe SVG to fail: ${badSvg}`).toBe(false)

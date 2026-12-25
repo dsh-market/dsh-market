@@ -4,9 +4,10 @@
  * pending-restart bookkeeping in sessionStorage.
  */
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import css from './Market.module.css'
 import { api } from './market-data.ts'
+import { applySponsorSlot, armSponsorsApplyOnNextOpen, disarmSponsorsApplyOnNextOpen } from './sponsors-store.ts'
 import { Diagnostics } from './Diagnostics.tsx'
 import { useMarketState } from './market-state.tsx'
 import { useMarketSync } from './market-sync.ts'
@@ -54,6 +55,45 @@ export function MarketSection(props: MarketSectionProps) {
     bodyRef, marketGone, rootRef, setAssignFor, setGroupMenuFor, setInstalledMenuName,
     setPluginMenuUrl, setShowTop, surface, t, tab, themeSnap, themesFullscreen,
   } = c
+
+  // Phase 1 safe-moment sponsor application ("next open / return to Discover"):
+  // - On mount (reopening the market panel), immediately apply any pending
+  //   sponsor snapshot that arrived while closed; on unmount (closing the
+  //   panel), arm immediate adoption for the next open's page-0 response.
+  // - Returning from another tab to Discover or returning to a hidden window
+  //   also commits pending slots cleanly without shifting mid-glance.
+  useEffect(() => {
+    const appliedBar = applySponsorSlot('bar')
+    const appliedStrip = applySponsorSlot('strip')
+    if (appliedBar || appliedStrip) {
+      disarmSponsorsApplyOnNextOpen()
+    }
+    return () => {
+      armSponsorsApplyOnNextOpen()
+    }
+  }, [])
+
+  const previousTabRef = useRef(tab)
+  useEffect(() => {
+    const previousTab = previousTabRef.current
+    previousTabRef.current = tab
+    if (previousTab !== 'discover' && tab === 'discover') {
+      applySponsorSlot('bar')
+      applySponsorSlot('strip')
+    }
+  }, [tab])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        applySponsorSlot('bar')
+        applySponsorSlot('strip')
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => { document.removeEventListener('visibilitychange', onVisibilityChange) }
+  }, [])
 
   return (
     <div

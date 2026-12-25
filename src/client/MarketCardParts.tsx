@@ -2,10 +2,10 @@
  * Small card building blocks: hover tips, favorite/bookmark controls, download and star counts, install-confirm folds, sponsor mark and capability grouping.
  */
 
-import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
+import { Component, type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
-import { formatCount, type RegistryPlugin, type Translate } from './market-data.ts'
+import { api, formatCount, type RegistryPlugin, type Translate } from './market-data.ts'
 import { downloadStatistic, downloadStatsText, starStatsText } from './download-stats.ts'
 import {
   IconCheckOutline16,
@@ -447,10 +447,40 @@ export function CatalogVersionMark({ version, tip, dot = true }: { version: stri
 }
 
 /**
- * Sponsors sit in the tab row, logos only (the name is in the tooltip). Every
- * active sponsor is shown, in sponsors.json order: that order is the ranking.
+ * Isolates the sponsor surface so a rendering fault hides only the sponsor bar
+ * for this session and tells the local host to pause remote sponsor updates for
+ * 24 hours (Spec §6 Gate ③). Never calls any external host.
  */
-export function SponsorMark({ lang, t, waitForCatalog = false }: { lang: 'zh' | 'en'; t: Translate; waitForCatalog?: boolean }) {
+export class SponsorErrorBoundary extends Component<
+  { children: ReactNode; onFault?: () => void },
+  { failed: boolean }
+> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  override componentDidCatch(): void {
+    if (this.props.onFault !== undefined) {
+      this.props.onFault()
+      return
+    }
+    try {
+      void fetch(api('/dsh-market/sponsors/fault'), {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => {})
+    } catch { /* host unreachable — still hide sponsor area for this session */ }
+  }
+
+  override render(): ReactNode {
+    if (this.state.failed) return null
+    return this.props.children
+  }
+}
+
+function SponsorMarkContent({ lang, t, waitForCatalog }: { lang: 'zh' | 'en'; t: Translate; waitForCatalog: boolean }) {
   const policy = useOrgPolicy()
   const store = useSponsorsStore()
   if (!policy.sponsors) return null
@@ -491,6 +521,18 @@ export function SponsorMark({ lang, t, waitForCatalog = false }: { lang: 'zh' | 
         </span>
       </span>
     </span>
+  )
+}
+
+/**
+ * Sponsors sit in the tab row, logos only (the name is in the tooltip). Every
+ * active sponsor is shown, in sponsors.json order: that order is the ranking.
+ */
+export function SponsorMark({ lang, t, waitForCatalog = false }: { lang: 'zh' | 'en'; t: Translate; waitForCatalog?: boolean }) {
+  return (
+    <SponsorErrorBoundary>
+      <SponsorMarkContent lang={lang} t={t} waitForCatalog={waitForCatalog} />
+    </SponsorErrorBoundary>
   )
 }
 

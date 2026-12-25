@@ -15,6 +15,8 @@
  */
 import fs from 'node:fs'
 import { loadSponsors, sponsorStripHtml } from './sponsors.mjs'
+import { getSponsorPublicKeys, hasRealSponsorPublicKeys } from '../src/sponsors-keys.ts'
+import { validateSponsorsPayload, verifySignedSponsorsPayload } from '../src/sponsors-verify.ts'
 const sponsors = loadSponsors()
 import path from 'node:path'
 import LOCALES from '../site/locales.mjs'
@@ -570,6 +572,47 @@ if (fs.existsSync(INDEX_FILE)) {
   }
 } else {
   console.log('index not mirrored: data/market-index.json was not fetched')
+}
+
+// Signed dynamic sponsors fallback snapshot (Spec §4.1, §4.4):
+// Copied verbatim from the already-signed `dsh-market-sponsors` npm artifact
+// (`data/sponsors-market.json` + `.sig`). Never re-built or re-serialized here
+// because re-serializing would change `issuedAt` and create two different raw
+// byte sequences for the same revision.
+const SPONSORS_JSON_FILE = 'data/sponsors-market.json'
+const SPONSORS_SIG_FILE = 'data/sponsors-market.json.sig'
+const requireSignedSponsors = process.env.SPONSORS_SIGNED_REQUIRED === '1'
+if (fs.existsSync(SPONSORS_JSON_FILE) && fs.existsSync(SPONSORS_SIG_FILE)) {
+  const rawBytes = fs.readFileSync(SPONSORS_JSON_FILE)
+  const sigBytes = fs.readFileSync(SPONSORS_SIG_FILE)
+  const checked = validateSponsorsPayload(rawBytes)
+  if (!checked.ok) {
+    console.error(`signed sponsors snapshot invalid: ${checked.error}`)
+    process.exit(1)
+  }
+  const keyring = getSponsorPublicKeys()
+  if (hasRealSponsorPublicKeys(keyring)) {
+    let sigObj
+    try {
+      sigObj = JSON.parse(sigBytes.toString('utf8'))
+    } catch {
+      console.error('signed sponsors .sig file is not valid JSON')
+      process.exit(1)
+    }
+    const verified = verifySignedSponsorsPayload(rawBytes, sigObj, keyring)
+    if (!verified.ok) {
+      console.error(`signed sponsors signature verification failed: ${verified.error}`)
+      process.exit(1)
+    }
+  }
+  fs.writeFileSync(`${OUT}/sponsors-market.json`, rawBytes)
+  fs.writeFileSync(`${OUT}/sponsors-market.json.sig`, sigBytes)
+  console.log(`sponsors snapshot mirrored: rev ${checked.value.revision} (${rawBytes.byteLength} bytes)`)
+} else if (requireSignedSponsors) {
+  console.error('SPONSORS_SIGNED_REQUIRED=1 but data/sponsors-market.json(.sig) is missing')
+  process.exit(1)
+} else {
+  console.log('sponsors snapshot not mirrored: data/sponsors-market.json(.sig) was not fetched')
 }
 
 // Real pages only: the stubs are redirects, not content, and counting them as
