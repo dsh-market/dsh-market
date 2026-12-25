@@ -31,7 +31,7 @@ import {
   type DuplicateId, type LayerInput, type OrphanRow, type OverrideRow,
 } from './check.ts'
 import { resolveDshHome } from './home-paths.ts'
-import { mergeOrder, readBundleStack } from './order.ts'
+import { INBOX_BUNDLES, mergeOrder, readBundleStack } from './order.ts'
 
 export interface TrialIssue {
   layer: string
@@ -67,11 +67,16 @@ export interface TrialResult {
 export function trialValidate(
   profileDir: string,
   newCommunityOrder: string[],
-  options: { dshInstallDir?: string | null; homeDir?: string } = {},
+  options: { dshInstallDir?: string | null; homeDir?: string; currentBundles?: string[] } = {},
 ): TrialResult {
   const errors: TrialIssue[] = []
   const warnings: TrialIssue[] = []
-  const current = readBundleStack(profileDir)
+  const current = options.currentBundles === undefined
+    ? readBundleStack(profileDir)
+    : {
+        bundles: options.currentBundles,
+        community: options.currentBundles.filter(name => !INBOX_BUNDLES.has(name)),
+      }
   // Same merge the apply path uses (order.ts mergeOrder): the trial replays
   // EXACTLY the stack a successful apply would write.
   const merged = mergeOrder(current.bundles, newCommunityOrder)

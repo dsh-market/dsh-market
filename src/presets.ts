@@ -15,8 +15,9 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from './atomic-write.ts'
 import { readMarketState, writeMarketState } from './hot.ts'
-import { applyBundleOrder, mergeOrder, readBundleRules, readBundleStack, validateOrder } from './order.ts'
-import { createProfileSnapshot, DEFAULT_MAX_SNAPSHOTS } from './snapshot.ts'
+import { applyBundleOrder, INBOX_BUNDLES, mergeOrder, readBundleRules, readBundleStack, validateOrder } from './order.ts'
+import { addProfileBundle, readInstalled, removeProfileBundle } from './profile.ts'
+import { createProfileSnapshot, DEFAULT_MAX_SNAPSHOTS, deleteSnapshot, restoreSnapshot, type ProfileSnapshot } from './snapshot.ts'
 import { trialValidate, type TrialDiff, type TrialIssue } from './trial.ts'
 import { logEvent } from './log.ts'
 
@@ -196,6 +197,36 @@ function presetMismatch(profileDir: string, bundleOrder: string[]): PresetMismat
 }
 
 /**
+ * Bundles removed from dsh.profile.bundles by a Desktop toggle can still be
+ * restored safely when their package is installed and the market state marks
+ * them disabled.  An installed bundle omitted from a preset, or a bundle that
+ * was actually uninstalled, remains a stale-preset error.  Requiring every
+ * extra bundle to satisfy these checks avoids silently changing a composition
+ * whose difference the user has not explicitly saved.
+ */
+interface PresetRepair {
+  /** Current bundles the target preset deliberately leaves disabled. */
+  remove: string[]
+  /** Target bundles Desktop removed but the target preset wants enabled. */
+  add: string[]
+}
+
+function recoverablePresetRepair(profileDir: string, mismatch: PresetMismatch, presetDisabled: string[]): PresetRepair | null {
+  const installed = readInstalled('', profileDir)
+  const currentDisabled = readMarketState(profileDir).disabled
+  const targetDisabled = new Set(presetDisabled)
+  const remove = mismatch.missing.filter(name => Object.hasOwn(installed, name) && targetDisabled.has(name))
+  const add = mismatch.extra.filter(name => Object.hasOwn(installed, name) && currentDisabled.has(name))
+  if (remove.length !== mismatch.missing.length || add.length !== mismatch.extra.length) return null
+  return { remove, add }
+}
+
+function stalePresetError(mismatch: PresetMismatch): string {
+  const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
+  return `preset is out of date — current profile differs: ${detail} / 组合已过期——当前 profile 的插件列表已变化：${detail}`
+}
+
+/**
  * Preview what applying a preset would change, WITHOUT writing anything.
  * A stale preset (bundle set mismatch) is NOT a hard failure: the preview
  * reports the mismatch alongside the still-computable changes (relative
@@ -211,19 +242,31 @@ export function previewPreset(
   const preset = readPresets(profileDir).find(item => item.name === name)
   if (preset === undefined) return { ok: false, error: 'preset not found / 组合不存在' }
 
-  // Full composition replay only makes sense when the bundle SET matches;
-  // otherwise report the mismatch (and keep the apply path's hard refusal).
+  // A Desktop toggle-off leaves the package installed, so preview the same
+  // safe recovery that applyPreset will perform. Other stale differences stay
+  // visible and actionable instead of being silently ignored.
   const mismatch = presetMismatch(profileDir, preset.bundleOrder)
-  if (mismatch.stale) {
-    const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
+  const repair = recoverablePresetRepair(profileDir, mismatch, preset.disabled)
+  if (mismatch.stale && repair === null) {
     return {
       ok: false,
       mismatch,
-      error: `preset is out of date — current profile differs: ${detail} / 组合已过期——当前 profile 的插件列表已变化：${detail}`,
+      error: stalePresetError(mismatch),
     }
   }
 
-  const trial = trialValidate(profileDir, preset.bundleOrder, dshInstallDir === undefined ? {} : { dshInstallDir })
+  const currentBundles = readBundleStack(profileDir).bundles
+  const effectiveBundles = repair === null
+    ? currentBundles
+    : [
+        ...currentBundles.filter(name => !repair.remove.includes(name)),
+        ...repair.add.filter(name => !currentBundles.includes(name)),
+      ]
+  const trial = trialValidate(
+    profileDir,
+    preset.bundleOrder,
+    dshInstallDir === undefined ? { currentBundles: effectiveBundles } : { dshInstallDir, currentBundles: effectiveBundles },
+  )
   if (!trial.ok) {
     const first = trial.errors[0]
     return {
@@ -232,7 +275,7 @@ export function previewPreset(
     }
   }
 
-  const { community } = readBundleStack(profileDir)
+  const community = effectiveBundles.filter(name => !INBOX_BUNDLES.has(name))
   const reordered = community.filter((name, index) => name !== preset.bundleOrder[index])
   const currentDisabled = readMarketState(profileDir).disabled
   // The market's own names are never applied (self-disable guard) — exclude
@@ -268,25 +311,69 @@ export function applyPreset(
   const preset = readPresets(profileDir).find(item => item.name === name)
   if (preset === undefined) return { ok: false, error: 'preset not found / 组合不存在' }
 
-  // A stale preset (bundle set differs) cannot be applied as-is; say exactly
-  // what differs instead of the raw trial-merge error (issue #98 report).
+  // Desktop removes a disabled plugin from dsh.profile.bundles while leaving
+  // its package installed. Restore that narrow toggle-off case before trial
+  // validation. New bundles and uninstalled packages stay hard failures.
   const mismatch = presetMismatch(profileDir, preset.bundleOrder)
-  if (mismatch.stale) {
+  const repair = recoverablePresetRepair(profileDir, mismatch, preset.disabled)
+  if (mismatch.stale && repair === null) {
     const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
     logEvent('warn', 'preset', `apply "${name}" rejected: preset out of date — ${detail}`)
     return {
       ok: false,
-      error: `preset is out of date — current profile differs: ${detail} / 组合已过期——当前 profile 的插件列表已变化：${detail}`,
+      error: stalePresetError(mismatch),
+    }
+  }
+
+  // Capture the pre-repair state so a failed trial or order check cannot leave
+  // a bundle that was only temporarily re-added by this recovery path.
+  let recoverySnapshot: ProfileSnapshot | undefined
+  const rollbackRecovery = (): string | undefined => {
+    if (recoverySnapshot === undefined) return undefined
+    const restored = restoreSnapshot(profileDir, recoverySnapshot.id)
+    if (restored.ok) {
+      deleteSnapshot(profileDir, recoverySnapshot.id)
+      recoverySnapshot = undefined
+      return undefined
+    }
+    return restored.error ?? 'automatic rollback failed / 自动回滚失败'
+  }
+  if (repair !== null && (repair.remove.length > 0 || repair.add.length > 0)) {
+    const captured = createProfileSnapshot(profileDir, maxSnapshots)
+    if (!captured.ok) {
+      logEvent('error', 'preset', `apply "${name}" refused before Desktop toggle recovery: ${captured.error}`)
+      return { ok: false, error: captured.error }
+    }
+    recoverySnapshot = captured.snapshot
+    try {
+      for (const bundle of repair.remove) removeProfileBundle(profileDir, bundle)
+      for (const bundle of repair.add) addProfileBundle(profileDir, bundle)
+    } catch (error) {
+      const rollbackError = rollbackRecovery()
+      const detail = error instanceof Error ? error.message : String(error)
+      return {
+        ok: false,
+        error: rollbackError === undefined ? detail : `${detail}; ${rollbackError}`,
+      }
+    }
+    const repaired = presetMismatch(profileDir, preset.bundleOrder)
+    if (repaired.stale) {
+      const rollbackError = rollbackRecovery()
+      const error = stalePresetError(repaired)
+      return { ok: false, error: rollbackError === undefined ? error : `${error}; ${rollbackError}` }
     }
   }
 
   const trial = trialValidate(profileDir, preset.bundleOrder, dshInstallDir === undefined ? {} : { dshInstallDir })
   if (!trial.ok) {
     const first = trial.errors[0]
+    const rollbackError = rollbackRecovery()
     logEvent('warn', 'preset', `apply "${name}" rejected by trial validation: ${first?.message ?? 'unknown'}`)
     return {
       ok: false,
-      error: `trial validation failed — ${first?.message ?? 'composition would not boot'} / 试启动校验失败：${first?.message ?? '组合无法启动'}`,
+      error: rollbackError === undefined
+        ? `trial validation failed — ${first?.message ?? 'composition would not boot'} / 试启动校验失败：${first?.message ?? '组合无法启动'}`
+        : `trial validation failed — ${first?.message ?? 'composition would not boot'} / 试启动校验失败：${first?.message ?? '组合无法启动'}; ${rollbackError}`,
       trial: { errors: trial.errors, warnings: trial.warnings, diff: trial.diff },
     }
   }
@@ -297,24 +384,31 @@ export function applyPreset(
   if (merged.ok) {
     const conflicts = validateOrder(merged.bundles, readBundleRules(profileDir))
     if (conflicts.length > 0) {
+      const rollbackError = rollbackRecovery()
       logEvent('warn', 'preset', `apply "${name}" rejected by before/after rules: ${conflicts.map(c => c.reason).join('; ')}`)
       return {
         ok: false,
-        error: 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则',
+        error: rollbackError === undefined
+          ? 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则'
+          : `the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则; ${rollbackError}`,
       }
     }
   }
 
   const preview = previewPreset(profileDir, name)
-  const captured = createProfileSnapshot(profileDir, maxSnapshots)
-  if (!captured.ok) {
-    logEvent('error', 'preset', `apply "${name}" refused: ${captured.error}`)
-    return { ok: false, error: captured.error }
+  if (recoverySnapshot === undefined) {
+    const captured = createProfileSnapshot(profileDir, maxSnapshots)
+    if (!captured.ok) {
+      logEvent('error', 'preset', `apply "${name}" refused: ${captured.error}`)
+      return { ok: false, error: captured.error }
+    }
+    recoverySnapshot = captured.snapshot
   }
-  const snapshot = captured.snapshot
+  const snapshot = recoverySnapshot
   const ordered = applyBundleOrder(profileDir, preset.bundleOrder)
   if (!ordered.ok) {
-    return { ok: false, error: ordered.error }
+    const rollbackError = rollbackRecovery()
+    return { ok: false, error: rollbackError === undefined ? ordered.error : `${ordered.error}; ${rollbackError}` }
   }
   const state = readMarketState(profileDir)
   // Self-disable guard (issue #98 analysis): a preset (possibly imported)

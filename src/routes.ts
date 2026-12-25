@@ -1493,6 +1493,52 @@ export function mountMarketRoutes(
     return { ok, reason }
   }
 
+  /**
+   * Bring a successful preset write into the current process as well. The
+   * preset service owns durable files, while this route owns the live loader
+   * and can reuse the same hot mount/unmount path as the Plugins page.
+   * Carrier bundles and order changes still need a host composition restart
+   * when this profile has no HMR entry.
+   */
+  async function reconcilePresetRuntime(
+    beforeBundles: readonly string[],
+    beforeDisabled: ReadonlySet<string>,
+  ): Promise<{ live: boolean; restart: boolean; refresh?: boolean; reason?: string }> {
+    const afterBundles = readBundleStack(activeProfileDir).community
+    const afterDisabled = readMarketState(activeProfileDir).disabled
+    const commonBefore = beforeBundles.filter(name => afterBundles.includes(name))
+    const commonAfter = afterBundles.filter(name => beforeBundles.includes(name))
+    const orderChanged = commonBefore.length !== commonAfter.length
+      || commonBefore.some((name, index) => name !== commonAfter[index])
+    let restart = orderChanged && !liveNames().has(PROFILE_HMR_ENTRY)
+    let refresh = false
+    const failures: string[] = []
+    const names = new Set([...beforeBundles, ...afterBundles])
+    for (const name of names) {
+      const wasOn = beforeBundles.includes(name) && !beforeDisabled.has(name)
+      const nowOn = afterBundles.includes(name) && !afterDisabled.has(name)
+      if (wasOn === nowOn) continue
+      if (packageHasClientPart(activeProfileDir, name)) refresh = true
+      // Use the same two-layer switch as the Plugins page so a preset change
+      // updates both the live loader and cordis.patch.yml, not only state.json.
+      const result = await switchPluginLayers(name, nowOn)
+      if (!result.ok || !result.bundleSwitch.ok || result.patchWrite?.ok === false) {
+        failures.push(`${name}: ${result.reason ?? result.bundleSwitch.reason ?? result.patchWrite?.reason ?? 'live switch failed'}`)
+        // Do not leave a failed enable marked as active for the next boot.
+        disabled.add(name)
+        writeMarketState(activeProfileDir, { disabled, groups, groupOrder })
+      }
+      if (result.isCarrier || result.replayPending === true) restart = true
+      if (result.reason?.includes('重启') || result.reason?.toLowerCase().includes('restart')) restart = true
+    }
+    return {
+      live: !restart && failures.length === 0,
+      restart: restart || failures.length > 0,
+      ...(refresh ? { refresh: true } : {}),
+      ...(failures.length === 0 ? {} : { reason: failures.join('; ') }),
+    }
+  }
+
   async function disableLivePlugin(name: string, carrier: boolean): Promise<void> {
     // The carrier and what it replaces must switch in one composition.
     if (!carrier && !await hotUnmount(name)) await themes.setEntryDisabled(name, true)
@@ -5832,10 +5878,15 @@ export function mountMarketRoutes(
               }
               case 'apply': {
                 pendingRollbacks.clear()
+                const beforeBundles = readBundleStack(activeProfileDir).community
+                const beforeDisabled = new Set(readMarketState(activeProfileDir).disabled)
                 const applied = applyPreset(activeProfileDir, name, maxSnapshots, config.dshInstallDir)
                 if (applied.ok) {
                   invalidateUpdates()
                   refreshMarketState()
+                  const runtime = await reconcilePresetRuntime(beforeBundles, beforeDisabled)
+                  sendJson(response, 200, { ...applied, ...runtime })
+                  return
                 }
                 sendJson(response, applied.ok ? 200 : 422, applied)
                 return

@@ -105,6 +105,13 @@ describe('savePreset', () => {
     expect(listPresets(dir)).toEqual([])
   })
 
+  it('accepts a Desktop preset without the fixed host bundle', () => {
+    const dir = pdir('desktop-profile')
+    writeProfile(dir, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'alpha'])
+
+    expect(savePreset(dir, 'desktop combo', ['alpha'], [])).toMatchObject({ ok: true })
+  })
+
   it('persists the preset to .dsh-market/presets.json with a sanitized disabled list', () => {
     const dir = pdir()
     writeProfile(dir, ['alpha', 'beta'])
@@ -206,6 +213,101 @@ describe('applyPreset', () => {
 
     const state = JSON.parse(readFileSync(join(dir, '.dsh-market', 'state.json'), 'utf8')) as { disabled: string[] }
     expect(state.disabled).toEqual(['new-disabled'])
+  })
+
+  it('restores an installed bundle that Desktop removed when it was toggled off', () => {
+    const dir = pdir('desktop-profile')
+    writeProfile(dir, ['alpha', 'beta'])
+    const manifestPath = join(dir, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    manifest.dsh.profile.bundles = ['alpha']
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+    writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+    writeState(dir, ['beta'])
+    writePresetFile(dir, [{ name: 'desktop combo', bundleOrder: ['beta', 'alpha'], disabled: [], createdAt: 1 }])
+
+    const result = applyPreset(dir, 'desktop combo')
+    expect(result.ok).toBe(true)
+
+    const applied = JSON.parse(readFileSync(manifestPath, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    expect(applied.dsh.profile.bundles).toEqual(['beta', 'alpha'])
+    const state = JSON.parse(readFileSync(join(dir, '.dsh-market', 'state.json'), 'utf8')) as { disabled: string[] }
+    expect(state.disabled).toEqual([])
+
+    // The returned snapshot is the pre-repair state, so rollback still
+    // restores the manifest as it was before Desktop's toggle was repaired.
+    const snapshot = JSON.parse(readFileSync(join(dir, '.dsh-market', 'snapshots', `${result.snapshot}.json`), 'utf8')) as {
+      files: Array<{ path: string; json?: { dsh?: { profile?: { bundles?: string[] } } } }>
+    }
+    expect(snapshot.files.find(file => file.path === 'package.json')?.json?.dsh?.profile?.bundles).toEqual(['alpha'])
+  })
+
+  it('previews the same Desktop toggle recovery without writing the profile', () => {
+    const dir = pdir('desktop-profile')
+    writeProfile(dir, ['alpha', 'beta'])
+    const manifestPath = join(dir, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    manifest.dsh.profile.bundles = ['alpha']
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+    writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+    writeState(dir, ['beta'])
+    writePresetFile(dir, [{ name: 'desktop combo', bundleOrder: ['beta', 'alpha'], disabled: [], createdAt: 1 }])
+
+    const result = previewPreset(dir, 'desktop combo')
+    expect(result.ok).toBe(true)
+    expect(result.changes?.reordered).toEqual(['alpha', 'beta'])
+    expect(result.changes?.enabled).toEqual(['beta'])
+    expect(existsSync(join(dir, '.dsh-market', 'snapshots'))).toBe(false)
+    const unchanged = JSON.parse(readFileSync(manifestPath, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    expect(unchanged.dsh.profile.bundles).toEqual(['alpha'])
+  })
+
+  it('removes an installed bundle that the target preset explicitly keeps disabled', () => {
+    const dir = pdir('desktop-profile')
+    writeProfile(dir, ['alpha', 'beta'])
+    writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+    writeState(dir, [])
+    writePresetFile(dir, [{ name: 'alpha-only', bundleOrder: ['alpha'], disabled: ['beta'], createdAt: 1 }])
+
+    const result = applyPreset(dir, 'alpha-only')
+    expect(result.ok).toBe(true)
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    expect(manifest.dsh.profile.bundles).toEqual(['alpha'])
+    const state = JSON.parse(readFileSync(join(dir, '.dsh-market', 'state.json'), 'utf8')) as { disabled: string[] }
+    expect(state.disabled).toEqual(['beta'])
+  })
+
+  it('still rejects a preset bundle that is no longer installed', () => {
+    const dir = pdir()
+    writeProfile(dir, ['alpha'])
+    writeState(dir, ['beta'])
+    writePresetFile(dir, [{ name: 'removed', bundleOrder: ['beta'], disabled: [], createdAt: 1 }])
+
+    const result = applyPreset(dir, 'removed')
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('preset is out of date')
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+    expect(manifest.dsh.profile.bundles).toEqual(['alpha'])
+  })
+
+  it('switches between two saved presets consecutively', () => {
+    const dir = pdir()
+    writeProfile(dir, ['alpha', 'beta'])
+    writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+    writeState(dir, [])
+    writePresetFile(dir, [
+      { name: 'alpha-only', bundleOrder: ['alpha', 'beta'], disabled: ['beta'], createdAt: 2 },
+      { name: 'beta-only', bundleOrder: ['alpha', 'beta'], disabled: ['alpha'], createdAt: 1 },
+    ])
+
+    expect(applyPreset(dir, 'alpha-only').ok).toBe(true)
+    expect(JSON.parse(readFileSync(join(dir, '.dsh-market', 'state.json'), 'utf8')).disabled).toEqual(['beta'])
+    expect(applyPreset(dir, 'beta-only').ok).toBe(true)
+    expect(JSON.parse(readFileSync(join(dir, '.dsh-market', 'state.json'), 'utf8')).disabled).toEqual(['alpha'])
   })
 
   it('refuses to apply when the full pre-write composition cannot be captured', () => {
