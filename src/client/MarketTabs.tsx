@@ -95,7 +95,7 @@ export function nextRecentPageStop(row: HTMLElement, direction: 1 | -1, wrap = f
   return 0
 }
 
-export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement | null>; t: (key: 'recentPrev' | 'recentNext') => string }) {
+export function RecentArrows({ rowRef, t, itemCount }: { rowRef: RefObject<HTMLDivElement | null>; t: (key: 'recentPrev' | 'recentNext') => string; itemCount?: number }) {
   const [edges, setEdges] = useState({ left: false, right: false })
   const arrowsRef = useRef<HTMLSpanElement | null>(null)
   useEffect(() => {
@@ -112,7 +112,7 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     observer?.observe(row)
     return () => { row.removeEventListener('scroll', measure); observer?.disconnect() }
-  }, [rowRef])
+  }, [rowRef, itemCount])
   // Turns the page by itself every RECENT_AUTOPLAY_MS so every new plugin (and
   // the sponsored one up front) gets seen; at the end it goes back to the
   // start. Pauses while the pointer or focus is in the strip or on the arrows,
@@ -716,7 +716,7 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                           {t('recentlyAdded')}
                         </button>
                       </h3>
-                      {!recentCollapsed && <RecentArrows rowRef={recentRowRef} t={t} />}
+                      {!recentCollapsed && <RecentArrows rowRef={recentRowRef} t={t} itemCount={recentPlugins.length} />}
                       <Button variant="ghost" size="sm" className={css.recentHide} onClick={hideRecent}>{t('recentHide')}</Button>
                     </div>
                     {/* #940: clipped in place, never unmounted. */}

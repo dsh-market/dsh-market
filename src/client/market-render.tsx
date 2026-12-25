@@ -43,6 +43,7 @@ import {
 import { CardShot, OwnerAvatar, ThemeCover } from './MarketImages.tsx'
 import { PinnedNote, SourceTag } from './SourceParts.tsx'
 import { orgPolicy } from './org-policy.ts'
+import { useSponsorsStore } from './sponsors-store.ts'
 import { sponsorOfPlugin, trackSponsoredCarouselClick } from './sponsored-plugins.ts'
 import { GithubRepoMark } from './MarketLogo.tsx'
 import { CardDesc } from './MarketLayout.tsx'
@@ -591,11 +592,12 @@ export function useMarketRender(c: MarketRenderIn) {
     </a>
   )
 
+  const appliedStrip = useSponsorsStore().applied.strip
   const recentTile = (p: RegistryPlugin) => {
     const desc = (p.description && (p.description[lang] || p.description.en)) || ''
     const record = recordForUrl(records, p.url)
     const blocked = record !== null && (record.state === 'input' || record.state === 'failed')
-    const sponsor = sponsorOfPlugin(p)
+    const sponsor = sponsorOfPlugin(p, appliedStrip.list)
     const trackCarousel = sponsor === undefined ? undefined : () => { trackSponsoredCarouselClick(p) }
     const openDetail = () => {
       trackCarousel?.()

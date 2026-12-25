@@ -98,6 +98,7 @@ import {
 } from './http.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { asHmr, claimInstance, reloadSelf, selfReloadReply, type SelfReloadOutcome } from './self-reload.ts'
+import { resolveLocalSponsors, toWireSponsors } from './sponsors.ts'
 import { readTelemetryState, sendOpened, setTelemetryEnabled, startHeartbeat, type HeartbeatOptions } from './telemetry.ts'
 import { clearWebdavSecret, readWebdavSecret, webdavSecretFor, writeWebdavSecret } from './webdav-secret.ts'
 import {
@@ -5068,9 +5069,14 @@ export function mountMarketRoutes(
             const pageText = query.get('page')
             const sendCatalog = (registry: DiscoveryCatalog, paging?: { snapshot: string; page: number; pages: number }) => {
               const policy = clientPolicy()
+              const includeSponsors = paging === undefined || paging.page === 0
+              const sponsors = includeSponsors
+                ? toWireSponsors(resolveLocalSponsors({ version: marketVersion() }))
+                : undefined
               sendJson(response, 200, {
                 registry, hostVersion: dshHostInfo()?.version ?? null,
                 ...(Object.keys(policy).length > 0 ? { policy } : {}),
+                ...(sponsors !== undefined ? { sponsors } : {}),
                 ...paging,
               })
             }

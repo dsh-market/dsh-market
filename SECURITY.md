@@ -69,6 +69,19 @@ browser, and never carries a path, a plugin list, a hostname or a username.
   set `DSH_MARKET_TELEMETRY=0` or `DO_NOT_TRACK=1` in the environment. It is
   also never sent when `CI` is set or under test runs.
 
+## Sponsored carousel click pings
+
+When you click a sponsored plugin card in the **Recently added** strip
+(its title/description, **Install**, or GitHub icon), the browser sends a
+background `GET` request (`credentials: 'omit'`, `referrerPolicy: 'no-referrer'`,
+`mode: 'no-cors'`) to that sponsor's own carousel tracking URL
+(`trackSponsoredCarouselClick`). It is triggered only by an explicit click on a
+sponsored tile — never on page load, hover, or scroll — and carries no
+credentials, cookies, or personal identifiers. Because the request goes directly
+from the browser to the sponsor's endpoint, the sponsor will see the request's
+source IP address. When an organization sets `sponsors: false` in `policy.json`,
+sponsored tiles and click pings are both disabled.
+
 ## AI search, `/find-plugin` and AI recommendations
 
 These call the model **you** configured in DSH, through DSH's own model
