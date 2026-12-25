@@ -6,7 +6,7 @@
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from './body-progress.ts'
 import { logEvent } from './log.ts'
 import { configuredProxy, describeFetchError, marketFetch } from './net.ts'
-import { catalogFromPackage } from './catalog-npm.ts'
+import { CatalogTooLargeError, catalogFromPackage } from './catalog-npm.ts'
 import {
   discardServed, forgetServedAll, readServed, scheduleServedWrite, type ServedRecord,
 } from './catalog-served-cache.ts'
@@ -614,6 +614,9 @@ async function fetchCatalog(region: Region, ownSources: number, catalogSources: 
           source: sourceKey(source),
           reason: describeFetchError(error),
         })
+        // The retry is for a lossy path. An archive that unpacks past the
+        // limit would only be downloaded again to fail the same way (#1500).
+        if (error instanceof CatalogTooLargeError) break
       }
     }
     // Every source here is a fallback for the one before it, so this failure

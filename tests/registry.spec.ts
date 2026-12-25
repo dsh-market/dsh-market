@@ -25,6 +25,7 @@ import {
   setServedForgetFailForTests, setServedWritesFailForTests,
 } from '../src/catalog-served-cache.ts'
 import { CHINA_NPM_REGISTRY } from '../src/regions.ts'
+import { setCatalogUnpackLimitForTests } from '../src/catalog-npm.ts'
 
 /**
  * undici stands in for the real outbound path. Every `marketFetch` goes
@@ -307,6 +308,39 @@ describe('loadRegistry download regions', () => {
     expect(registry.plugins).toHaveLength(1)
     // Two attempts at each mirror, then the origin.
     expect(stub).toHaveBeenCalledTimes(5)
+  })
+
+  it('downloads an over-limit catalog package once per mirror, not once per attempt (#1500)', async () => {
+    // Too large is not transient: the same version is the same archive on
+    // the retry. Each mirror was downloaded twice before the JSON answered.
+    setCatalogUnpackLimitForTests(64 * 1024)
+    try {
+      const oversized = gzipSync(Buffer.concat([
+        tarEntry('package/plugins.json', Buffer.from(JSON.stringify(CATALOG), 'utf8')),
+        tarEntry('package/padding.bin', Buffer.alloc(128 * 1024)),
+        Buffer.alloc(1024),
+      ]))
+      const stub = vi.fn((input: unknown) => {
+        const url = String(input)
+        if (url.endsWith('/latest')) {
+          const tarball = url.replace(/\/latest$/u, '/-/dsh-plugin-catalog-2026.1225.1.tgz')
+          return Promise.resolve(new Response(JSON.stringify({ version: '2026.1225.1', dist: { tarball } })))
+        }
+        if (url.endsWith('.tgz')) return Promise.resolve(new Response(oversized))
+        if (url.includes('awesome-dsh-plugin.com')) return Promise.resolve(ok(CATALOG))
+        return Promise.reject(new Error(`unexpected request: ${url}`))
+      })
+      vi.stubGlobal('fetch', stub)
+      const registry = await loadRegistry('china')
+      expect(registry.plugins).toHaveLength(1)
+      const archives = stub.mock.calls.map(call => String(call[0])).filter(url => url.endsWith('.tgz'))
+      expect(archives).toEqual([
+        `${CHINA_NPM_REGISTRY}/dsh-plugin-catalog/-/dsh-plugin-catalog-2026.1225.1.tgz`,
+        'https://registry.npmmirror.com/dsh-plugin-catalog/-/dsh-plugin-catalog-2026.1225.1.tgz',
+      ])
+    } finally {
+      setCatalogUnpackLimitForTests(null)
+    }
   })
 
   it('reports every attempt it made when the whole list fails', async () => {

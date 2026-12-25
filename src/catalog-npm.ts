@@ -19,7 +19,7 @@
  * its own host in that field.
  */
 
-import { fetchBodyWhileProgressing } from './body-progress.ts'
+import { fetchBodyWhileProgressing, MAX_BODY_BYTES } from './body-progress.ts'
 import { marketFetch } from './net.ts'
 import { registryFor } from './npmrc.ts'
 import { absoluteTarballUrl, fileFromTarball, fileFromTarballAsync, tarFileReaderAsync } from './tarball.ts'
@@ -28,6 +28,37 @@ export { absoluteTarballUrl, fileFromTarball, fileFromTarballAsync, tarFileReade
 
 /** Long enough for a multi-megabyte tarball on a slow link, short enough to fall back. */
 const TIMEOUT_MS = 20_000
+
+/**
+ * The most the catalog package may unpack to (#1500).
+ *
+ * The general tarball cap is 32 MiB, sized for plugin artifacts. The
+ * published catalog's tar was 170 KiB short of it in December 2026 and grows
+ * every day, and one byte past it failed every mirror on every attempt.
+ * The JSON source reads the same `plugins.json` up to `MAX_BODY_BYTES`, so
+ * the package copy gets that ceiling too: still a bound on what a gzip bomb
+ * can inflate, just sized for this file.
+ */
+let catalogUnpackLimit = MAX_BODY_BYTES
+
+/** Test hook: a smaller unpack limit, so a test need not inflate 256 MB. `null` restores the default. */
+export function setCatalogUnpackLimitForTests(bytes: number | null): void {
+  catalogUnpackLimit = bytes ?? MAX_BODY_BYTES
+}
+
+/**
+ * The catalog package unpacked past its limit.
+ *
+ * A type of its own because retrying cannot help: the same version is the
+ * same archive on every attempt, so the caller moves on to the next source
+ * instead of downloading it again (#1500).
+ */
+export class CatalogTooLargeError extends Error {
+  constructor(pkg: string, version: string, limit: number, cause: unknown) {
+    super(`${pkg}@${version} unpacks to more than ${String(limit)} bytes`, { cause })
+    this.name = 'CatalogTooLargeError'
+  }
+}
 
 /** What a registry says about a package's newest release. */
 interface Packument {
@@ -80,9 +111,18 @@ export async function catalogFromPackage(
   // the ceiling while bytes were still arriving, and the catalog fell through
   // to a source that took longer still. TIMEOUT_MS still bounds the wait for
   // the response to start, the one thing a fixed timer is good at.
-  const bytes = await fileFromTarballAsync(Buffer.from(
+  const archive = Buffer.from(
     await fetchBodyWhileProgressing(marketFetch, absoluteTarballUrl(tarball, registry), `${pkg} tarball`),
-  ), file)
+  )
+  let bytes: Buffer | null
+  try {
+    bytes = await fileFromTarballAsync(archive, file, catalogUnpackLimit)
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new CatalogTooLargeError(pkg, version, catalogUnpackLimit, error)
+    }
+    throw error
+  }
   if (bytes === null) throw new Error(`${pkg}@${version} carries no ${file}`)
   return { version, data: JSON.parse(bytes.toString('utf8')) as unknown }
 }

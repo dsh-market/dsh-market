@@ -14,7 +14,9 @@
 
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { catalogFromPackage, fileFromTarball, fileFromTarballAsync } from '../src/catalog-npm.ts'
+import {
+  CatalogTooLargeError, catalogFromPackage, fileFromTarball, fileFromTarballAsync, setCatalogUnpackLimitForTests,
+} from '../src/catalog-npm.ts'
 
 const CATALOG = { updated: '2026-08-22', count: 1, categories: {}, plugins: [{ name: 'p' }] }
 
@@ -223,6 +225,41 @@ describe('catalogFromPackage', () => {
   it('throws when the metadata names no tarball at all', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ version: '1.0.0' }), { status: 200 })))
     await expect(catalogFromPackage(REGISTRY, 'awesome-dsh-plugin')).rejects.toThrow(/no version or tarball/)
+  })
+
+  /** A catalog tarball carrying `padding` extra bytes in a second entry, as a growing catalog would. */
+  function serveCatalogWithPadding(padding: number): void {
+    const gz = gzipSync(Buffer.concat([
+      tarEntry('package/plugins.json', Buffer.from(JSON.stringify(CATALOG), 'utf8')),
+      tarEntry('package/padding.bin', Buffer.alloc(padding)),
+      Buffer.alloc(1024),
+    ]))
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      if (String(input).endsWith('/latest')) {
+        return new Response(JSON.stringify({ version: '2026.12.25', dist: { tarball: `${REGISTRY}/x/-/x.tgz` } }))
+      }
+      return new Response(gz)
+    }))
+  }
+
+  it('reads a catalog whose tar is past the 32 MiB general tarball cap (#1500)', async () => {
+    // The published catalog's tar was 170 KiB under 32 MiB, and one block
+    // past it failed every mirror with ERR_BUFFER_TOO_LARGE.
+    serveCatalogWithPadding(32 * 1024 * 1024)
+    await expect(catalogFromPackage(REGISTRY, 'awesome-dsh-plugin'))
+      .resolves.toEqual({ version: '2026.12.25', data: CATALOG })
+  })
+
+  it('names an archive past the catalog limit, so the caller can tell it from a network failure (#1500)', async () => {
+    setCatalogUnpackLimitForTests(64 * 1024)
+    try {
+      serveCatalogWithPadding(128 * 1024)
+      const failure = catalogFromPackage(REGISTRY, 'awesome-dsh-plugin')
+      await expect(failure).rejects.toBeInstanceOf(CatalogTooLargeError)
+      await expect(failure).rejects.toThrow('awesome-dsh-plugin@2026.12.25 unpacks to more than 65536 bytes')
+    } finally {
+      setCatalogUnpackLimitForTests(null)
+    }
   })
 
   /**
