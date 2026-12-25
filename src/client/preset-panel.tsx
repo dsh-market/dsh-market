@@ -140,7 +140,13 @@ export function PresetPanel(props: PresetPanelProps) {
     postJson(api('/dsh-market/presets'), { action: 'apply', name: presetName })
       .then(({ status, body }) => {
         if (status >= 200 && status < 300 && body?.ok === true) {
-          setMsg(t('presetApplied'))
+          const runtime = body as { restart?: unknown }
+          const liveMessage = runtime.restart === true
+            ? 'presetAppliedRestart'
+            : (runtime as { refresh?: unknown }).refresh === true
+              ? 'presetAppliedRefresh'
+              : 'presetApplied'
+          setMsg(t(liveMessage))
           onRefresh()
         } else {
           setError(errorText(status, body, t('presetFail')))
@@ -205,6 +211,24 @@ export function PresetPanel(props: PresetPanelProps) {
   return (
     <div className={css.orderPanel}>
       <p className={css.panelNote}>{t('presetHint')}</p>
+
+      <div className={css.confirmRow}>
+        <Input
+          className={css.inlineInput}
+          placeholder={t('presetName')}
+          value={name}
+          onChange={event => setName(event.target.value)}
+          disabled={busy !== null}
+        />
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={busy !== null}
+          onClick={save}
+        >
+          {busy === 'save' ? t('presetSaving') : t('presetSave')}
+        </Button>
+      </div>
 
       {error !== null && <div className={css.err}>{error}</div>}
 

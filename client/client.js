@@ -1236,7 +1236,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetSaving: "保存中…",
 			presetSaved: "组合已保存",
 			presetApply: "应用",
-			presetApplied: "已应用，重启后生效",
+			presetApplied: "组合已实时应用",
+			presetAppliedRefresh: "组合已实时应用，刷新页面后更新界面",
+			presetAppliedRestart: "组合已保存，重启后生效",
 			presetDelete: "删除",
 			presetDeleted: "组合已删除",
 			presetEmpty: "还没有保存过组合",
@@ -2337,7 +2339,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetSaving: "Saving…",
 			presetSaved: "Preset saved",
 			presetApply: "Apply",
-			presetApplied: "Applied — restart to take effect",
+			presetApplied: "Preset applied live",
+			presetAppliedRefresh: "Preset applied live — refresh the page to update the interface",
+			presetAppliedRestart: "Preset saved — restart to take effect",
 			presetDelete: "Delete",
 			presetDeleted: "Preset deleted",
 			presetEmpty: "No presets saved yet",
@@ -3436,7 +3440,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetSaving: "保存中…",
 			presetSaved: "組み合わせを保存しました",
 			presetApply: "適用",
-			presetApplied: "適用しました。再起動後に有効になります",
+			presetApplied: "組み合わせをリアルタイムで適用しました",
+			presetAppliedRefresh: "組み合わせをリアルタイムで適用しました。画面を更新すると表示が変わります",
+			presetAppliedRestart: "組み合わせを保存しました。再起動後に有効になります",
 			presetDelete: "削除",
 			presetDeleted: "組み合わせを削除しました",
 			presetEmpty: "保存した組み合わせはまだありません",
@@ -4535,7 +4541,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetSaving: "Сохранение…",
 			presetSaved: "Набор сохранён",
 			presetApply: "Применить",
-			presetApplied: "Применено; вступит в силу после перезапуска",
+			presetApplied: "Набор применён в реальном времени",
+			presetAppliedRefresh: "Набор применён в реальном времени; обновите страницу, чтобы обновить интерфейс",
+			presetAppliedRestart: "Набор сохранён; вступит в силу после перезапуска",
 			presetDelete: "Удалить",
 			presetDeleted: "Набор удалён",
 			presetEmpty: "Сохранённых наборов пока нет",
@@ -7878,7 +7886,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			(0, react.useEffect)(() => {
 				if (open && !loaded.current) load();
 			}, [open, load]);
-			(0, react.useCallback)(() => {
+			const save = (0, react.useCallback)(() => {
 				const presetName = name.trim();
 				if (presetName === "") {
 					setError(t("presetNameEmpty"));
@@ -7917,7 +7925,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					name: presetName
 				}).then(({ status, body }) => {
 					if (status >= 200 && status < 300 && body?.ok === true) {
-						setMsg(t("presetApplied"));
+						const runtime = body;
+						const liveMessage = runtime.restart === true ? "presetAppliedRestart" : runtime.refresh === true ? "presetAppliedRefresh" : "presetApplied";
+						setMsg(t(liveMessage));
 						onRefresh();
 					} else setError(errorText(status, body, t("presetFail")));
 				}).catch(() => setError(t("presetFail") + "network")).finally(() => setBusy(null));
@@ -7986,6 +7996,22 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						className: Market_module_css_default.panelNote,
 						children: t("presetHint")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: Market_module_css_default.confirmRow,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+							className: Market_module_css_default.inlineInput,
+							placeholder: t("presetName"),
+							value: name,
+							onChange: (event) => setName(event.target.value),
+							disabled: busy !== null
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							variant: "primary",
+							size: "sm",
+							disabled: busy !== null,
+							onClick: save,
+							children: busy === "save" ? t("presetSaving") : t("presetSave")
+						})]
 					}),
 					error !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: Market_module_css_default.err,
