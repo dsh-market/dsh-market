@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import yaml from 'js-yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadSponsorsConfig, readmeBlock, sponsorStripHtml } from '../scripts/sponsors.mjs'
 import { checkSponsorsDiff, fetchSignedSponsorsFromNpm, runRolloutCommand } from '../scripts/sponsors-rollout.mjs'
@@ -329,6 +330,38 @@ describe('scripts/sponsors-rollout.mjs operations CLI (Spec §5.5)', () => {
     expect(releaseYml).toContain('gh workflow run build-site.yml')
     expect(releaseYml).toContain('sponsors-expiry-watch')
     expect(releaseYml).toContain('sponsors-release-abort')
+
+    // Structural YAML assertions locking down abort main-only checkout/push, key isolation, and client version sync.
+    const wf = yaml.load(releaseYml) as {
+      jobs: Record<string, {
+        if?: string
+        permissions?: Record<string, string>
+        steps: Array<{ uses?: string; with?: { ref?: string }; run?: string }>
+      }>
+    }
+    const { abort, sign, publish } = wf.jobs
+    const checkoutRef = (job: typeof abort) => job.steps.find(step => step.uses?.startsWith('actions/checkout'))?.with?.ref
+    const jobRun = (job: typeof abort) => job.steps.map(step => step.run ?? '').join('\n')
+
+    expect(abort.if).toContain("github.ref == 'refs/heads/main'")
+    expect(abort.if).toContain("inputs.action == 'abort'")
+    expect(checkoutRef(abort)).toBe('main')
+    expect(jobRun(abort)).toMatch(/git push origin main\s*$/m)
+    expect(jobRun(abort)).not.toMatch(/--force|HEAD:/)
+    expect(jobRun(abort)).toMatch(/sponsors-rollout\.mjs abort[\s\S]*sponsors\.mjs[\s\S]*build:client/)
+    for (const f of ['sponsors.json', 'src/sponsors-builtin.generated.ts', 'src/client/sponsors.generated.ts', 'client/client.js']) {
+      expect(jobRun(abort)).toContain(f)
+    }
+
+    expect(checkoutRef(sign)).toBe('${{ needs.abort.outputs.sha || github.sha }}')
+    expect(sign.if).toContain("needs.abort.result == 'success'")
+    expect(sign.permissions).toEqual({ contents: 'read' })
+    expect(checkoutRef(publish)).toBe('${{ github.sha }}')
+    expect(JSON.stringify(publish)).not.toContain('SPONSORS_SIGNING_PRIVATE_KEY')
+
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+    const clientJs = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8')
+    expect(clientJs).toContain("const CLIENT_VERSION = \"" + pkg.version + "\"")
 
     const ciYml = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     expect(ciYml).toContain('sponsors-guard:')
