@@ -33,24 +33,7 @@ import { JSON_SCHEMA, Type, load } from 'js-yaml'
 import { desktopApplicationRoots, findDshInstallDir } from './dsh-install.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { hostNodeModulesRoot } from './install.ts'
-import { INBOX_BUNDLES, readBundleRules, suggestOrder, validateOrder } from './order.ts'
-
-// Electron's app.asar packages can be loadable by the host while invisible to
-// filesystem probes made from a profile plugin. This is a property of the
-// LAYOUT, not of any particular package: inside an archive every probe
-// answers "absent" for every name, so the fallback keys on the layout, on
-// whether the name is DeepSeek's (`@deepseek-ai/` — only they publish the
-// host), and on nothing else.
-//
-// It used to be two fixed name lists — `dsh-experimental-agent-team-profile`
-// as a bundle, `dsh-mcp-client` as a loader — and every name a Desktop build
-// shipped that was not on them reproduced the same false "will fail to boot"
-// (#676: two reporters, `dsh-experimental-agent-team-profile` AND
-// `dsh-experimental-agent-team-web-profile`). A list of which bundles a host
-// ships cannot be maintained from inside a market that cannot see the host.
-function isPackagedDesktopInstall(dshInstallDir: string | null): boolean {
-  return dshInstallDir !== null && /[/\\]app\.asar[/\\]/iu.test(dshInstallDir)
-}
+import { isHostProvidedBundle, isPackagedDesktopInstall, readBundleRules, suggestOrder, validateOrder } from './order.ts'
 
 export { findDshInstallDir } from './dsh-install.ts'
 
@@ -1124,8 +1107,7 @@ export function buildBundleLayers(
 ): { bundles: BundleLayer[]; layers: LayerInput[] } {
   const bundles: BundleLayer[] = bundleNames.map((name) => {
     const officialScope = name.startsWith('@deepseek-ai/')
-    const hostProvided = INBOX_BUNDLES.has(name)
-      || (isPackagedDesktopInstall(dshInstallDir) && officialScope)
+    const hostProvided = isHostProvidedBundle(name, dshInstallDir)
     // The real loader gives the DSH installation first refusal for in-box
     // bundles. Desktop keeps that installation private from plugins, so a
     // DIRECT profile-local copy with the same official name is only a stale
@@ -1747,7 +1729,7 @@ export function analyzeProfile(profileDirectory: string, options: CheckOptions =
   // CURRENT stack is worth a warning but not a boot failure. Conflicts are
   // exposed both at the report top level and per bundle (order.conflicts) so
   // the ordering panel can render them next to the bundle rows.
-  const orderConflicts = validateOrder(bundleNames, readBundleRules(profileDirectory))
+  const orderConflicts = validateOrder(bundleNames, readBundleRules(profileDirectory, dshInstall))
   for (const conflict of orderConflicts) {
     warnings.push(`${conflict.name}: ${conflict.reason}`)
   }
@@ -1760,7 +1742,7 @@ export function analyzeProfile(profileDirectory: string, options: CheckOptions =
   // with rules the suggestion keeps unconstrained bundles in their current
   // relative order (issue #125 review — never silently rewrites a hand-picked
   // order into an arbitrary canonical one).
-  const suggestedOrder = suggestOrder(bundleNames, readBundleRules(profileDirectory))
+  const suggestedOrder = suggestOrder(bundleNames, readBundleRules(profileDirectory, dshInstall), dshInstall)
   if (suggestedOrder === null) {
     // No declared rules — nothing to suggest and nothing to warn about.
   } else if (!suggestedOrder.ok) {

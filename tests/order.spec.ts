@@ -386,3 +386,68 @@ describe('suggestOrder (#98 opt: LOOT-style auto-fix)', () => {
     // Rules naming bundles outside the current stack are not active either.
     expect(suggestOrder(['a', 'b'], [{ name: 'ghost', after: ['x'], before: [] }])).toBeNull()
   })
+
+describe('packaged Desktop host-provided bundles (#1493)', () => {
+  const desktopInstall = '/opt/DSH Desktop/resources/app.asar/dsh'
+
+  it('treats every @deepseek-ai/* bundle as fixed on a packaged Desktop profile', () => {
+    const dir = pdir('desktop-profile')
+    writeProfile(dir, {
+      name: 'desktop-profile',
+      dsh: {
+        profile: {
+          bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'],
+        },
+      },
+    })
+
+    // Same boundary the check report draws: host-provided bundles are not
+    // reorderable community bundles.
+    expect(readBundleStack(dir, desktopInstall).community).toEqual(['alpha', 'beta'])
+    // A CLI/headless install has no Desktop scope: only the in-box list is fixed.
+    expect(readBundleStack(dir, 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@deepseek-ai\\dsh').community)
+      .toEqual(['@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'])
+  })
+
+  it('merges and applies a community order without moving the Desktop host component', () => {
+    const dir = pdir('desktop-apply')
+    writeProfile(dir, {
+      name: 'desktop-profile',
+      dsh: {
+        profile: {
+          bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'],
+        },
+      },
+    })
+
+    const merged = mergeOrder(
+      ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'],
+      ['beta', 'alpha'],
+      desktopInstall,
+    )
+    expect(merged).toEqual({
+      ok: true,
+      bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'beta', 'alpha'],
+    })
+
+    const applied = applyBundleOrder(dir, ['beta', 'alpha'], desktopInstall)
+    expect(applied.ok).toBe(true)
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dsh: { profile: { bundles: string[] } }
+    }
+    expect(manifest.dsh.profile.bundles)
+      .toEqual(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'beta', 'alpha'])
+
+    // The host component is still not accepted inside a community order.
+    const rejected = mergeOrder(['alpha', 'beta', '@deepseek-ai/dsh-desktop-host'], [
+      '@deepseek-ai/dsh-desktop-host', 'alpha', 'beta',
+    ], desktopInstall)
+    expect(rejected.ok).toBe(false)
+  })
+
+  it('suggestOrder excludes the Desktop host bundles from the candidate order', () => {
+    const rules = [{ name: 'alpha', after: ['beta'], before: [] }]
+    const result = suggestOrder(['@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'], rules, desktopInstall)
+    expect(result).toEqual({ ok: true, order: ['beta', 'alpha'] })
+  })
+})

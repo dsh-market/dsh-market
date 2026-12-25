@@ -526,6 +526,30 @@ describe('Diagnostics panels (jsdom, #98 phase 2/3)', () => {
     await waitFor(() => expect(screen.getByText(t('aiFixCopied'))).toBeTruthy())
     expect(writeText).toHaveBeenCalledTimes(1)
   })
+
+  it('preset panel renders a name input and save button, and POSTs the draft order (#1493)', async () => {
+    const { gets, posts } = await renderLoaded()
+    fireEvent.click(screen.getByText(t('presetSection')))
+    const section = sectionOf(t('presetSection'))
+    await waitFor(() => expect(gets('/dsh-market/presets').length).toBe(1))
+
+    const input = within(section).getByPlaceholderText(t('presetName'))
+    // Saving without a name is refused locally — no request leaves the page.
+    fireEvent.click(within(section).getByRole('button', { name: t('presetSave') }))
+    expect(within(section).getByText(t('presetNameEmpty'))).toBeTruthy()
+    expect(posts('/dsh-market/presets').length).toBe(0)
+
+    fireEvent.change(input, { target: { value: 'work' } })
+    fireEvent.click(within(section).getByRole('button', { name: t('presetSave') }))
+    await waitFor(() => expect(posts('/dsh-market/presets').length).toBe(1))
+    expect(JSON.parse(String(posts('/dsh-market/presets')[0]?.[1]?.body))).toEqual({
+      action: 'save',
+      name: 'work',
+      bundleOrder: ['alpha', 'beta'],
+      disabled: [],
+    })
+    await waitFor(() => expect(within(section).getByText(t('presetSaved'))).toBeTruthy())
+  })
 })
 
 /**
