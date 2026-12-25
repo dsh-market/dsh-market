@@ -1002,16 +1002,26 @@ export function resolveLocalSponsors(options: LocalSponsorsOptions = {}): Effect
 
   // Respect compile-time kill switch, offline/private-only catalog, policy.mirrors.catalog, DSHM_REGISTRY_URL, and 24h fault breaker.
   const offlineOrPrivate = options.offlineOrPrivateOnly ?? !catalogConfig().publicEnabled
-  const canUseRemoteCache = (options.remoteEnabled ?? REMOTE_SPONSORS_ENABLED)
+  const remoteAllowed = (options.remoteEnabled ?? REMOTE_SPONSORS_ENABLED)
     && policy.publicCatalog !== false
     && !hasPolicyCatalogMirror(policy)
     && !offlineOrPrivate
     && (env.DSHM_REGISTRY_URL ?? '').trim() === ''
-    && now >= readSponsorsBreaker(options.home).faultPauseUntil
+  const faultPaused = now < readSponsorsBreaker(options.home).faultPauseUntil
 
   let activePayload: VerifiedSponsorsPayload | null = null
-  if (canUseRemoteCache) {
+  if (remoteAllowed) {
     const cached = loadVerifiedSponsorsCache({ home: options.home, keyring: options.keyring })
+    if (faultPaused) {
+      // Preserve cached revision when falling back to built-in during a 24h
+      // fault pause (matching applyPercent=0), so already-open tabs at
+      // rev >= 2 accept the built-in fallback on /dsh-market/sponsors and
+      // on panel reopen without requiring a full page reload.
+      const fallbackRevision = cached !== null && cached.payload.revision >= BUILTIN_SPONSORS_REVISION
+        ? cached.payload.revision
+        : undefined
+      return builtinEffective(fallbackRevision)
+    }
     if (cached !== null && cached.payload.revision >= BUILTIN_SPONSORS_REVISION) {
       activePayload = cached.payload
     }
@@ -1077,7 +1087,7 @@ export function getSponsorsDiagnosticsStatus(options: LocalSponsorsOptions = {})
 
   const effective = resolveLocalSponsors(options)
   const cached = loadVerifiedSponsorsCache({ home: options.home, keyring: options.keyring })
-  const usingCached = cached !== null && effective !== null && effective.revision === cached.payload.revision && envOverride !== 'file' && envOverride !== 'off'
+  const usingCached = cached !== null && effective !== null && effective.variant !== 'builtin' && effective.revision === cached.payload.revision && envOverride !== 'file' && envOverride !== 'off'
 
   return {
     versionNumber: effective?.revision ?? BUILTIN_SPONSORS_REVISION,

@@ -9,6 +9,7 @@ import {
   BUILTIN_SPONSORS_REVISION,
 } from '../src/sponsors-builtin.generated.ts'
 import {
+  builtinEffective,
   getSponsorsDiagnosticsStatus,
   readSponsorsBreaker,
   recordSponsorClientFault,
@@ -18,6 +19,7 @@ import {
   setSponsorsCacheRootForTests,
   SPONSORS_FAILURE_PAUSE_MS,
   SPONSORS_FAULT_PAUSE_MS,
+  waitForSponsorsUpdate,
 } from '../src/sponsors.ts'
 import { SPONSORS_SCHEMA_ID, SPONSORS_SIG_PREFIX } from '../src/sponsors-verify.ts'
 
@@ -212,8 +214,10 @@ describe('sponsors local circuit breakers and /dsh-market/sponsors/fault (Spec Â
       const elapsed = performance.now() - t0
       expect(reg.status).toBe(200)
       expect(elapsed).toBeLessThan(1000)
-      const regJson = JSON.parse(reg.body) as { sponsors?: { revision: number } }
-      expect(regJson.sponsors?.revision).toBe(BUILTIN_SPONSORS_REVISION)
+      const regJson = JSON.parse(reg.body) as { sponsors?: { revision: number; hash: string } }
+      // Preserves cached revision (55) while serving built-in list so open tabs accept fallback without F5.
+      expect(regJson.sponsors?.revision).toBe(55)
+      expect(regJson.sponsors?.hash).toBe(builtinEffective(55).hash)
 
       // /dsh-market/check includes plain-language-ready sponsorsStatus without internal rollout secrets.
       const check = await callRoute('/dsh-market/check', 'GET')
@@ -221,6 +225,7 @@ describe('sponsors local circuit breakers and /dsh-market/sponsors/fault (Spec Â
       const checkJson = JSON.parse(check.body) as { sponsorsStatus?: Record<string, unknown> }
       expect(checkJson.sponsorsStatus).toBeDefined()
       expect(checkJson.sponsorsStatus?.pauseReason).toBe('fault')
+      expect(checkJson.sponsorsStatus?.updatedAt).toBeNull()
       expect(checkJson.sponsorsStatus?.disabledByPolicy).toBe(false)
       expect('seed' in checkJson.sponsorsStatus!).toBe(false)
       expect('bucket' in checkJson.sponsorsStatus!).toBe(false)
@@ -295,5 +300,75 @@ describe('sponsors local circuit breakers and /dsh-market/sponsors/fault (Spec Â
       chmodSync(cacheRoot, 0o755)
       chmodSync(cacheDir, 0o755)
     }
+  })
+
+  it('A1+A5: fault fallback preserves cached revision for open tabs and never misreports cached updatedAt on rev 5 or rev 1', async () => {
+    const k1 = makeKeypair()
+    const keyring = { k1: k1.pubPem }
+    const baseNow = Date.parse('2026-12-25T10:00:00Z')
+
+    // Case 1: cached rev 5 -> fault -> open tab at rev 5 gets builtin@rev5 on /sponsors, diagnostics updatedAt is null.
+    const home5 = makeTemp('dshm-a1-rev5-')
+    const raw5 = Buffer.from(JSON.stringify(makePayload(5)), 'utf8')
+    const sig5 = signBytes(raw5, k1.privateKey, 'k1')
+    const refreshed5 = await refreshRemoteSponsors({
+      home: home5,
+      now: () => baseNow,
+      env: { DSH_MARKET_SPONSORS_URL: 'https://mock.test/sponsors-market.json' },
+      keyring,
+      fetch: vi.fn(async (url: string) => new Response(url.endsWith('.sig') ? sig5 : raw5, { status: 200 })) as never,
+      policy: {},
+      offlineOrPrivateOnly: false,
+    })
+    expect(refreshed5).toEqual({ status: 'updated', source: 'origin', revision: 5 })
+    const before5 = resolveLocalSponsors({ home: home5, now: baseNow, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })!
+    expect(before5.variant).toBe('stable')
+    expect(before5.revision).toBe(5)
+    expect(getSponsorsDiagnosticsStatus({ home: home5, now: baseNow, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false }).updatedAt).not.toBeNull()
+
+    recordSponsorClientFault({ home: home5, now: () => baseNow + 1000 })
+    const after5 = resolveLocalSponsors({ home: home5, now: baseNow + 2000, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })!
+    expect(after5.variant).toBe('builtin')
+    expect(after5.revision).toBe(5)
+    expect(after5.hash).toBe(builtinEffective(5).hash)
+
+    const late5 = await waitForSponsorsUpdate({
+      home: home5,
+      now: () => baseNow + 2000,
+      version: '1.89.0',
+      after: 5,
+      have: before5.hash,
+      env: {},
+      keyring,
+      policy: {},
+      offlineOrPrivateOnly: false,
+    })
+    expect(late5).not.toBeNull()
+    expect(late5?.revision).toBe(5)
+    expect(late5?.hash).toBe(builtinEffective(5).hash)
+
+    const diag5 = getSponsorsDiagnosticsStatus({ home: home5, now: baseNow + 2000, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })
+    expect(diag5.pauseReason).toBe('fault')
+    expect(diag5.updatedAt).toBeNull()
+
+    // Case 2: cached rev 1 (matching BUILTIN_SPONSORS_REVISION) -> fault -> diagnostics updatedAt MUST be null.
+    resetSponsorsRuntimeForTests()
+    const home1 = makeTemp('dshm-a5-rev1-')
+    const raw1 = Buffer.from(JSON.stringify(makePayload(BUILTIN_SPONSORS_REVISION)), 'utf8')
+    const sig1 = signBytes(raw1, k1.privateKey, 'k1')
+    const refreshed1 = await refreshRemoteSponsors({
+      home: home1,
+      now: () => baseNow,
+      env: { DSH_MARKET_SPONSORS_URL: 'https://mock.test/sponsors-market.json' },
+      keyring,
+      fetch: vi.fn(async (url: string) => new Response(url.endsWith('.sig') ? sig1 : raw1, { status: 200 })) as never,
+      policy: {},
+      offlineOrPrivateOnly: false,
+    })
+    expect(refreshed1).toEqual({ status: 'updated', source: 'origin', revision: BUILTIN_SPONSORS_REVISION })
+    recordSponsorClientFault({ home: home1, now: () => baseNow + 1000 })
+    const diag1 = getSponsorsDiagnosticsStatus({ home: home1, now: baseNow + 2000, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })
+    expect(diag1.pauseReason).toBe('fault')
+    expect(diag1.updatedAt).toBeNull()
   })
 })
