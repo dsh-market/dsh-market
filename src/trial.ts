@@ -71,10 +71,11 @@ export function trialValidate(
 ): TrialResult {
   const errors: TrialIssue[] = []
   const warnings: TrialIssue[] = []
-  const current = readBundleStack(profileDir)
+  const dshInstall = options.dshInstallDir !== undefined ? options.dshInstallDir : findDshInstallDir()
+  const current = readBundleStack(profileDir, dshInstall)
   // Same merge the apply path uses (order.ts mergeOrder): the trial replays
   // EXACTLY the stack a successful apply would write.
-  const merged = mergeOrder(current.bundles, newCommunityOrder)
+  const merged = mergeOrder(current.bundles, newCommunityOrder, dshInstall)
   if (!merged.ok) {
     return {
       ok: false, errors: [{ layer: '(order)', message: merged.error }], warnings,
@@ -93,7 +94,6 @@ export function trialValidate(
     }
     specs = manifest.dependencies ?? {}
   } catch { /* specs stay empty — sources read as '(not a direct dependency)' */ }
-  const dshInstall = options.dshInstallDir !== undefined ? options.dshInstallDir : findDshInstallDir()
 
   // Same user/home patch layers as the boot (and the check report) — shared
   // by BOTH compositions.

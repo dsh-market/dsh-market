@@ -5723,10 +5723,10 @@ export function mountMarketRoutes(
               // Before/after rules (issue #98 phase 2): the merged stack must
               // satisfy every rule the bundles declare. Enforced BEFORE the
               // trial/write so a rule-breaking order is refused outright.
-              const stack = readBundleStack(activeProfileDir)
-              const merged = mergeOrder(stack.bundles, order)
+              const stack = readBundleStack(activeProfileDir, config.dshInstallDir)
+              const merged = mergeOrder(stack.bundles, order, config.dshInstallDir)
               if (merged.ok) {
-                const conflicts = validateOrder(merged.bundles, readBundleRules(activeProfileDir))
+                const conflicts = validateOrder(merged.bundles, readBundleRules(activeProfileDir, config.dshInstallDir))
                 if (conflicts.length > 0) {
                   logEvent('warn', 'bundle-order', `rejected by before/after rules: ${conflicts.map(c => c.reason).join('; ')}`)
                   sendJson(response, 422, {
@@ -5758,7 +5758,7 @@ export function mountMarketRoutes(
               }
               const snapshot = captured.snapshot
               pendingRollbacks.clear()
-              const applied = applyBundleOrder(activeProfileDir, order)
+              const applied = applyBundleOrder(activeProfileDir, order, config.dshInstallDir)
               if (!applied.ok) {
                 sendJson(response, 400, { error: applied.error })
                 return
@@ -5826,7 +5826,7 @@ export function mountMarketRoutes(
           await withMutationLock(response, 'write', async () => {
             switch (body.action) {
               case 'save': {
-                const saved = savePreset(activeProfileDir, name, body.bundleOrder, body.disabled)
+                const saved = savePreset(activeProfileDir, name, body.bundleOrder, body.disabled, config.dshInstallDir)
                 sendJson(response, saved.ok ? 200 : 400, saved)
                 return
               }
@@ -7394,7 +7394,7 @@ export function mountMarketRoutes(
               }
             }
 
-            const stack = readBundleStack(activeProfileDir)
+            const stack = readBundleStack(activeProfileDir, config.dshInstallDir)
             const trial = trialValidate(activeProfileDir, stack.community, hostAnchorOption)
             if (!trial.ok) {
               await failWithRollback(`迁移后的 profile 无法通过启动校验（${trial.errors[0]?.message ?? 'unknown'}）。 / The migrated profile failed boot validation (${trial.errors[0]?.message ?? 'unknown'}).`)
@@ -8862,7 +8862,7 @@ export function mountMarketRoutes(
             // cannot boot until the next start.
             let trialError: string | null = null
             if (ok) {
-              const stack = readBundleStack(activeProfileDir)
+              const stack = readBundleStack(activeProfileDir, config.dshInstallDir)
               const trial = trialValidate(activeProfileDir, stack.community, hostAnchorOption)
               if (!trial.ok) {
                 ok = false

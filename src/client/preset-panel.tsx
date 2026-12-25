@@ -69,7 +69,7 @@ export function PresetPanel(props: PresetPanelProps) {
   const [name, setName] = useState('')
   /** Preset name awaiting the second confirm click, or null. */
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
-  /** Hidden <input type="file"> for the import action. */
+  /** Guards the one-shot lazy load; retries on the next expand if it failed. */
   const loaded = useRef(false)
 
   const load = useCallback(() => {
@@ -205,6 +205,19 @@ export function PresetPanel(props: PresetPanelProps) {
   return (
     <div className={css.orderPanel}>
       <p className={css.panelNote}>{t('presetHint')}</p>
+
+      <div className={css.presetSaveRow}>
+        <Input
+          className={css.inlineInput}
+          placeholder={t('presetName')}
+          value={name}
+          onChange={e => setName(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') save() }}
+        />
+        <Button variant="primary" size="sm" disabled={busy !== null} onClick={save}>
+          {busy === 'save' ? t('presetSaving') : t('presetSave')}
+        </Button>
+      </div>
 
       {error !== null && <div className={css.err}>{error}</div>}
 

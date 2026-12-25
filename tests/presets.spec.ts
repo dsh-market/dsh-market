@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dump } from 'js-yaml'
+import { analyzeProfile } from '../src/check.ts'
 import { applyPreset, deletePreset, listPresets, previewPreset, savePreset } from '../src/presets.ts'
 
 let tmp: string
@@ -346,4 +347,56 @@ describe('preset quota (#98)', () => {
     expect(listPresets(dir)).toHaveLength(50)
   })
 
+})
+
+describe('packaged Desktop host bundles (#1493)', () => {
+  /** A minimal packaged-Desktop install anchor inside this test's tmpdir. */
+  function desktopInstall(): string {
+    const install = join(tmp, 'resources', 'app.asar', 'dsh')
+    mkdirSync(install, { recursive: true })
+    writeFileSync(join(install, 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh',
+      version: '0.3.0-rc.4',
+    }))
+    return install
+  }
+
+  it('saves the community order that /dsh-market/check reports on a Desktop profile', () => {
+    const dir = pdir()
+    const install = desktopInstall()
+    writeProfile(dir, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'])
+    writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+
+    // The UI posts exactly the community list from the check report.
+    const report = analyzeProfile(dir, { dshInstallDir: install, homeDir: join(tmp, 'empty-home') })
+    const community = report.bundles
+      .filter(bundle => bundle.kind === 'community')
+      .map(bundle => bundle.name)
+    expect(community).toEqual(['alpha', 'beta'])
+
+    expect(savePreset(dir, 'desktop combo', community, [], install)).toEqual({ ok: true })
+    expect(listPresets(dir)[0]?.bundleOrder).toEqual(['alpha', 'beta'])
+  })
+
+  it('previews and applies a preset without requiring the host component in bundleOrder', () => {
+    const dir = pdir()
+    const install = desktopInstall()
+    writeProfile(dir, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'alpha', 'beta'])
+    writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+    writePresetFile(dir, [{ name: 'swap', bundleOrder: ['beta', 'alpha'], disabled: [], createdAt: 1 }])
+
+    const preview = previewPreset(dir, 'swap', install)
+    expect(preview.ok).toBe(true)
+    expect(preview.changes?.reordered).toEqual(['alpha', 'beta'])
+
+    const applied = applyPreset(dir, 'swap', undefined, install)
+    expect(applied.ok).toBe(true)
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dsh: { profile: { bundles: string[] } }
+    }
+    expect(manifest.dsh.profile.bundles)
+      .toEqual(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'beta', 'alpha'])
+  })
 })
