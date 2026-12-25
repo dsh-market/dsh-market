@@ -3,7 +3,14 @@ import { isExactReleaseVersion } from '../release-candidates.ts'
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from '../body-progress.ts'
 import { noteSources } from './source-status.ts'
 import { setOrgPolicy } from './org-policy.ts'
-import { markSponsorsReady, receiveSponsors, resetSponsorsStore, type WireSponsorsPayload } from './sponsors-store.ts'
+import {
+  fetchLateSponsorsUpdate,
+  markSponsorsReady,
+  noteSponsorsChecked,
+  receiveSponsors,
+  resetSponsorsStore,
+  type WireSponsorsPayload,
+} from './sponsors-store.ts'
 
 const BATCH_SIZE = 64
 // The route accepts up to 32 KiB. Versions and revisions repeat their keys.
@@ -290,8 +297,15 @@ export class DiscoveryScan {
         if (first === 'expired') throw new Error('the catalog changed while loading')
         // Apply restrictions before publishing the first cards.
         setOrgPolicy(first.policy)
-        if (first.sponsors !== undefined) receiveSponsors(first.sponsors, { initial: true })
-        else markSponsorsReady()
+        if (first.sponsors !== undefined) {
+          receiveSponsors(first.sponsors, { initial: true })
+          noteSponsorsChecked()
+          if (first.sponsors.pending === true) {
+            void fetchLateSponsorsUpdate({ force: true })
+          }
+        } else {
+          markSponsorsReady()
+        }
         const key = completedPageKey(first)
         if (completed !== undefined && epoch === this.catalogEpoch && completed.catalog === this.catalog
           && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {

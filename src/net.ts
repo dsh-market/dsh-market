@@ -204,6 +204,64 @@ function isLoopbackProxy(proxy: string | null): boolean {
   }
 }
 
+export class ResponseBodyTooLargeError extends Error {
+  readonly maxBytes: number
+  constructor(label: string, maxBytes: number) {
+    super(`${label} exceeds ${String(maxBytes)} bytes`)
+    this.name = 'ResponseBodyTooLargeError'
+    this.maxBytes = maxBytes
+  }
+}
+
+/**
+ * Read a fetch `Response` body incrementally while enforcing a hard byte cap.
+ * Rejects immediately on an oversized `Content-Length` header or as soon as
+ * streamed chunks cross `maxBytes` — cancelling the underlying stream rather
+ * than buffering an unbounded body in memory first.
+ */
+export async function readResponseBytesLimited(
+  response: Response,
+  maxBytes: number,
+  label = 'response body',
+): Promise<Buffer> {
+  const contentLengthRaw = response.headers?.get?.('content-length')
+  if (contentLengthRaw !== null && contentLengthRaw !== undefined && /^\d+$/u.test(contentLengthRaw.trim())) {
+    const declared = Number(contentLengthRaw.trim())
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {})
+      throw new ResponseBodyTooLargeError(label, maxBytes)
+    }
+  }
+
+  if (response.body === null || response.body === undefined || typeof response.body.getReader !== 'function') {
+    const buf = Buffer.from(await response.arrayBuffer())
+    if (buf.byteLength > maxBytes) {
+      throw new ResponseBodyTooLargeError(label, maxBytes)
+    }
+    return buf
+  }
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value === undefined || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new ResponseBodyTooLargeError(label, maxBytes)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    try { reader.releaseLock() } catch { /* ignore */ }
+  }
+  return Buffer.concat(chunks, total)
+}
+
 /**
  * A failed request as text, including the transport code Node hides in
  * `error.cause`.

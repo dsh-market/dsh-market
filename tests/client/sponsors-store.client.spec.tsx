@@ -1,20 +1,32 @@
 // @vitest-environment jsdom
 import { useEffect } from 'react'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SponsorErrorBoundary, SponsorMark } from '../../src/client/MarketCardParts.tsx'
+import {
+  computeSwapWidthLock,
+  SPONSOR_FADE_IN_MS,
+  SPONSOR_FADE_OUT_MS,
+  SponsorErrorBoundary,
+  SponsorMark,
+} from '../../src/client/MarketCardParts.tsx'
+import { MarketSection, resetHostCompatibilityCache } from '../../src/client/MarketSection.tsx'
+import { RecentStrip } from '../../src/client/MarketTabs.tsx'
+import { en } from '../../src/client/locales.ts'
 import type { RegistryPlugin, Translate } from '../../src/client/market-data.ts'
 import { setOrgPolicy } from '../../src/client/org-policy.ts'
 import {
   applySponsorSlot,
   armSponsorsApplyOnNextOpen,
   disarmSponsorsApplyOnNextOpen,
+  fetchLateSponsorsUpdate,
   getSponsorsState,
   isSponsorActive,
   markSponsorsReady,
+  noteSponsorsChecked,
   receiveSponsors,
   resetSponsorsStore,
   sponsorEndsAt,
+  SPONSORS_RECHECK_CLIENT_MS,
   useSponsorsStore,
 } from '../../src/client/sponsors-store.ts'
 import { trackSponsoredCarouselClick, withSponsoredFirst } from '../../src/client/sponsored-plugins.ts'
@@ -52,8 +64,16 @@ afterEach(() => {
   resetSponsorsStore()
   setOrgPolicy(undefined)
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+/** Simulate browser completing load of newly inserted probe `<img>` elements (jsdom has no image decoder). */
+function settleProbeImages(container: HTMLElement): void {
+  for (const img of container.querySelectorAll('[data-sponsor-measure="true"] img')) {
+    fireEvent.load(img)
+  }
+}
 
 describe('sponsors-store reactive state machine (Spec §7.3, §12)', () => {
   it('does not notify subscribers or re-render when revision advances with the same hash', () => {
@@ -388,5 +408,511 @@ describe('sponsors-store reactive state machine (Spec §7.3, §12)', () => {
     expect(fourth.container.innerHTML).toContain('delta')
     expect(getSponsorsState().pending).toEqual({ bar: true, strip: true })
     fourth.unmount()
+  })
+
+  it('hot-swaps top-right SponsorMark at safe moment (delays on hover/focus/press, pre-checks width, blocks misclicks during fade, respects reduced-motion, never swaps strip)', () => {
+    vi.useFakeTimers()
+
+    // Width lock helper prevents horizontal jitter and clamps to available slot width.
+    expect(computeSwapWidthLock(180, 220, 400)).toEqual({ lockedWidth: 220, overflows: false })
+    expect(computeSwapWidthLock(180, 450, 320)).toEqual({ lockedWidth: 320, overflows: true })
+    expect(computeSwapWidthLock(0, 0, 320)).toEqual({ lockedWidth: null, overflows: false })
+
+    receiveSponsors({
+      revision: 60,
+      hash: 'bar-old-hash-0060',
+      list: [wireSponsor('alpha')],
+      pinned: [],
+    }, { initial: true })
+
+    const { container } = render(<SponsorMark lang="en" t={t} waitForCatalog />)
+    const wrap = container.querySelector('[data-sponsor-swap]') as HTMLElement
+    expect(wrap).toBeTruthy()
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(container.innerHTML).toContain('alpha')
+
+    // User hovers over sponsor bar before rev 61 arrives -> must NOT start swapping while hovered!
+    fireEvent.mouseEnter(wrap)
+    act(() => {
+      receiveSponsors({
+        revision: 61,
+        hash: 'bar-new-hash-0061',
+        list: [wireSponsor('beta')],
+        pinned: [],
+      })
+    })
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(container.innerHTML).toContain('alpha')
+    // Measurement probe renders inertly while pending.
+    expect(container.querySelector('[data-sponsor-measure="true"]')).toBeTruthy()
+
+    // Leaving hover triggers smooth fade-out once probe image finishes loading -> click-through blocked -> swap -> fade-in -> idle!
+    fireEvent.mouseLeave(wrap)
+    settleProbeImages(container)
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-out')
+    expect(wrap.getAttribute('aria-busy')).toBe('true')
+    // Click during fading-out must be cancelled (click-through guard).
+    const anchor = container.querySelector('a')!
+    const clickEvt = new MouseEvent('click', { bubbles: true, cancelable: true })
+    anchor.dispatchEvent(clickEvt)
+    expect(clickEvt.defaultPrevented).toBe(true)
+
+    act(() => { vi.advanceTimersByTime(SPONSOR_FADE_OUT_MS) })
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-in')
+    expect(container.innerHTML).toContain('beta')
+    // CRITICAL (Phase 3 cancelled): `strip` MUST NOT hot-swap mid-session!
+    expect(getSponsorsState().applied.bar.hash).toBe('bar-new-hash-0061')
+    expect(getSponsorsState().applied.strip.hash).toBe('bar-old-hash-0060')
+    expect(getSponsorsState().pending).toEqual({ bar: false, strip: true })
+
+    act(() => { vi.advanceTimersByTime(SPONSOR_FADE_IN_MS) })
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(wrap.getAttribute('aria-busy')).toBeNull()
+
+    // Focus/press also defer swap until released; under reduced-motion swaps immediately on safe moment.
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    try {
+      fireEvent.pointerDown(wrap)
+      act(() => {
+        receiveSponsors({
+          revision: 62,
+          hash: 'bar-rm-hash-0062',
+          list: [wireSponsor('gamma')],
+          pinned: [],
+        })
+      })
+      expect(getSponsorsState().applied.bar.hash).toBe('bar-new-hash-0061')
+      fireEvent.pointerUp(window)
+      settleProbeImages(container)
+      expect(getSponsorsState().applied.bar.hash).toBe('bar-rm-hash-0062')
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('fetches GET /dsh-market/sponsors?after=&have= silently on pending:true or >=30m throttle, ignoring 204/errors without retries', async () => {
+    receiveSponsors({
+      revision: 70,
+      hash: 'late-init-0070',
+      list: [wireSponsor('alpha')],
+      pinned: [],
+    }, { initial: true })
+    const t0 = Date.parse('2026-12-25T10:00:00Z')
+    noteSponsorsChecked(t0)
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('have=late-init-0070')) {
+        return new Response(JSON.stringify({
+          revision: 71,
+          hash: 'late-new-0071',
+          list: [wireSponsor('beta')],
+          pinned: [],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(null, { status: 204 })
+    })
+
+    // Within 30 minutes without force -> skipped (0 network calls).
+    expect(await fetchLateSponsorsUpdate({ now: t0 + 10 * 60_000, fetchImpl: fetchMock as never })).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // With force (pending: true) -> fires once, ingests into latest without swapping strip.
+    expect(await fetchLateSponsorsUpdate({ force: true, now: t0 + 1000, fetchImpl: fetchMock as never })).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/dsh-market/sponsors?after=70&have=late-init-0070')
+    expect(getSponsorsState().latest.revision).toBe(71)
+    expect(getSponsorsState().applied.strip.hash).toBe('late-init-0070')
+
+    // After >= 30 minutes -> calls again, 204 returns false cleanly.
+    expect(await fetchLateSponsorsUpdate({ now: t0 + SPONSORS_RECHECK_CLIENT_MS + 2000, fetchImpl: fetchMock as never })).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Failure is silent with 0 retries, AND stamps lastCheckedAt so tab switches
+    // within 30 minutes do not repeatedly hit the failing endpoint.
+    const errTime = t0 + 2 * SPONSORS_RECHECK_CLIENT_MS
+    const errFetch = vi.fn(async () => { throw new Error('offline') })
+    expect(await fetchLateSponsorsUpdate({ force: true, now: errTime, fetchImpl: errFetch as never })).toBe(false)
+    expect(errFetch).toHaveBeenCalledTimes(1)
+    expect(await fetchLateSponsorsUpdate({ now: errTime + 5 * 60_000, fetchImpl: errFetch as never })).toBe(false)
+    expect(errFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts mid-session hot-swap when target width overflows available slot (including reduced-motion), and swaps once it fits', () => {
+    vi.useFakeTimers()
+    receiveSponsors({
+      revision: 75,
+      hash: 'ov-old-0075',
+      list: [wireSponsor('narrow')],
+      pinned: [],
+    }, { initial: true })
+
+    let probeWidth = 360
+    const rectOf = (width: number): DOMRect => ({
+      width, height: 24, top: 0, left: 0, right: width, bottom: 24, x: 0, y: 0, toJSON: () => ({}),
+    })
+
+    const { container } = render(
+      <div data-testid="slot">
+        <SponsorMark lang="en" t={t} waitForCatalog />
+      </div>,
+    )
+    const slot = container.querySelector('[data-testid="slot"]') as HTMLElement
+    const wrap = container.querySelector('[data-sponsor-swap]') as HTMLElement
+    vi.spyOn(slot, 'getBoundingClientRect').mockImplementation(() => rectOf(240))
+    vi.spyOn(wrap, 'getBoundingClientRect').mockImplementation(() => rectOf(180))
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === slot) return rectOf(240)
+      if (this === wrap) return rectOf(180)
+      if (this.getAttribute('data-sponsor-measure') === 'true') return rectOf(probeWidth)
+      return origGetRect.call(this)
+    })
+
+    // 1) Target width 360 > available 240 -> refuses hot-swap, stays idle & pending!
+    act(() => {
+      receiveSponsors({
+        revision: 76,
+        hash: 'ov-wide-0076',
+        list: [wireSponsor('too-wide-1'), wireSponsor('too-wide-2')],
+        pinned: [],
+      })
+    })
+    settleProbeImages(container)
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(getSponsorsState().applied.bar.hash).toBe('ov-old-0075')
+    expect(getSponsorsState().pending.bar).toBe(true)
+
+    // Reduced motion MUST also honor the overflow guard!
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    try {
+      act(() => {
+        receiveSponsors({
+          revision: 77,
+          hash: 'ov-wide-0077',
+          list: [wireSponsor('still-too-wide')],
+          pinned: [],
+        })
+      })
+      settleProbeImages(container)
+      expect(getSponsorsState().applied.bar.hash).toBe('ov-old-0075')
+      expect(getSponsorsState().pending.bar).toBe(true)
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+
+    // 2) Now target width 210 <= available 240 -> swaps cleanly!
+    probeWidth = 210
+    act(() => {
+      receiveSponsors({
+        revision: 78,
+        hash: 'ov-fits-0078',
+        list: [wireSponsor('fits-cleanly')],
+        pinned: [],
+      })
+    })
+    settleProbeImages(container)
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-out')
+    act(() => { vi.advanceTimersByTime(SPONSOR_FADE_OUT_MS + SPONSOR_FADE_IN_MS) })
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(getSponsorsState().applied.bar.hash).toBe('ov-fits-0078')
+  })
+
+  it('cancels fade-out commit and preserves pending if keyboard focus arrives during the 140ms fade-out', () => {
+    vi.useFakeTimers()
+    receiveSponsors({
+      revision: 85,
+      hash: 'midfade-old-0085',
+      list: [wireSponsor('before')],
+      pinned: [],
+    }, { initial: true })
+
+    const { container } = render(<SponsorMark lang="en" t={t} waitForCatalog />)
+    const wrap = container.querySelector('[data-sponsor-swap]') as HTMLElement
+
+    act(() => {
+      receiveSponsors({
+        revision: 86,
+        hash: 'midfade-new-0086',
+        list: [wireSponsor('after')],
+        pinned: [],
+      })
+    })
+    settleProbeImages(container)
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-out')
+
+    // User tabs into the sponsor bar mid-fade-out!
+    act(() => { vi.advanceTimersByTime(50) })
+    fireEvent.focus(wrap)
+    act(() => { vi.advanceTimersByTime(SPONSOR_FADE_OUT_MS) })
+
+    // Swap was cancelled; old sponsor remains visible and pending is preserved.
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(getSponsorsState().applied.bar.hash).toBe('midfade-old-0085')
+    expect(getSponsorsState().pending.bar).toBe(true)
+
+    // Once focus leaves, swap proceeds cleanly.
+    fireEvent.blur(wrap)
+    settleProbeImages(container)
+    expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-out')
+    act(() => { vi.advanceTimersByTime(SPONSOR_FADE_OUT_MS + SPONSOR_FADE_IN_MS) })
+    expect(getSponsorsState().applied.bar.hash).toBe('midfade-new-0086')
+  })
+
+  it('waits for new probe <img> logos to load/error before measuring width (accounting for slot horizontal padding)', () => {
+    vi.useFakeTimers()
+    receiveSponsors({
+      revision: 90,
+      hash: 'imgwait-old-0090',
+      list: [wireSponsor('initial')],
+      pinned: [],
+    }, { initial: true })
+
+    // Simulate newly inserted probe <img> elements starting with `complete = false`
+    // (before decode/load, width is 100; after load, width grows to final value).
+    let imagesLoaded = false
+    let probeWidth = 100
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+      configurable: true,
+      get() {
+        if ((this as HTMLElement).closest('[data-sponsor-measure="true"]') !== null) {
+          return imagesLoaded
+        }
+        return true
+      },
+    })
+
+    const rectOf = (width: number): DOMRect => ({
+      width, height: 24, top: 0, left: 0, right: width, bottom: 24, x: 0, y: 0, toJSON: () => ({}),
+    })
+
+    const { container } = render(
+      <div data-testid="slot-pad" style={{ paddingLeft: '10px', paddingRight: '10px' }}>
+        <SponsorMark lang="en" t={t} waitForCatalog />
+      </div>,
+    )
+    const slot = container.querySelector('[data-testid="slot-pad"]') as HTMLElement
+    const wrap = container.querySelector('[data-sponsor-swap]') as HTMLElement
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      // Slot outer width is 260, minus 10px + 10px horizontal padding = 240 available width.
+      if (this === slot) return rectOf(260)
+      if (this === wrap) return rectOf(160)
+      if (this.getAttribute('data-sponsor-measure') === 'true') return rectOf(probeWidth)
+      return origGetRect.call(this)
+    })
+
+    try {
+      // Case 1: probe starts at width 100 (<= 240) with complete=false; after `load` it expands to 360 (> 240).
+      // Must WAIT for `load` and then refuse to swap (keeps pending)!
+      act(() => {
+        receiveSponsors({
+          revision: 91,
+          hash: 'imgwait-wide-0091',
+          list: [wireSponsor('wide-after-load')],
+          pinned: [],
+        })
+      })
+      // Still waiting for image load — has NOT prematurely measured 100 and started fading!
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+      expect(getSponsorsState().applied.bar.hash).toBe('imgwait-old-0090')
+
+      const probeImg1 = container.querySelector('[data-sponsor-measure="true"] img') as HTMLImageElement
+      expect(probeImg1).toBeTruthy()
+      probeWidth = 360
+      imagesLoaded = true
+      fireEvent.load(probeImg1)
+
+      // Measured AFTER load -> 360 > 240 (260 - 20 padding) -> refuses swap, keeps pending!
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+      expect(getSponsorsState().applied.bar.hash).toBe('imgwait-old-0090')
+      expect(getSponsorsState().pending.bar).toBe(true)
+
+      // Case 2: padding-aware check — outer box is 260, inner available is 240; probe width 250 > 240 still refuses!
+      imagesLoaded = false
+      probeWidth = 100
+      act(() => {
+        receiveSponsors({
+          revision: 92,
+          hash: 'imgwait-pad-0092',
+          list: [wireSponsor('padding-overflow')],
+          pinned: [],
+        })
+      })
+      const probeImg2 = container.querySelector('[data-sponsor-measure="true"] img') as HTMLImageElement
+      probeWidth = 250
+      imagesLoaded = true
+      fireEvent.load(probeImg2)
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+      expect(getSponsorsState().applied.bar.hash).toBe('imgwait-old-0090')
+
+      // Case 3: probe width after `load` is 200 (<= 240) -> swaps cleanly!
+      imagesLoaded = false
+      probeWidth = 100
+      act(() => {
+        receiveSponsors({
+          revision: 93,
+          hash: 'imgwait-fits-0093',
+          list: [wireSponsor('fits-after-load')],
+          pinned: [],
+        })
+      })
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+      const probeImg3 = container.querySelector('[data-sponsor-measure="true"] img') as HTMLImageElement
+      probeWidth = 200
+      imagesLoaded = true
+      fireEvent.load(probeImg3)
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-out')
+      act(() => { vi.advanceTimersByTime(SPONSOR_FADE_OUT_MS + SPONSOR_FADE_IN_MS) })
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+      expect(getSponsorsState().applied.bar.hash).toBe('imgwait-fits-0093')
+
+      // Case 4: `error` event on probe image settles without hanging and completes swap when width fits.
+      imagesLoaded = false
+      probeWidth = 180
+      act(() => {
+        receiveSponsors({
+          revision: 94,
+          hash: 'imgwait-err-0094',
+          list: [wireSponsor('broken-img-still-settles')],
+          pinned: [],
+        })
+      })
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('idle')
+      const probeImg4 = container.querySelector('[data-sponsor-measure="true"] img') as HTMLImageElement
+      fireEvent.error(probeImg4)
+      expect(wrap.getAttribute('data-sponsor-swap')).toBe('fading-out')
+      act(() => { vi.advanceTimersByTime(SPONSOR_FADE_OUT_MS + SPONSOR_FADE_IN_MS) })
+      expect(getSponsorsState().applied.bar.hash).toBe('imgwait-err-0094')
+    } finally {
+      if (completeDesc !== undefined) {
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', completeDesc)
+      } else {
+        delete (HTMLImageElement.prototype as { complete?: unknown }).complete
+      }
+    }
+  })
+
+  it('applies pending sponsors immediately on real MarketSection close/reopen without extra fade wait', async () => {
+    resetHostCompatibilityCache()
+    let currentRev = 80
+    let currentSponsorId = 'firstopen'
+    let currentHash = 'ms-hash-0080'
+
+    const makeRegistryResponse = () => ({
+      registry: {
+        version: '1.0.0',
+        updated: '2026-12-25',
+        count: 1,
+        categories: { tools: { en: 'Tools', zh: '工具' } },
+        plugins: [{
+          name: 'demo-plugin',
+          url: 'https://github.com/o/demo-plugin',
+          category: 'tools',
+          description: { en: 'Demo', zh: '演示' },
+          install: 'demo-plugin',
+          added: '2026-12-25',
+        }],
+      },
+      hostVersion: '0.4.0',
+      sponsors: {
+        revision: currentRev,
+        hash: currentHash,
+        list: [wireSponsor(currentSponsorId)],
+        pinned: [],
+      },
+    })
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/dsh-market/registry')) {
+        return new Response(JSON.stringify(makeRegistryResponse()), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/dsh-market/installed')) {
+        return new Response(JSON.stringify({ profile: 'web', installed: {}, live: [] }), { status: 200 })
+      }
+      if (url.includes('/dsh-market/updates')) {
+        return new Response(JSON.stringify({ updates: {} }), { status: 200 })
+      }
+      if (url.includes('/dsh-market/status')) {
+        return new Response(JSON.stringify({ boot: 'b1', version: '1.88.11', hostBusy: false }), { status: 200 })
+      }
+      if (url.includes('/dsh-market/groups')) {
+        return new Response(JSON.stringify({ groups: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    }))
+
+    const localeSnap = { active: 'en' }
+    const sectionProps = {
+      t: ((key: string) => (en as Record<string, string>)[key] ?? key) as Translate,
+      locale: { subscribe: () => () => {}, getSnapshot: () => localeSnap },
+      theme: { setTheme: () => {} },
+      themeStore: { subscribe: () => () => {}, getSnapshot: () => null },
+      surface: 'settings' as const,
+    }
+
+    // Open #1 -> renders rev 80 ('firstopen').
+    const view1 = render(<MarketSection {...sectionProps} />)
+    await waitFor(() => {
+      expect(view1.container.querySelector('a[aria-label*="firstopen"]')).toBeTruthy()
+    })
+
+    // Close panel, rev 81 arrives while closed, then reopen panel -> immediately shows 'reopened' with NO fade wait!
+    view1.unmount()
+    currentRev = 81
+    currentSponsorId = 'reopened'
+    currentHash = 'ms-hash-0081'
+    act(() => {
+      receiveSponsors({
+        revision: 81,
+        hash: 'ms-hash-0081',
+        list: [wireSponsor('reopened')],
+        pinned: [],
+      })
+    })
+
+    const view2 = render(<MarketSection {...sectionProps} />)
+    // Synchronous useLayoutEffect applies both slots immediately on mount!
+    expect(view2.container.querySelector('a[aria-label*="reopened"]')).toBeTruthy()
+    expect(view2.container.querySelector('[data-sponsor-swap]')?.getAttribute('data-sponsor-swap')).toBe('idle')
+    expect(getSponsorsState().applied.strip.hash).toBe('ms-hash-0081')
+    view2.unmount()
+  })
+
+  it('isolates rendering throws inside RecentStrip via SponsorErrorBoundary, keeps Discover alive, and posts /dsh-market/sponsors/fault once', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
+    vi.stubGlobal('fetch', fetchMock)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rowRef = { current: null as HTMLDivElement | null }
+
+    const { container } = render(
+      <div>
+        <SponsorErrorBoundary>
+          <RecentStrip
+            recentCollapsed={false}
+            toggleRecentCollapsed={() => {}}
+            recentRowRef={rowRef}
+            recentPlugins={[{ id: 'bad-recent' }]}
+            recentTile={() => { throw new Error('recent sponsor tile render boom') }}
+            hideRecent={() => {}}
+            t={t as never}
+          />
+        </SponsorErrorBoundary>
+        <div data-testid="discover-catalog-alive">Main Discover grid survives</div>
+      </div>,
+    )
+
+    expect(container.querySelector('[data-testid="discover-catalog-alive"]')?.textContent).toBe('Main Discover grid survives')
+    expect(container.querySelector('#dshm-recently-added')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/dsh-market/sponsors/fault')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', credentials: 'same-origin' })
+    errSpy.mockRestore()
   })
 })

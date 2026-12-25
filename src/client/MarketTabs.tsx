@@ -4,7 +4,7 @@
 
 import { Button, Input, Menu, Pill, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import css from './Market.module.css'
 import { IconCloseOutline16 } from './icons.ts'
 import {
@@ -32,6 +32,7 @@ import type { MarketOperationsCtx } from './market-operations.ts'
 import type { MarketSectionProps } from './market-types.ts'
 import { useAiSearch } from './AiSearch.tsx'
 import { AiRecommend } from './AiRecommend.tsx'
+import { SponsorErrorBoundary } from './MarketCardParts.tsx'
 import { useDirectoryPickerAvailable } from './host-directory-picker.ts'
 
 type MarketGoneNoticeCtx = { props: MarketSectionProps }
@@ -234,6 +235,58 @@ export function RecentArrows({ rowRef, t, itemCount }: { rowRef: RefObject<HTMLD
         <IconChevronRightOutline14 size={14} />
       </button>
     </span>
+  )
+}
+
+/**
+ * Isolated child component for the "Recently added" strip so `recentTile`
+ * (including sponsor lookup/rendering) executes INSIDE `<SponsorErrorBoundary>`
+ * rather than eagerly in `DiscoverTab`'s own render.
+ */
+export function RecentStrip<T>({
+  recentCollapsed,
+  toggleRecentCollapsed,
+  recentRowRef,
+  recentPlugins,
+  recentTile,
+  hideRecent,
+  t,
+}: {
+  recentCollapsed: boolean
+  toggleRecentCollapsed: () => void
+  recentRowRef: RefObject<HTMLDivElement>
+  recentPlugins: readonly T[]
+  recentTile: (plugin: T) => ReactNode
+  hideRecent: () => void
+  t: (key: 'recentlyAdded' | 'recentHide' | 'recentPrev' | 'recentNext') => string
+}) {
+  return (
+    <section className={css.recentBlock} aria-labelledby="dshm-recently-added">
+      <div className={css.recentHead}>
+        <h3 id="dshm-recently-added" className={css.favoritesSectionHead}>
+          <button
+            type="button"
+            className={css.recentToggle}
+            aria-expanded={!recentCollapsed}
+            aria-controls="dshm-recent-grid"
+            onClick={toggleRecentCollapsed}
+          >
+            {recentCollapsed ? <IconChevronRightOutline14 size={14} /> : <IconChevronDownOutline14 size={14} />}
+            {t('recentlyAdded')}
+          </button>
+        </h3>
+        {!recentCollapsed && <RecentArrows rowRef={recentRowRef} t={t} itemCount={recentPlugins.length} />}
+        <Button variant="ghost" size="sm" className={css.recentHide} onClick={hideRecent}>{t('recentHide')}</Button>
+      </div>
+      {/* #940: clipped in place, never unmounted. */}
+      <div
+        id="dshm-recent-grid"
+        ref={recentRowRef}
+        className={recentCollapsed ? `${css.recentRow} ${css.recentCollapsed}` : css.recentRow}
+      >
+        {recentPlugins.map(plugin => recentTile(plugin))}
+      </div>
+    </section>
   )
 }
 
@@ -702,32 +755,17 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                 ? <button type="button" className={css.recentShow} onClick={showRecent}>
                     <IconChevronRightOutline14 size={14} />{t('recentShow')}
                   </button>
-                : <section className={css.recentBlock} aria-labelledby="dshm-recently-added">
-                    <div className={css.recentHead}>
-                      <h3 id="dshm-recently-added" className={css.favoritesSectionHead}>
-                        <button
-                          type="button"
-                          className={css.recentToggle}
-                          aria-expanded={!recentCollapsed}
-                          aria-controls="dshm-recent-grid"
-                          onClick={toggleRecentCollapsed}
-                        >
-                          {recentCollapsed ? <IconChevronRightOutline14 size={14} /> : <IconChevronDownOutline14 size={14} />}
-                          {t('recentlyAdded')}
-                        </button>
-                      </h3>
-                      {!recentCollapsed && <RecentArrows rowRef={recentRowRef} t={t} itemCount={recentPlugins.length} />}
-                      <Button variant="ghost" size="sm" className={css.recentHide} onClick={hideRecent}>{t('recentHide')}</Button>
-                    </div>
-                    {/* #940: clipped in place, never unmounted. */}
-                    <div
-                      id="dshm-recent-grid"
-                      ref={recentRowRef}
-                      className={recentCollapsed ? `${css.recentRow} ${css.recentCollapsed}` : css.recentRow}
-                    >
-                      {recentPlugins.map(plugin => recentTile(plugin))}
-                    </div>
-                  </section>
+                : <SponsorErrorBoundary>
+                    <RecentStrip
+                      recentCollapsed={recentCollapsed}
+                      toggleRecentCollapsed={toggleRecentCollapsed}
+                      recentRowRef={recentRowRef}
+                      recentPlugins={recentPlugins}
+                      recentTile={recentTile}
+                      hideRecent={hideRecent}
+                      t={t}
+                    />
+                  </SponsorErrorBoundary>
               )}
               {aiPlugins === null && q.trim() === '' && cat === 'all' && source === 'all'
                 && timeRange === 'all' && sortField === 'downloads' && sortDir === 'desc' && (

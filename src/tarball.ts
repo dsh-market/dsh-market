@@ -11,6 +11,11 @@ import { gunzip, gunzipSync } from 'node:zlib'
 
 const gunzipAsync = promisify(gunzip)
 
+/** Default cap for general tarballs (32 MiB). */
+export const DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES = 32 * 1024 * 1024
+/** Tight cap for the signed sponsors snapshot tarball (1 MiB; payload cap is 256 KiB). */
+export const SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES = 1024 * 1024
+
 /**
  * `dist.tarball` as an absolute URL.
  *
@@ -68,6 +73,7 @@ function extractFileFromTar(buf: Buffer, wanted: string): Buffer | null {
     // '0' and NUL both mean a regular file; anything else (directories,
     // links, pax headers) is skipped rather than mistaken for content.
     if ((type === '0' || type === '\0') && name === wanted) {
+      if (offset + size > buf.length) return null
       return buf.subarray(offset, offset + size)
     }
     offset += Math.ceil(size / BLOCK) * BLOCK
@@ -75,22 +81,62 @@ function extractFileFromTar(buf: Buffer, wanted: string): Buffer | null {
   return null
 }
 
+function gunzipBoundedSync(gz: Buffer, maxDecompressedBytes: number): Buffer {
+  try {
+    return gunzipSync(gz, { maxOutputLength: maxDecompressedBytes })
+  } catch (error) {
+    if (error instanceof RangeError || (error as { code?: unknown })?.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new Error(`tarball decompressed output exceeds ${String(maxDecompressedBytes)} bytes`)
+    }
+    throw error
+  }
+}
+
 /**
  * One file's bytes from a gzipped tar, or null when it is not in there.
  *
+ * Enforces an incremental `maxOutputLength` cap during inflation so a gzip
+ * bomb cannot amplify memory before the size check runs.
+ *
  * @param gz - the gzipped tarball.
  * @param wanted - the exact entry name, npm-style (`package/plugins.json`).
+ * @param maxDecompressedBytes - maximum decompressed bytes allowed.
  */
-export function fileFromTarball(gz: Buffer, wanted: string): Buffer | null {
-  return extractFileFromTar(gunzipSync(gz), wanted)
+export function fileFromTarball(
+  gz: Buffer,
+  wanted: string,
+  maxDecompressedBytes = DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES,
+): Buffer | null {
+  return extractFileFromTar(gunzipBoundedSync(gz, maxDecompressedBytes), wanted)
+}
+
+/**
+ * Extract multiple named files from a gzipped tar in a single bounded
+ * decompression pass.
+ */
+export function extractFilesFromTarball<const K extends string>(
+  gz: Buffer,
+  wanted: readonly K[],
+  maxDecompressedBytes = DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES,
+): Record<K, Buffer | null> {
+  const tar = gunzipBoundedSync(gz, maxDecompressedBytes)
+  const out = {} as Record<K, Buffer | null>
+  for (const name of wanted) {
+    out[name] = extractFileFromTar(tar, name)
+  }
+  return out
 }
 
 /**
  * Async variant that decompresses on libuv's worker pool so a multi-megabyte
  * catalog tarball does not stall the host Node event loop (#1338).
  */
-export async function fileFromTarballAsync(gz: Buffer, wanted: string): Promise<Buffer | null> {
-  return extractFileFromTar(await gunzipAsync(gz), wanted)
+export async function fileFromTarballAsync(
+  gz: Buffer,
+  wanted: string,
+  maxDecompressedBytes = DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES,
+): Promise<Buffer | null> {
+  return extractFileFromTar(await gunzipAsync(gz, { maxOutputLength: maxDecompressedBytes }), wanted)
 }
 
 /**
@@ -105,7 +151,10 @@ export async function fileFromTarballAsync(gz: Buffer, wanted: string): Promise<
  * @param gz - the gzipped tarball.
  * @returns a lookup: exact entry name → bytes, or null when absent.
  */
-export async function tarFileReaderAsync(gz: Buffer): Promise<(wanted: string) => Buffer | null> {
-  const tar = await gunzipAsync(gz)
+export async function tarFileReaderAsync(
+  gz: Buffer,
+  maxDecompressedBytes = DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES,
+): Promise<(wanted: string) => Buffer | null> {
+  const tar = await gunzipAsync(gz, { maxOutputLength: maxDecompressedBytes })
   return (wanted: string): Buffer | null => extractFileFromTar(tar, wanted)
 }

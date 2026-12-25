@@ -5,8 +5,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { marketFetch } from '../src/net.ts'
+import { marketFetch, readResponseBytesLimited, ResponseBodyTooLargeError } from '../src/net.ts'
 import { setNpmrcProfileDir } from '../src/npmrc.ts'
+import { fileFromTarball, SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES } from '../src/tarball.ts'
 import {
   DEFAULT_SPONSOR_PUBLIC_KEYS,
   hasRealSponsorPublicKeys,
@@ -623,5 +624,39 @@ describe('sponsors disk cache, two-channel fetch, revocation, and zero-network g
     })
     expect(r2.status).toBe('failed')
     expect(loadVerifiedSponsorsCache({ home, keyring })).toBeNull()
+  })
+
+  it('aborts oversized downloads incrementally and rejects gzip-bomb tarballs exceeding decompressed cap', async () => {
+    // 1) Oversized Content-Length rejects before reading any stream chunk.
+    let pulled = 0
+    const clStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1
+        controller.enqueue(new Uint8Array(1024))
+      },
+    })
+    const clRes = new Response(clStream, { status: 200, headers: { 'content-length': '999999' } })
+    await expect(readResponseBytesLimited(clRes, 4096, 'test-cl')).rejects.toThrow(ResponseBodyTooLargeError)
+    expect(pulled).toBe(0)
+
+    // 2) Chunked stream without Content-Length stops pulling the instant total > maxBytes.
+    let chunksPulled = 0
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1
+        controller.enqueue(new Uint8Array(1024))
+      },
+    })
+    const chunkedRes = new Response(chunkedStream, { status: 200 })
+    await expect(readResponseBytesLimited(chunkedRes, 2500, 'test-stream')).rejects.toThrow(ResponseBodyTooLargeError)
+    // Stopped at chunk 3 (3072 > 2500), never pulled unbounded chunks.
+    expect(chunksPulled).toBeLessThanOrEqual(4)
+
+    // 3) Gzip bomb: 2 MiB of zeros compresses to ~2 KiB, but bounded gunzip rejects at 1 MiB cap.
+    const bombTar = Buffer.alloc(2 * 1024 * 1024, 0)
+    const bombGz = gzipSync(bombTar)
+    expect(bombGz.byteLength).toBeLessThan(10_000)
+    expect(() => fileFromTarball(bombGz, 'package/sponsors-market.json', SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES))
+      .toThrow(/exceeds/)
   })
 })

@@ -99,12 +99,16 @@ import {
 import { resolveDshHome } from './home-paths.ts'
 import { asHmr, claimInstance, reloadSelf, selfReloadReply, type SelfReloadOutcome } from './self-reload.ts'
 import {
+  awaitSponsorsBudget,
   getSponsorsDiagnosticsStatus,
-  maybeRefreshSponsorsOnOpen,
   recordSponsorClientFault,
   resolveLocalSponsors,
+  SPONSORS_FIRST_PAINT_BUDGET_MS,
+  startOpenRefreshIfNeeded,
   startSponsorsRefresh,
   toWireSponsors,
+  waitForSponsorsUpdate,
+  type OpenRefreshHandle,
 } from './sponsors.ts'
 import { readTelemetryState, sendOpened, setTelemetryEnabled, startHeartbeat, type HeartbeatOptions } from './telemetry.ts'
 import { clearWebdavSecret, readWebdavSecret, webdavSecretFor, writeWebdavSecret } from './webdav-secret.ts'
@@ -4179,6 +4183,55 @@ export function mountMarketRoutes(
         response.end()
       },
     }),
+    // Phase 2 (§7.1-§7.2): late follow-up when page 0 returned `pending: true`
+    // or when the market becomes visible / returns to Discover after >= 30m.
+    // Shares the inflight refresh promise up to 12s; replies 200 only when
+    // `effectiveHash` differs from `have`, otherwise 204.
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/sponsors',
+      handler: async (request, response) => {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) {
+          sendJson(response, 403, { error: 'untrusted origin' })
+          return
+        }
+        const query = new URL(request.url ?? '/', 'http://localhost').searchParams
+        const afterRaw = query.get('after')
+        const after = afterRaw !== null && /^\d+$/u.test(afterRaw) ? Number(afterRaw) : undefined
+        const haveRaw = query.get('have')
+        const have = haveRaw !== null && haveRaw !== '' ? haveRaw : undefined
+
+        const controller = new AbortController()
+        // Watch `response` close (not `request` close, which fires on Node 24+
+        // as soon as a bodyless GET finishes reading its empty request stream).
+        const onClose = () => {
+          if (!response.writableEnded) controller.abort()
+        }
+        response.on?.('close', onClose)
+        try {
+          const updated = await waitForSponsorsUpdate({
+            version: marketVersion(),
+            after,
+            have,
+            signal: controller.signal,
+          })
+          if (controller.signal.aborted || response.writableEnded) return
+          if (updated === null) {
+            response.writeHead(204, { 'cache-control': 'no-store' })
+            response.end()
+            return
+          }
+          sendJson(response, 200, updated)
+        } finally {
+          response.off?.('close', onClose)
+        }
+      },
+    }),
     registerRoute({
       kind: 'exact',
       path: '/dsh-market/telemetry',
@@ -5094,18 +5147,41 @@ export function mountMarketRoutes(
           try {
             const query = new URL(request.url ?? '/', 'http://localhost').searchParams
             const pageText = query.get('page')
-            const sendCatalog = (registry: DiscoveryCatalog, paging?: { snapshot: string; page: number; pages: number }) => {
+            const unpaged = pageText === null && request.headers['x-dsh-catalog-paging'] !== '1'
+            if (!unpaged && pageText !== null && !/^\d{1,6}$/.test(pageText)) {
+              sendJson(response, 400, { error: 'Invalid catalog page' })
+              return
+            }
+            const page = unpaged ? 0 : Number(pageText ?? 0)
+            let snapshot = unpaged ? null : query.get('snapshot')
+            const isFreshPage0 = unpaged || (page === 0 && snapshot === null)
+            const version = marketVersion()
+            const budgetStartMs = Date.now()
+            // Phase 2 (§7.1): start sponsor refresh in PARALLEL with catalog load
+            // on fresh page 0 (no snapshot), sharing a single 300ms budget from
+            // request start. Never awaited when catalog fails (502) or policy
+            // disables sponsors.
+            const sponsorsRefresh: OpenRefreshHandle | null = isFreshPage0
+              ? startOpenRefreshIfNeeded({ version })
+              : null
+
+            const sendCatalog = async (registry: DiscoveryCatalog, paging?: { snapshot: string; page: number; pages: number }) => {
               const policy = clientPolicy()
               const includeSponsors = paging === undefined || paging.page === 0
-              const version = marketVersion()
-              const sponsors = includeSponsors
-                ? toWireSponsors(resolveLocalSponsors({ version }))
-                : undefined
-              if (includeSponsors) {
-                // Phase 1: background refresh only when cache > 30m old; never
-                // delays page 0 and takes effect on the next open.
-                maybeRefreshSponsorsOnOpen({ version })
+              let sponsorsPending = false
+              if (includeSponsors && sponsorsRefresh !== null && getPolicy().sponsors !== false) {
+                const remainingMs = Math.max(0, SPONSORS_FIRST_PAINT_BUDGET_MS - (Date.now() - budgetStartMs))
+                const settled = await awaitSponsorsBudget(sponsorsRefresh, remainingMs)
+                sponsorsPending = !settled
+                logEvent(
+                  'info',
+                  'sponsors',
+                  `page-0 budget ${settled ? 'hit' : 'late'} (${String(Date.now() - budgetStartMs)}ms)`,
+                )
               }
+              const sponsors = includeSponsors
+                ? toWireSponsors(resolveLocalSponsors({ version }), { pending: sponsorsPending })
+                : undefined
               sendJson(response, 200, {
                 registry, hostVersion: dshHostInfo()?.version ?? null,
                 ...(Object.keys(policy).length > 0 ? { policy } : {}),
@@ -5113,17 +5189,11 @@ export function mountMarketRoutes(
                 ...paging,
               })
             }
-            if (pageText === null && request.headers['x-dsh-catalog-paging'] !== '1') {
-              sendCatalog(discoveryCatalog(await loadRegistry()).response)
+            if (unpaged) {
+              await sendCatalog(discoveryCatalog(await loadRegistry()).response)
               return
             }
-            if (pageText !== null && !/^\d{1,6}$/.test(pageText)) {
-              sendJson(response, 400, { error: 'Invalid catalog page' })
-              return
-            }
-            const page = Number(pageText ?? 0)
             const now = Date.now()
-            let snapshot = query.get('snapshot')
             let registry: DiscoveryCatalog
             if (page === 0 && snapshot === null) {
               registry = discoveryCatalog(await loadRegistry()).response
@@ -5148,7 +5218,7 @@ export function mountMarketRoutes(
               if (catalogSnapshots.size > 2) catalogSnapshots.delete(catalogSnapshots.keys().next().value!)
             }
             const start = page * CATALOG_PAGE_SIZE
-            sendCatalog({ ...registry, plugins: registry.plugins.slice(start, start + CATALOG_PAGE_SIZE) }, { snapshot, page, pages })
+            await sendCatalog({ ...registry, plugins: registry.plugins.slice(start, start + CATALOG_PAGE_SIZE) }, { snapshot, page, pages })
           } catch (error) {
             // Say what went wrong. The market used to substitute a bundled
             // copy here, so an unreachable registry looked exactly like a

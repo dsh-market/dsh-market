@@ -1541,7 +1541,11 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    top-right corner. A short delay before it opens keeps a pointer that is only
    passing by from flashing it; a short delay before it closes lets the pointer
    travel from the row into the card. */
-.sponsorWrap{position:relative;display:inline-flex;max-width:100%}
+.sponsorWrap{position:relative;display:inline-flex;justify-content:flex-end;max-width:100%;transition:opacity 140ms ease}
+.sponsorSwapOut{opacity:0;pointer-events:none}
+.sponsorSwapIn{opacity:1;pointer-events:none}
+.sponsorSwapOut .sponsorPop,.sponsorSwapIn .sponsorPop{opacity:0!important;visibility:hidden!important;pointer-events:none!important}
+.sponsorMeasure{position:absolute;top:0;right:0;width:max-content;visibility:hidden;pointer-events:none;white-space:nowrap}
 .sponsorPop{position:absolute;top:-8px;right:-8px;z-index:30;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;
             width:max-content;max-width:calc(100vw - 32px);padding:14px;
             background:var(--dsw-alias-bg-layer-1,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde3);border-radius:var(--dsw-radius-lg,16px);
@@ -1560,7 +1564,7 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .sponsorPopLogo img{display:block;max-height:100%;max-width:100%;object-fit:contain}
 .sponsorPopName{margin-top:2px;font-size:13px;line-height:18px;font-weight:600;color:var(--dsw-alias-label-primary,#1f2328)}
 .sponsorPopScope{font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
-@media (prefers-reduced-motion:reduce){.sponsorPop,.sponsorWrap:hover .sponsorPop,.sponsorWrap:focus-within .sponsorPop{transform:none;transition:opacity 120ms ease,visibility 0s}}
+@media (prefers-reduced-motion:reduce){.sponsorWrap{transition:none}.sponsorPop,.sponsorWrap:hover .sponsorPop,.sponsorWrap:focus-within .sponsorPop{transform:none;transition:opacity 120ms ease,visibility 0s}}
 
 /* Compact header: ··· after the tabs, update actions on Installed. */
 .headMore{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:28px;min-width:28px;padding:0 6px;

@@ -29,7 +29,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { linkFor, sanitizeSvg } from './sponsors.mjs'
-import { absoluteTarballUrl, fileFromTarball } from '../src/tarball.ts'
+import { absoluteTarballUrl, fileFromTarball, SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES } from '../src/tarball.ts'
 import { getSponsorPublicKeys, hasRealSponsorPublicKeys } from '../src/sponsors-keys.ts'
 import {
   MAX_CANARY_WINDOW_MS,
@@ -355,8 +355,8 @@ export async function fetchSignedSponsorsFromNpm(options = {}) {
       })
       if (!tarRes.ok) throw new Error(`HTTP ${String(tarRes.status)} reading ${tarUrl}`)
       const tarBuf = Buffer.from(await tarRes.arrayBuffer())
-      const rawBytes = fileFromTarball(tarBuf, 'package/sponsors-market.json')
-      const sigBytes = fileFromTarball(tarBuf, 'package/sponsors-market.json.sig')
+      const rawBytes = fileFromTarball(tarBuf, 'package/sponsors-market.json', SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES)
+      const sigBytes = fileFromTarball(tarBuf, 'package/sponsors-market.json.sig', SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES)
       if (rawBytes === null) throw new Error('tarball missing package/sponsors-market.json')
       if (sigBytes === null) throw new Error('tarball missing package/sponsors-market.json.sig')
 

@@ -321,16 +321,20 @@ describe('scripts/sponsors-rollout.mjs operations CLI (Spec §5.5)', () => {
     expect(readFileSync(join(outDir, 'sponsors-market.json')).equals(rawBytes)).toBe(true)
     expect(readFileSync(join(outDir, 'sponsors-market.json.sig')).equals(sigBytes)).toBe(true)
 
-    // Verify CI workflow wiring for blockers #1, #3, #4, #5.
+    // Verify CI workflow wiring for blockers #1, #3, #4, #5 and R3 concurrency/labeled triggers.
     const releaseYml = readFileSync(new URL('../.github/workflows/sponsors-release.yml', import.meta.url), 'utf8')
     expect(releaseYml).toContain("if: ${{ !cancelled() && needs.sign.result == 'success' }}")
     expect(releaseYml).toContain('npm run build:client')
     expect(releaseYml).toContain('git rm --ignore-unmatch sponsors.canary.json')
     expect(releaseYml).toContain('gh workflow run build-site.yml')
+    expect(releaseYml).toContain('sponsors-expiry-watch')
+    expect(releaseYml).toContain('sponsors-release-abort')
 
     const ciYml = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     expect(ciYml).toContain('sponsors-guard:')
     expect(ciYml).toContain('scripts/sponsors-rollout.mjs ci-check')
+    expect(ciYml).toContain('labeled')
+    expect(ciYml).toContain('unlabeled')
   })
 
   it('runs check-expiry and build via real node subprocess in an isolated temp dir with zero node_modules', () => {

@@ -14,7 +14,7 @@ import {
   IconCopyOutline16,
 } from './icons.ts'
 import { useOrgPolicy } from './org-policy.ts'
-import { isSponsorActive, useSponsorsStore } from './sponsors-store.ts'
+import { applySponsorSlot, getSponsorsState, isSponsorActive, useSponsorsStore } from './sponsors-store.ts'
 
 /**
  * Sweeping cards or the recent strip must not flash tips. Same dwell as
@@ -480,46 +480,341 @@ export class SponsorErrorBoundary extends Component<
   }
 }
 
+export const SPONSOR_FADE_OUT_MS = 140
+export const SPONSOR_FADE_IN_MS = 140
+export const SPONSOR_IMAGE_WAIT_MS = 2_000
+
+/**
+ * Inner content width of `.sponsorSlot` (box width minus horizontal padding)
+ * so width pre-checks do not overestimate available space.
+ */
+export function availableSlotWidth(parent: HTMLElement | null): number {
+  if (parent === null) return 0
+  const rectW = parent.getBoundingClientRect().width
+  if (!Number.isFinite(rectW) || rectW <= 0) return 0
+  try {
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(parent)
+      const pl = Number.parseFloat(style.paddingLeft) || 0
+      const pr = Number.parseFloat(style.paddingRight) || 0
+      return Math.max(0, rectW - pl - pr)
+    }
+  } catch { /* jsdom */ }
+  return rectW
+}
+
+/**
+ * Width pre-check for top-right sponsor bar hot-swap (Spec §11 Phase 2):
+ * locks `minWidth` during the crossfade so the header row does not shift
+ * horizontally, while clamping to `availableW` so a wider replacement never
+ * overflows the tab row.
+ */
+export function computeSwapWidthLock(
+  currentW: number,
+  targetW: number,
+  availableW: number,
+): { lockedWidth: number | null; overflows: boolean } {
+  const safeCurrent = Number.isFinite(currentW) && currentW > 0 ? currentW : 0
+  const safeTarget = Number.isFinite(targetW) && targetW > 0 ? targetW : 0
+  const safeAvail = Number.isFinite(availableW) && availableW > 0 ? availableW : 0
+  const overflows = safeAvail > 0 && safeTarget > safeAvail
+  if (safeCurrent === 0 && safeTarget === 0) return { lockedWidth: null, overflows }
+  const desired = Math.max(safeCurrent, safeTarget)
+  const lockedWidth = safeAvail > 0 ? Math.min(desired, safeAvail) : desired
+  return { lockedWidth: Math.ceil(lockedWidth), overflows }
+}
+
+type SwapPhase = 'idle' | 'fading-out' | 'fading-in'
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+  } catch {
+    return false
+  }
+}
+
 function SponsorMarkContent({ lang, t, waitForCatalog }: { lang: 'zh' | 'en'; t: Translate; waitForCatalog: boolean }) {
   const policy = useOrgPolicy()
   const store = useSponsorsStore()
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const probeRef = useRef<HTMLSpanElement | null>(null)
+  const [swapPhase, setSwapPhase] = useState<SwapPhase>('idle')
+  const [lockedWidth, setLockedWidth] = useState<number | null>(null)
+  const [interactionTick, setInteractionTick] = useState(0)
+  const interactionRef = useRef({ hovered: false, focused: false, pressed: false })
+  const timersRef = useRef<{ out: ReturnType<typeof setTimeout> | null; in: ReturnType<typeof setTimeout> | null }>({
+    out: null,
+    in: null,
+  })
+
+  const clearTimers = () => {
+    if (timersRef.current.out !== null) {
+      clearTimeout(timersRef.current.out)
+      timersRef.current.out = null
+    }
+    if (timersRef.current.in !== null) {
+      clearTimeout(timersRef.current.in)
+      timersRef.current.in = null
+    }
+  }
+
+  useEffect(() => () => { clearTimers() }, [])
+
+  // Clear `pressed` even if pointerup happens outside the sponsor element.
+  useEffect(() => {
+    const releasePress = () => {
+      if (!interactionRef.current.pressed) return
+      interactionRef.current.pressed = false
+      setInteractionTick(n => n + 1)
+    }
+    window.addEventListener('pointerup', releasePress)
+    window.addEventListener('mouseup', releasePress)
+    window.addEventListener('pointercancel', releasePress)
+    return () => {
+      window.removeEventListener('pointerup', releasePress)
+      window.removeEventListener('mouseup', releasePress)
+      window.removeEventListener('pointercancel', releasePress)
+    }
+  }, [])
+
+  const isInteracting = (includePseudoHover = true): boolean => {
+    const state = interactionRef.current
+    if (state.hovered || state.focused || state.pressed) return true
+    const el = wrapRef.current
+    if (el === null) return false
+    if (includePseudoHover) {
+      try { if (el.matches(':hover')) return true } catch { /* jsdom */ }
+    }
+    if (typeof document !== 'undefined' && document.activeElement !== null && el.contains(document.activeElement)) {
+      return true
+    }
+    return false
+  }
+
+  // Phase 2 safe-moment hot-swap for the top-right `bar` slot ONLY:
+  // never swaps while hovered, focused, or pressed; waits for all probe images
+  // to load/decode before pre-measuring target width to avoid false `overflows=false`
+  // when new logo images are still width 0; fades out -> swaps -> fades in with
+  // pointer-events disabled during transition (instant when reduced-motion).
+  useEffect(() => {
+    if (!policy.sponsors) return
+    if (waitForCatalog && !store.ready) return
+    // Check live store state too: a parent MarketSection mount `useLayoutEffect`
+    // may have already applied pending slots synchronously before this passive
+    // effect ran for the first render commit.
+    if (!store.pending.bar || !getSponsorsState().pending.bar) return
+    if (swapPhase !== 'idle') return
+    if (isInteracting()) return
+
+    const expectedHash = store.latest.hash
+    let cancelled = false
+    let waitTimer: ReturnType<typeof setTimeout> | null = null
+    const cleanups: Array<() => void> = []
+
+    const measureAndCommit = () => {
+      if (cancelled) return
+      const live = getSponsorsState()
+      if (!live.pending.bar || live.latest.hash !== expectedHash) return
+      if (isInteracting()) return
+
+      const currentW = wrapRef.current?.getBoundingClientRect().width ?? 0
+      const targetW = probeRef.current?.getBoundingClientRect().width ?? 0
+      const availableW = availableSlotWidth(wrapRef.current?.parentElement ?? null)
+      const { lockedWidth: nextLock, overflows } = computeSwapWidthLock(currentW, targetW, availableW)
+      // Width pre-check (§11 Phase 2): if the replacement would overflow the
+      // available tab-row slot, skip mid-session hot-swap and keep `pending`
+      // for the next panel open (applies to reduced-motion too).
+      if (overflows) return
+
+      if (prefersReducedMotion()) {
+        applySponsorSlot('bar')
+        return
+      }
+
+      setLockedWidth(nextLock)
+      setSwapPhase('fading-out')
+      clearTimers()
+      timersRef.current.out = setTimeout(() => {
+        timersRef.current.out = null
+        // Re-check interaction right before committing (e.g. keyboard Tab focus
+        // arrived during the 140ms fade-out): abort swap and keep `pending`.
+        // (`pointer-events: none` is active during fade-out, so skip `:hover` pseudo-class.)
+        if (isInteracting(false)) {
+          setSwapPhase('idle')
+          setLockedWidth(null)
+          return
+        }
+        applySponsorSlot('bar')
+        setSwapPhase('fading-in')
+        timersRef.current.in = setTimeout(() => {
+          timersRef.current.in = null
+          setSwapPhase('idle')
+          setLockedWidth(null)
+        }, SPONSOR_FADE_IN_MS)
+      }, SPONSOR_FADE_OUT_MS)
+    }
+
+    const probe = probeRef.current
+    const pendingImgs = probe === null
+      ? []
+      : Array.from(probe.querySelectorAll('img')).filter(img => !img.complete)
+
+    if (pendingImgs.length === 0) {
+      measureAndCommit()
+      return
+    }
+
+    let remaining = pendingImgs.length
+    let committed = false
+    const finishAll = () => {
+      if (committed || cancelled) return
+      committed = true
+      if (waitTimer !== null) {
+        clearTimeout(waitTimer)
+        waitTimer = null
+      }
+      for (const off of cleanups) off()
+      cleanups.length = 0
+      measureAndCommit()
+    }
+
+    for (const img of pendingImgs) {
+      let imgDone = false
+      const onSettled = () => {
+        if (imgDone || cancelled) return
+        imgDone = true
+        remaining -= 1
+        if (remaining <= 0) finishAll()
+      }
+      img.addEventListener('load', onSettled, { once: true })
+      img.addEventListener('error', onSettled, { once: true })
+      cleanups.push(() => {
+        img.removeEventListener('load', onSettled)
+        img.removeEventListener('error', onSettled)
+      })
+      if (typeof img.decode === 'function') {
+        void img.decode().then(onSettled, onSettled)
+      }
+    }
+
+    waitTimer = setTimeout(finishAll, SPONSOR_IMAGE_WAIT_MS)
+
+    return () => {
+      cancelled = true
+      if (waitTimer !== null) {
+        clearTimeout(waitTimer)
+        waitTimer = null
+      }
+      for (const off of cleanups) off()
+      cleanups.length = 0
+    }
+  }, [policy.sponsors, waitForCatalog, store.ready, store.pending.bar, store.latest.hash, swapPhase, interactionTick])
+
   if (!policy.sponsors) return null
   if (waitForCatalog && !store.ready) return null
   const now = Date.now()
   const list = store.applied.bar.list.filter(sponsor => isSponsorActive(sponsor.until, now))
-  if (list.length === 0) return null
+  const nextList = store.pending.bar
+    ? store.latest.list.filter(sponsor => isSponsorActive(sponsor.until, now))
+    : null
+  if (list.length === 0 && (nextList === null || nextList.length === 0)) return null
+
+  const wrapClass = [
+    css.sponsorWrap,
+    swapPhase === 'fading-out' ? css.sponsorSwapOut : '',
+    swapPhase === 'fading-in' ? css.sponsorSwapIn : '',
+  ].filter(Boolean).join(' ')
+
   // The row keeps the small marks; pointing at them (or tabbing into them)
   // opens a larger card with every sponsor's logo, name and what they offer,
   // so the row can stay small however many sponsors there are.
   return (
-    <span className={css.sponsorWrap}>
-      <span className={css.sponsorMark}>
-        <span className={css.sponsorLabel}>{t('sponsorsLabel')}</span>
-        {list.map(sponsor => (
-          <a
-            key={sponsor.id}
-            className={css.sponsorItem}
-            href={sponsor.url}
-            target="_blank"
-            rel="noreferrer sponsored"
-            aria-label={`${sponsor.name[lang]} · ${sponsor.scope[lang]}`}
-          >
-            <img className={css.sponsorLogo} src={sponsor.mark} alt="" height={14} style={sponsor.markWidth === undefined ? undefined : { maxWidth: sponsor.markWidth }} />
-          </a>
-        ))}
-      </span>
-      <span className={css.sponsorPop} aria-hidden="true">
-        <span className={css.sponsorPopTitle}>{t('sponsorsPopTitle')}</span>
-        <span className={css.sponsorPopGrid} style={{ gridTemplateColumns: `repeat(${String(list.length <= 2 ? list.length : list.length <= 4 ? 2 : 3)}, 168px)` }}>
-          {list.map(sponsor => (
-            <a key={sponsor.id} className={css.sponsorPopItem} href={sponsor.url} target="_blank" rel="noreferrer sponsored" tabIndex={-1}>
-              <span className={css.sponsorPopLogo}><img src={sponsor.mark} alt="" /></span>
-              <span className={css.sponsorPopName}>{sponsor.name[lang]}</span>
-              <span className={css.sponsorPopScope}>{sponsor.scope[lang]}</span>
-            </a>
-          ))}
+    <span
+      ref={wrapRef}
+      className={wrapClass}
+      data-sponsor-swap={swapPhase}
+      aria-busy={swapPhase !== 'idle' ? 'true' : undefined}
+      style={lockedWidth === null ? undefined : { minWidth: lockedWidth }}
+      onPointerEnter={() => { interactionRef.current.hovered = true }}
+      onMouseEnter={() => { interactionRef.current.hovered = true }}
+      onPointerLeave={() => {
+        interactionRef.current.hovered = false
+        setInteractionTick(n => n + 1)
+      }}
+      onMouseLeave={() => {
+        interactionRef.current.hovered = false
+        setInteractionTick(n => n + 1)
+      }}
+      onFocus={() => { interactionRef.current.focused = true }}
+      onBlur={(event) => {
+        if (wrapRef.current !== null && event.relatedTarget instanceof Node && wrapRef.current.contains(event.relatedTarget)) {
+          return
+        }
+        interactionRef.current.focused = false
+        setInteractionTick(n => n + 1)
+      }}
+      onPointerDown={() => { interactionRef.current.pressed = true }}
+      onMouseDown={() => { interactionRef.current.pressed = true }}
+    >
+      {list.length > 0 && (
+        <>
+          <span className={css.sponsorMark}>
+            <span className={css.sponsorLabel}>{t('sponsorsLabel')}</span>
+            {list.map(sponsor => (
+              <a
+                key={sponsor.id}
+                className={css.sponsorItem}
+                href={sponsor.url}
+                target="_blank"
+                rel="noreferrer sponsored"
+                aria-label={`${sponsor.name[lang]} · ${sponsor.scope[lang]}`}
+                onClick={event => {
+                  if (swapPhase !== 'idle') event.preventDefault()
+                }}
+              >
+                <img className={css.sponsorLogo} src={sponsor.mark} alt="" height={14} style={sponsor.markWidth === undefined ? undefined : { maxWidth: sponsor.markWidth }} />
+              </a>
+            ))}
+          </span>
+          <span className={css.sponsorPop} aria-hidden="true">
+            <span className={css.sponsorPopTitle}>{t('sponsorsPopTitle')}</span>
+            <span className={css.sponsorPopGrid} style={{ gridTemplateColumns: `repeat(${String(list.length <= 2 ? list.length : list.length <= 4 ? 2 : 3)}, 168px)` }}>
+              {list.map(sponsor => (
+                <a
+                  key={sponsor.id}
+                  className={css.sponsorPopItem}
+                  href={sponsor.url}
+                  target="_blank"
+                  rel="noreferrer sponsored"
+                  tabIndex={-1}
+                  onClick={event => {
+                    if (swapPhase !== 'idle') event.preventDefault()
+                  }}
+                >
+                  <span className={css.sponsorPopLogo}><img src={sponsor.mark} alt="" /></span>
+                  <span className={css.sponsorPopName}>{sponsor.name[lang]}</span>
+                  <span className={css.sponsorPopScope}>{sponsor.scope[lang]}</span>
+                </a>
+              ))}
+            </span>
+          </span>
+        </>
+      )}
+      {nextList !== null && nextList.length > 0 && (
+        <span ref={probeRef} className={css.sponsorMeasure} data-sponsor-measure="true" aria-hidden="true">
+          <span className={css.sponsorMark}>
+            <span className={css.sponsorLabel}>{t('sponsorsLabel')}</span>
+            {nextList.map(sponsor => (
+              <span key={sponsor.id} className={css.sponsorItem}>
+                <img className={css.sponsorLogo} src={sponsor.mark} alt="" height={14} style={sponsor.markWidth === undefined ? undefined : { maxWidth: sponsor.markWidth }} />
+              </span>
+            ))}
+          </span>
         </span>
-      </span>
+      )}
     </span>
   )
 }

@@ -1,20 +1,27 @@
 /**
- * Client-side reactive sponsor store (Spec v1.0 §3.4, §7.2, §7.3, §7.4).
+ * Client-side reactive sponsor store (Spec v1.0 §3.4, §7.1-§7.4).
  *
  * Mirrors `org-policy.ts`'s `useSyncExternalStore` pattern:
  * - Tracks monotonic `latest` (by `revision`) and per-slot `applied` snapshots
  *   (`bar` for the header/popover, `strip` for "Recently added").
- * - Monotonic revision guard: `R' <= latest.revision` is ignored.
- * - Same-hash short-circuit: `R' > latest.revision` with identical `hash`
- *   advances `latest.revision` without notifying subscribers or re-rendering.
- * - Different-hash transition (including rollbacks): updates `latest` and marks
- *   affected slots `pending` so surfaces only swap at safe moments.
+ * - Monotonic revision guard: strictly older `revision < latest.revision` is
+ *   ignored; `revision >= latest.revision` with identical `hash` advances
+ *   `latest.revision` silently without notifying subscribers or re-rendering;
+ *   `revision >= latest.revision` with different `hash` (including `canary.until`
+ *   expiry on the same revision) updates `latest` and marks affected slots `pending`.
+ * - Phase 2: triggers one silent late follow-up (`GET /dsh-market/sponsors?after=&have=`)
+ *   when page 0 carries `pending: true`, or when returning to Discover / tab
+ *   visibility after >= 30 minutes.
  * - `ready` starts `false` until the first catalog response settles, preventing
  *   a first-paint sponsor flash for enterprise users with `policy.sponsors=false`.
  */
 
 import { useSyncExternalStore } from 'react'
+import { api } from './market-data.ts'
+import { orgPolicy } from './org-policy.ts'
 import { SPONSORS, SPONSORS_PINNED, SPONSORS_REVISION, type GeneratedSponsor } from './sponsors.generated.ts'
+
+export const SPONSORS_RECHECK_CLIENT_MS = 30 * 60 * 1000
 
 export type ClientSponsor = GeneratedSponsor
 
@@ -30,6 +37,7 @@ export interface WireSponsorsPayload {
   hash?: unknown
   list?: unknown
   pinned?: unknown
+  pending?: unknown
 }
 
 export type SponsorSlot = 'bar' | 'strip'
@@ -75,6 +83,8 @@ function initialState(): SponsorsStoreState {
 let current: SponsorsStoreState = initialState()
 let hasServerRevision = false
 let applyOnNextInitial = true
+let lastCheckedAt = 0
+let inflightLateCheck: Promise<boolean> | null = null
 const listeners = new Set<() => void>()
 
 function emit(): void {
@@ -232,6 +242,72 @@ export function disarmSponsorsApplyOnNextOpen(): void {
   applyOnNextInitial = false
 }
 
+/** Record that the client just synced sponsors with the host (page 0 or late check). */
+export function noteSponsorsChecked(now = Date.now()): void {
+  lastCheckedAt = now
+}
+
+export function getLastSponsorsCheckedAt(): number {
+  return lastCheckedAt
+}
+
+export interface LateSponsorsFetchOptions {
+  /** Bypass the 30-minute client throttle (used when page 0 returned `pending: true`). */
+  force?: boolean
+  now?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * Phase 2 (§7.1): send one silent `GET /dsh-market/sponsors?after=<rev>&have=<hash>`
+ * follow-up. Returns `true` if a new sponsor list was ingested; failures and
+ * 204 responses are completely silent and never retried.
+ */
+export async function fetchLateSponsorsUpdate(options: LateSponsorsFetchOptions = {}): Promise<boolean> {
+  if (!orgPolicy().sponsors) return false
+  const now = options.now ?? Date.now()
+  if (options.force !== true && lastCheckedAt > 0 && now - lastCheckedAt < SPONSORS_RECHECK_CLIENT_MS) {
+    return false
+  }
+  if (inflightLateCheck !== null) return inflightLateCheck
+
+  const fetchFn = options.fetchImpl ?? (typeof fetch === 'function' ? fetch : undefined)
+  if (fetchFn === undefined) return false
+
+  const query = new URLSearchParams({
+    after: String(current.latest.revision),
+    have: current.latest.hash,
+  })
+  const url = `${api('/dsh-market/sponsors')}?${query.toString()}`
+  // Stamp the throttle timestamp on dispatch so a failed check does not retry
+  // immediately on every tab switch or visibility change (§7.1).
+  lastCheckedAt = now
+
+  const run = async (): Promise<boolean> => {
+    try {
+      const response = await fetchFn(url, {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      })
+      if (response.status === 204) {
+        return false
+      }
+      if (!response.ok) return false
+      const body = await response.json() as WireSponsorsPayload
+      return receiveSponsors(body)
+    } catch {
+      // Silent failure, no retries (§7.1).
+      return false
+    }
+  }
+
+  inflightLateCheck = run().finally(() => { inflightLateCheck = null })
+  return inflightLateCheck
+}
+
 /** Commit `latest` into a specific display slot at a safe moment. */
 export function applySponsorSlot(slot: SponsorSlot): boolean {
   const target = current.latest
@@ -277,6 +353,8 @@ export function useSponsorsStore(): SponsorsStoreState {
 export function resetSponsorsStore(): void {
   hasServerRevision = false
   applyOnNextInitial = true
+  lastCheckedAt = 0
+  inflightLateCheck = null
   current = initialState()
   emit()
 }

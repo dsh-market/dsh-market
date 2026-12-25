@@ -35,8 +35,15 @@ on:
   schedule:
     - cron: '17 1 * * *'
 
+# Separate concurrency lanes so daily `expiry-watch` and emergency `abort` are
+# never queued behind a pending-approval routine publish.
 concurrency:
-  group: sponsors-release
+  group: >-
+    ${{
+      github.event_name == 'schedule' && 'sponsors-expiry-watch'
+      || (github.event_name == 'workflow_dispatch' && inputs.action == 'abort' && 'sponsors-release-abort')
+      || 'sponsors-release'
+    }}
   cancel-in-progress: false
 
 permissions:

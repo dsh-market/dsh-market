@@ -4,10 +4,15 @@
  * pending-restart bookkeeping in sessionStorage.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import css from './Market.module.css'
 import { api } from './market-data.ts'
-import { applySponsorSlot, armSponsorsApplyOnNextOpen, disarmSponsorsApplyOnNextOpen } from './sponsors-store.ts'
+import {
+  applySponsorSlot,
+  armSponsorsApplyOnNextOpen,
+  disarmSponsorsApplyOnNextOpen,
+  fetchLateSponsorsUpdate,
+} from './sponsors-store.ts'
 import { Diagnostics } from './Diagnostics.tsx'
 import { useMarketState } from './market-state.tsx'
 import { useMarketSync } from './market-sync.ts'
@@ -56,13 +61,17 @@ export function MarketSection(props: MarketSectionProps) {
     setPluginMenuUrl, setShowTop, surface, t, tab, themeSnap, themesFullscreen,
   } = c
 
-  // Phase 1 safe-moment sponsor application ("next open / return to Discover"):
-  // - On mount (reopening the market panel), immediately apply any pending
-  //   sponsor snapshot that arrived while closed; on unmount (closing the
-  //   panel), arm immediate adoption for the next open's page-0 response.
-  // - Returning from another tab to Discover or returning to a hidden window
-  //   also commits pending slots cleanly without shifting mid-glance.
-  useEffect(() => {
+  // Phase 2 safe-moment sponsor lifecycle (§7.1, §11):
+  // - On mount (opening/reopening the market panel), run in `useLayoutEffect`
+  //   so any pending sponsor snapshot commits synchronously before paint for
+  //   BOTH `bar` and `strip` without triggering a fade-out animation. On
+  //   unmount (closing the panel), arm immediate adoption for the next open's
+  //   first page-0 response.
+  // - While mounted (active session): `strip` ("Recently added") NEVER hot-swaps
+  //   (Phase 3 cancelled). Returning to Discover or becoming visible again after
+  //   >= 30 minutes triggers one silent `GET /dsh-market/sponsors` check; any
+  //   resulting update hot-swaps ONLY the top-right `bar` at a safe moment.
+  useLayoutEffect(() => {
     const appliedBar = applySponsorSlot('bar')
     const appliedStrip = applySponsorSlot('strip')
     if (appliedBar || appliedStrip) {
@@ -78,8 +87,7 @@ export function MarketSection(props: MarketSectionProps) {
     const previousTab = previousTabRef.current
     previousTabRef.current = tab
     if (previousTab !== 'discover' && tab === 'discover') {
-      applySponsorSlot('bar')
-      applySponsorSlot('strip')
+      void fetchLateSponsorsUpdate()
     }
   }, [tab])
 
@@ -87,8 +95,7 @@ export function MarketSection(props: MarketSectionProps) {
     if (typeof document === 'undefined') return
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        applySponsorSlot('bar')
-        applySponsorSlot('strip')
+        void fetchLateSponsorsUpdate()
       }
     }
     document.addEventListener('visibilitychange', onVisibilityChange)

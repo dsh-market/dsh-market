@@ -85,8 +85,11 @@ side in the background so sponsor changes do not require a full plugin release:
   `User-Agent: dsh-market`. Uses `If-None-Match` (`ETag`) when a cached copy
   exists.
 - **Schedule**: once 30 seconds after host startup, then every 6 hours, plus
-  a background check on market open if the local cache is older than 30 minutes.
-  Updates take effect on the next open and never delay the catalog request.
+  a check on market open if the local cache is older than 30 minutes (running
+  in parallel with the catalog request under a 300 ms first-paint budget; if
+  the refresh finishes later, the browser makes one silent local follow-up to
+  `GET /dsh-market/sponsors` and smoothly updates the top-right sponsor bar at
+  a safe moment, while "Recently added" updates on the next open).
 - **Verification & local bucketing**: every payload is verified offline against
   built-in Ed25519 public keys with strict schema and anti-rollback checks, and
   cached at `<DSH_HOME>/dsh-market/sponsors-cache/v1.json`. Gradual rollout

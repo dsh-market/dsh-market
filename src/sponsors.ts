@@ -1,31 +1,36 @@
 /**
  * Dynamic sponsors loader, disk cache, four-layer kill-switch/circuit breaker,
- * effective-list resolution, and background refresh scheduler
+ * effective-list resolution, background refresh scheduler, and Phase 2
+ * first-paint 300ms budget / late follow-up support
  * (Spec v1.0 §4, §5, §6, §7.1, §7.2, §8).
  *
- * Phase 1 scope:
- * - Background refresh ONLY (30s after startup, every 6h, and on page open when
- *   cache is older than 30m); takes effect on the next open.
- * - Never blocks `/dsh-market/registry` page 0 (no Phase 2 300ms budget or
- *   `?after&have` endpoint).
- * - Zero privacy leakage: GET only, no cookies, no query params/user IDs,
- *   fixed `User-Agent: dsh-market`; rollout seed/bucket never leaves this host.
+ * Timing:
+ * - Background refresh: 30s after startup, every 6h, and on page open when
+ *   cache is older than 30m.
+ * - First-paint budget: `/dsh-market/registry` page 0 starts refresh in
+ *   parallel with catalog load and waits at most 300ms from request start
+ *   (never waits when catalog fails with 502 or `policy.sponsors === false`).
+ * - Late follow-up: `GET /dsh-market/sponsors?after=&have=` shares the inflight
+ *   refresh up to 12s and answers 200 only when `effectiveHash` changed.
+ * - Zero privacy leakage: GET only, no cookies, no `.npmrc` Authorization, no
+ *   query params/user IDs, fixed `User-Agent: dsh-market`; rollout seed/bucket
+ *   never leaves this host.
  */
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
-import { absoluteTarballUrl, fileFromTarball } from './catalog-npm.ts'
 import { catalogConfig } from './catalogs.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { logEvent } from './log.ts'
-import { marketFetch } from './net.ts'
+import { marketFetch, readResponseBytesLimited } from './net.ts'
 import { getPolicy, type Policy } from './policy.ts'
 import { activeRegion, routesFor } from './regions.ts'
 import { BUILTIN_SPONSORS, BUILTIN_SPONSORS_PINNED, BUILTIN_SPONSORS_REVISION } from './sponsors-builtin.generated.ts'
 import { getSponsorPublicKeys, hasRealSponsorPublicKeys } from './sponsors-keys.ts'
 import { inRollout, readOrCreateSeed } from './sponsors-rollout.ts'
 import {
+  MAX_PAYLOAD_BYTES,
   validateSponsorsPayload,
   verifySignedSponsorsPayload,
   type PayloadAcceptanceState,
@@ -33,6 +38,7 @@ import {
   type VerifiedSponsorList,
   type VerifiedSponsorsPayload,
 } from './sponsors-verify.ts'
+import { absoluteTarballUrl, extractFilesFromTarball, SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES } from './tarball.ts'
 
 /** Gate ①: compile-time master switch for remote sponsor fetching (§6). */
 export const REMOTE_SPONSORS_ENABLED = true
@@ -48,6 +54,14 @@ export const SPONSORS_OPEN_STALE_MS = 30 * 60 * 1000
 export const SPONSORS_BREAKER_THRESHOLD = 3
 export const SPONSORS_FAILURE_PAUSE_MS = 6 * 60 * 60 * 1000
 export const SPONSORS_FAULT_PAUSE_MS = 24 * 60 * 60 * 1000
+/** Phase 2 (§7.1): max parallel first-paint wait on `/dsh-market/registry` page 0. */
+export const SPONSORS_FIRST_PAINT_BUDGET_MS = 300
+/** Phase 2 (§7.1): max hang time for `GET /dsh-market/sponsors?after=&have=`. */
+export const SPONSORS_LATE_WAIT_MAX_MS = 12_000
+/** Streaming download caps to prevent memory amplification before validation. */
+export const SPONSORS_MAX_META_BYTES = 64 * 1024
+export const SPONSORS_MAX_TARBALL_BYTES = 512 * 1024
+export const SPONSORS_MAX_SIG_BYTES = 4 * 1024
 
 const TARBALL_JSON_PATH = 'package/sponsors-market.json'
 const TARBALL_SIG_PATH = 'package/sponsors-market.json.sig'
@@ -65,6 +79,8 @@ export interface WireSponsors {
   hash: string
   list: VerifiedSponsor[]
   pinned: string[]
+  /** Present ONLY on `/dsh-market/registry` page 0 when a refresh outlasted the 300ms budget. */
+  pending?: true
 }
 
 export interface SponsorsCacheRecord {
@@ -595,11 +611,16 @@ async function fetchFromNpm(
     signal: AbortSignal.timeout(SPONSORS_FETCH_TIMEOUT_MS),
   })
   if (metaRes.status === 304) {
+    await metaRes.body?.cancel().catch(() => {})
     return { kind: 'not-modified', source: 'npm', etag: metaRes.headers.get('etag') ?? etag }
   }
-  if (!metaRes.ok) throw new Error(`HTTP ${String(metaRes.status)} reading ${SPONSORS_NPM_PACKAGE} metadata`)
+  if (!metaRes.ok) {
+    await metaRes.body?.cancel().catch(() => {})
+    throw new Error(`HTTP ${String(metaRes.status)} reading ${SPONSORS_NPM_PACKAGE} metadata`)
+  }
   const nextEtag = metaRes.headers.get('etag') ?? undefined
-  const meta = await metaRes.json() as { dist?: { tarball?: unknown } }
+  const metaBuf = await readResponseBytesLimited(metaRes, SPONSORS_MAX_META_BYTES, `${SPONSORS_NPM_PACKAGE} metadata`)
+  const meta = JSON.parse(metaBuf.toString('utf8')) as { dist?: { tarball?: unknown } }
   const tarball = typeof meta.dist?.tarball === 'string' ? meta.dist.tarball : null
   if (tarball === null) throw new Error(`${SPONSORS_NPM_PACKAGE} metadata missing dist.tarball`)
   const tarUrl = absoluteTarballUrl(tarball, base)
@@ -609,12 +630,22 @@ async function fetchFromNpm(
     headers: { 'user-agent': 'dsh-market' },
     signal: AbortSignal.timeout(SPONSORS_FETCH_TIMEOUT_MS),
   })
-  if (!tarRes.ok) throw new Error(`HTTP ${String(tarRes.status)} reading ${SPONSORS_NPM_PACKAGE} tarball`)
-  const tarBuf = Buffer.from(await tarRes.arrayBuffer())
-  const rawBytes = fileFromTarball(tarBuf, TARBALL_JSON_PATH)
-  const sigBytes = fileFromTarball(tarBuf, TARBALL_SIG_PATH)
+  if (!tarRes.ok) {
+    await tarRes.body?.cancel().catch(() => {})
+    throw new Error(`HTTP ${String(tarRes.status)} reading ${SPONSORS_NPM_PACKAGE} tarball`)
+  }
+  const tarBuf = await readResponseBytesLimited(tarRes, SPONSORS_MAX_TARBALL_BYTES, `${SPONSORS_NPM_PACKAGE} tarball`)
+  const extracted = extractFilesFromTarball(
+    tarBuf,
+    [TARBALL_JSON_PATH, TARBALL_SIG_PATH] as const,
+    SPONSORS_MAX_TARBALL_DECOMPRESSED_BYTES,
+  )
+  const rawBytes = extracted[TARBALL_JSON_PATH]
+  const sigBytes = extracted[TARBALL_SIG_PATH]
   if (rawBytes === null) throw new Error(`${SPONSORS_NPM_PACKAGE} tarball missing ${TARBALL_JSON_PATH}`)
   if (sigBytes === null) throw new Error(`${SPONSORS_NPM_PACKAGE} tarball missing ${TARBALL_SIG_PATH}`)
+  if (rawBytes.byteLength > MAX_PAYLOAD_BYTES) throw new Error(`${TARBALL_JSON_PATH} exceeds ${String(MAX_PAYLOAD_BYTES)} bytes`)
+  if (sigBytes.byteLength > SPONSORS_MAX_SIG_BYTES) throw new Error(`${TARBALL_SIG_PATH} exceeds ${String(SPONSORS_MAX_SIG_BYTES)} bytes`)
   return { kind: 'fetched', source: 'npm', rawBytes, sigBytes, etag: nextEtag }
 }
 
@@ -633,11 +664,15 @@ async function fetchFromOrigin(
     signal: AbortSignal.timeout(SPONSORS_FETCH_TIMEOUT_MS),
   })
   if (jsonRes.status === 304) {
+    await jsonRes.body?.cancel().catch(() => {})
     return { kind: 'not-modified', source: 'origin', etag: jsonRes.headers.get('etag') ?? etag }
   }
-  if (!jsonRes.ok) throw new Error(`HTTP ${String(jsonRes.status)} reading ${jsonUrl}`)
+  if (!jsonRes.ok) {
+    await jsonRes.body?.cancel().catch(() => {})
+    throw new Error(`HTTP ${String(jsonRes.status)} reading ${jsonUrl}`)
+  }
   const nextEtag = jsonRes.headers.get('etag') ?? undefined
-  const rawBytes = Buffer.from(await jsonRes.arrayBuffer())
+  const rawBytes = await readResponseBytesLimited(jsonRes, MAX_PAYLOAD_BYTES, jsonUrl)
 
   const sigRes = await fetchImpl(sigUrl, {
     method: 'GET',
@@ -645,8 +680,11 @@ async function fetchFromOrigin(
     headers: FETCH_HEADERS_BASE,
     signal: AbortSignal.timeout(SPONSORS_FETCH_TIMEOUT_MS),
   })
-  if (!sigRes.ok) throw new Error(`HTTP ${String(sigRes.status)} reading ${sigUrl}`)
-  const sigBytes = Buffer.from(await sigRes.arrayBuffer())
+  if (!sigRes.ok) {
+    await sigRes.body?.cancel().catch(() => {})
+    throw new Error(`HTTP ${String(sigRes.status)} reading ${sigUrl}`)
+  }
+  const sigBytes = await readResponseBytesLimited(sigRes, SPONSORS_MAX_SIG_BYTES, sigUrl)
   return { kind: 'fetched', source: 'origin', rawBytes, sigBytes, etag: nextEtag }
 }
 
@@ -792,20 +830,136 @@ export function startSponsorsRefresh(options: SponsorsRuntimeOptions = {}): () =
   }
 }
 
-/**
- * Called on market page open (`/dsh-market/registry` page 0): triggers a
- * non-blocking background refresh if the cache is absent or older than 30 min.
- * Never awaited on the critical path (Phase 1: takes effect on next open).
- */
-export function maybeRefreshSponsorsOnOpen(options: SponsorsRuntimeOptions = {}): void {
-  if (remoteSponsorsSuppressedBy(options) !== null) return
+export interface OpenRefreshHandle {
+  promise: Promise<RefreshSponsorsResult>
+  isSettled: () => boolean
+}
+
+function cacheNeedsOpenRefresh(options: SponsorsRuntimeOptions): boolean {
+  if (remoteSponsorsSuppressedBy(options) !== null) return false
   const now = (options.now ?? Date.now)()
   const record = readRawCacheRecord(options.home)
   const fetchedAtMs = record === null ? NaN : Date.parse(record.fetchedAt)
-  if (record !== null && !Number.isNaN(fetchedAtMs) && now - fetchedAtMs < SPONSORS_OPEN_STALE_MS) {
-    return
+  return record === null || Number.isNaN(fetchedAtMs) || now - fetchedAtMs >= SPONSORS_OPEN_STALE_MS
+}
+
+/**
+ * Start (or join) a background refresh when the page opens and the local cache
+ * is absent or older than 30 minutes (Spec §7.1). Returns `null` when no
+ * network refresh is needed or remote sponsors are suppressed.
+ */
+export function startOpenRefreshIfNeeded(options: SponsorsRuntimeOptions = {}): OpenRefreshHandle | null {
+  if (remoteSponsorsSuppressedBy(options) !== null) return null
+  let promise: Promise<RefreshSponsorsResult> | null = inflightRefresh
+  if (promise === null) {
+    if (!cacheNeedsOpenRefresh(options)) return null
+    promise = refreshRemoteSponsors(options)
   }
-  void refreshRemoteSponsors(options)
+  let settled = false
+  const tracked = promise.then(
+    result => { settled = true; return result },
+    () => { settled = true; return { status: 'failed' as const, reason: 'unexpected' } },
+  )
+  return {
+    promise: tracked,
+    isSettled: () => settled,
+  }
+}
+
+/**
+ * Wait for `handle` up to `remainingMs` (always clearing the timer). Returns
+ * `true` if the refresh settled within the budget, or `false` if still pending.
+ */
+export async function awaitSponsorsBudget(
+  handle: OpenRefreshHandle,
+  remainingMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (handle.isSettled()) return true
+  if (signal?.aborted === true) return false
+  if (remainingMs <= 0) {
+    // Allow already-resolved microtasks to mark `settled` before declaring pending.
+    await Promise.resolve()
+    return handle.isSettled()
+  }
+  return await new Promise<boolean>(resolve => {
+    let done = false
+    const finish = (settled: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      resolve(settled)
+    }
+    const onAbort = () => finish(false)
+    const timer = setTimeout(() => finish(handle.isSettled()), remainingMs)
+    timer.unref?.()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    void handle.promise.then(() => finish(true), () => finish(true))
+  })
+}
+
+/**
+ * Called on market page open: triggers a non-blocking background refresh if the
+ * cache is absent or older than 30 min.
+ */
+export function maybeRefreshSponsorsOnOpen(options: SponsorsRuntimeOptions = {}): void {
+  void startOpenRefreshIfNeeded(options)
+}
+
+export interface WaitSponsorsUpdateOptions extends SponsorsRuntimeOptions {
+  /** Client's last known revision (`?after=<rev>`). */
+  after?: number
+  /** Client's current effective hash (`?have=<hash>`). */
+  have?: string
+  /** Override max hang time (capped at `SPONSORS_LATE_WAIT_MAX_MS`). */
+  maxWaitMs?: number
+  /** Aborted when the client disconnects before the refresh finishes. */
+  signal?: AbortSignal
+}
+
+/**
+ * Phase 2 late follow-up (`GET /dsh-market/sponsors?after=<rev>&have=<hash>`, Spec §7.1–§7.2):
+ * - Returns `null` (204) when `policy.sponsors === false`.
+ * - Shares any inflight refresh promise (or starts one if cache >= 30m stale),
+ *   waiting up to 12s (aborting cleanly on client disconnect with no timer leak).
+ * - Returns wire sponsors (200, without `pending`) ONLY when the resolved
+ *   `effectiveHash` differs from `have` (and `revision >= after` when provided);
+ *   same hash (even with a larger revision) returns `null` (204).
+ */
+export async function waitForSponsorsUpdate(
+  options: WaitSponsorsUpdateOptions = {},
+): Promise<WireSponsors | null> {
+  const policy = options.policy !== undefined ? { ...getPolicy(), ...options.policy } : getPolicy()
+  if (policy.sponsors === false) return null
+
+  const handle = startOpenRefreshIfNeeded(options)
+  if (handle !== null) {
+    const capMs = Math.min(
+      Math.max(0, options.maxWaitMs ?? SPONSORS_LATE_WAIT_MAX_MS),
+      SPONSORS_LATE_WAIT_MAX_MS,
+    )
+    await awaitSponsorsBudget(handle, capMs, options.signal)
+  }
+  if (options.signal?.aborted === true) return null
+
+  const effective = resolveLocalSponsors({
+    env: options.env,
+    now: options.now?.(),
+    version: options.version,
+    home: options.home,
+    seedFile: options.seedFile,
+    policy: options.policy,
+    keyring: options.keyring,
+    remoteEnabled: options.remoteEnabled,
+    offlineOrPrivateOnly: options.offlineOrPrivateOnly,
+  })
+  if (effective === null) return null
+  if (options.after !== undefined && effective.revision < options.after) return null
+  if (options.have !== undefined && options.have !== '' && effective.hash === options.have) return null
+  if (options.have === undefined && options.after !== undefined && effective.revision <= options.after) return null
+
+  return toWireSponsors(effective) ?? null
 }
 
 export interface LocalSponsorsOptions {
@@ -870,13 +1024,17 @@ export function resolveLocalSponsors(options: LocalSponsorsOptions = {}): Effect
 }
 
 /** Strip internal fields (`variant`, etc.) before sending to the browser (§7.2). */
-export function toWireSponsors(effective: EffectiveSponsors | null): WireSponsors | undefined {
+export function toWireSponsors(
+  effective: EffectiveSponsors | null,
+  options: { pending?: boolean } = {},
+): WireSponsors | undefined {
   if (effective === null) return undefined
   return {
     revision: effective.revision,
     hash: effective.hash,
     list: effective.sponsors,
     pinned: effective.pinned,
+    ...(options.pending === true ? { pending: true as const } : {}),
   }
 }
 
