@@ -11439,21 +11439,30 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		const listeners$1 = /* @__PURE__ */ new Set();
 		/** How long a request waits for a market to claim it. */
 		const TTL_MS = 3e4;
-		function requestOpenPlugin(url) {
+		function requestOpenPlugin(input) {
+			const target = (typeof input === "string" ? input : input.target).trim();
+			if (target === "") return;
 			pending = {
-				url,
+				request: {
+					target,
+					action: typeof input === "string" ? "install" : input.action ?? "install"
+				},
 				at: Date.now()
 			};
 			for (const listener of [...listeners$1]) listener();
 		}
-		/** The catalog URL a market should open, or null. Expired requests are dropped. */
+		/** The pending open request a market should handle, or null. Expired requests are dropped. */
 		function pendingOpenPlugin() {
 			if (pending !== null && Date.now() - pending.at > TTL_MS) pending = null;
-			return pending?.url ?? null;
+			return pending?.request ?? null;
 		}
 		/** Claim it: the first market to open the dialog clears the request. */
-		function claimOpenPlugin(url) {
-			if (pendingOpenPlugin() !== url) return false;
+		function claimOpenPlugin(expected) {
+			const current = pendingOpenPlugin();
+			if (current === null) return false;
+			if (typeof expected === "string") {
+				if (current.target !== expected) return false;
+			} else if (current !== expected) return false;
 			pending = null;
 			return true;
 		}
@@ -11461,6 +11470,329 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			listeners$1.add(listener);
 			return () => {
 				listeners$1.delete(listener);
+			};
+		}
+		// src/client/sidebar-entry.ts
+		/**
+		* The market's own row in the sidebar (#846), beside the host's Plugins page.
+		*
+		* Off by default: the sidebar's global rows are the host's own pages, and
+		* installing plugins is occasional, so the row is something a user turns on
+		* in the market's settings card. The page entries (Settings, and the host's
+		* Plugins tab where it exists) are the defaults; the card refuses to let
+		* the last open door close, this row included (#1015).
+		*
+		* Two facts decide whether the row exists, and they arrive independently:
+		* whether the host declares `sidebar.panellist` at all (hosts before the
+		* Plugins page moved to the sidebar do not), and what the user chose, which
+		* is read from the server. The section gate already owns that ordering
+		* problem for the settings entry; this reuses it with the opposite default.
+		*
+		* Opening the row selects a `main` panel, so the market renders as a page —
+		* the only one-click destination the host's public contracts allow. A
+		* settings-dialog shortcut is not possible: the dialog's state is private
+		* to the host's settings shell.
+		*/
+		/** The `main` key and `sidebar.panellist` id this package registers. */
+		const SIDEBAR_PANEL_ID = "dsh-market";
+		function createSidebarEntry({ gate, fetch, hasOtherSeat }) {
+			const otherSeat = hasOtherSeat ?? (() => true);
+			let supported = false;
+			let enabled = false;
+			let ready = false;
+			/** The user has ever answered; an absent choice is not an "off". */
+			let chosen = false;
+			/** Bumped by every `set` so a slow initial `load` cannot overwrite it. */
+			let epoch = 0;
+			const listeners = /* @__PURE__ */ new Set();
+			const notify = () => {
+				for (const listener of listeners) listener();
+			};
+			/**
+			* One place that answers "is the row shown": the user's own choice wins;
+			* with no choice on record, the row is shown exactly when it is the only
+			* way into the market.
+			*/
+			const decide = () => {
+				if (!supported) return;
+				gate.setVisible(enabled || !chosen && !otherSeat());
+				notify();
+			};
+			const settle = () => {
+				if (ready) return;
+				ready = true;
+				notify();
+			};
+			return {
+				supported: () => supported,
+				enabled: () => enabled,
+				shown: () => gate.visible(),
+				ready: () => ready,
+				onlyDoor: () => !otherSeat(),
+				subscribe: (listener) => {
+					listeners.add(listener);
+					return () => {
+						listeners.delete(listener);
+					};
+				},
+				markSupported: () => {
+					supported = true;
+					gate.available();
+					decide();
+				},
+				refresh: () => {
+					decide();
+				},
+				load: async () => {
+					const at = epoch;
+					try {
+						const response = await fetch(api("/dsh-market/sidebar-entry"), { cache: "no-store" });
+						if (response.ok) {
+							const body = await response.json();
+							if (at === epoch) {
+								enabled = body.enabled === true;
+								chosen = body.chosen === true;
+								decide();
+							}
+						}
+					} catch {} finally {
+						settle();
+					}
+				},
+				set: async (next) => {
+					const at = ++epoch;
+					const response = await fetch(api("/dsh-market/sidebar-entry"), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ enabled: next })
+					});
+					let body;
+					try {
+						body = await response.json();
+					} catch {
+						throw new Error(`sidebar entry: HTTP ${response.status}`);
+					}
+					if (body.ok !== true || typeof body.enabled !== "boolean") throw new Error(body.error ?? `sidebar entry: HTTP ${response.status}`);
+					if (at === epoch) {
+						enabled = body.enabled;
+						chosen = true;
+						decide();
+					}
+					settle();
+					return body.enabled;
+				}
+			};
+		}
+		// src/client/market-jump.ts
+		/** Generic cancelable DOM event name any DSH market plugin can listen for and claim. */
+		const MARKET_OPEN_EVENT = "dsh:market:open";
+		function safeDecode(value) {
+			try {
+				return decodeURIComponent(value);
+			} catch {
+				return value;
+			}
+		}
+		function cleanTarget(raw) {
+			const decoded = safeDecode(raw).trim();
+			if (decoded === "") return "";
+			return decoded.replace(/\/+$/, "");
+		}
+		/**
+		* Parse a supported market jump URI into `{ action, target }`, or `null` for any other URL.
+		*
+		* Supported formats:
+		* - `dsh://market/install/<pkg-or-url>` (or `?target=...`)
+		* - `dsh://market/detail/<pkg-or-url>` (or `?target=...`)
+		* - `dshmarket://go-install/<pkg-or-url>` (alias; also `install` and `detail`)
+		*/
+		function parseMarketJumpUri(raw) {
+			const trimmed = raw.trim();
+			if (trimmed === "") return null;
+			let url;
+			try {
+				url = new URL(trimmed);
+			} catch {
+				return null;
+			}
+			const protocol = url.protocol.toLowerCase();
+			const host = url.hostname.toLowerCase();
+			if (protocol === "dsh:") {
+				if (host !== "market") return null;
+				const path = url.pathname.replace(/^\/+/, "");
+				const slash = path.indexOf("/");
+				const actionSeg = (slash === -1 ? path : path.slice(0, slash)).toLowerCase();
+				const rest = slash === -1 ? "" : path.slice(slash + 1);
+				if (actionSeg !== "install" && actionSeg !== "detail") return null;
+				const target = cleanTarget(rest !== "" ? rest : url.searchParams.get("target") ?? "");
+				return target === "" ? null : {
+					action: actionSeg,
+					target
+				};
+			}
+			if (protocol === "dshmarket:") {
+				let action = null;
+				if (host === "go-install" || host === "install") action = "install";
+				else if (host === "detail") action = "detail";
+				if (action === null) return null;
+				const path = url.pathname.replace(/^\/+/, "");
+				const target = cleanTarget(path !== "" ? path : url.searchParams.get("target") ?? "");
+				return target === "" ? null : {
+					action,
+					target
+				};
+			}
+			return null;
+		}
+		function normalizeRepoUrl(raw) {
+			return raw.trim().toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
+		}
+		function githubOwnerRepo(rawUrl) {
+			try {
+				const parsed = new URL(rawUrl);
+				if (parsed.hostname.toLowerCase() !== "github.com") return null;
+				const parts = parsed.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "").split("/");
+				if (parts.length < 2 || !parts[0] || !parts[1]) return null;
+				return `${parts[0]}/${parts[1]}`.toLowerCase();
+			} catch {
+				return null;
+			}
+		}
+		/**
+		* Resolve a jump target (npm package name, plugin name, repository URL, or `owner/repo`)
+		* against the loaded catalog entries.
+		*/
+		function matchPluginTarget(plugins, target) {
+			const raw = target.trim();
+			if (raw === "") return void 0;
+			const lower = raw.toLowerCase();
+			const normUrl = normalizeRepoUrl(raw);
+			const byUrl = plugins.find((p) => normalizeRepoUrl(p.url) === normUrl);
+			if (byUrl !== void 0) return byUrl;
+			const byNpm = plugins.find((p) => typeof p.npm === "string" && p.npm.trim().toLowerCase() === lower);
+			if (byNpm !== void 0) return byNpm;
+			const byName = plugins.find((p) => p.name.trim().toLowerCase() === lower);
+			if (byName !== void 0) return byName;
+			if (!raw.includes("://") && !raw.startsWith("@") && raw.includes("/")) {
+				const normSlug = lower.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+				const bySlug = plugins.find((p) => {
+					if (`${p.owner}/${p.name}`.toLowerCase() === normSlug) return true;
+					return githubOwnerRepo(p.url) === normSlug;
+				});
+				if (bySlug !== void 0) return bySlug;
+			}
+		}
+		const wait$2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+		/** Normalize string or object input into a validated `MarketOpenDetail`. */
+		function normalizeMarketOpenInput(input) {
+			if (typeof input === "string") {
+				const parsed = parseMarketJumpUri(input);
+				if (parsed !== null) return parsed;
+				const trimmed = input.trim();
+				return trimmed === "" ? null : {
+					action: "install",
+					target: trimmed
+				};
+			}
+			const target = typeof input?.target === "string" ? input.target.trim() : "";
+			if (target === "") return null;
+			return {
+				action: input.action === "detail" ? "detail" : "install",
+				target
+			};
+		}
+		/**
+		* Unified jump pipeline: queue the target and bring the market panel into view.
+		* Shared by `/find-plugin`, URI link clicks, `dsh:market:open`, and `ctx.market.openPlugin()`.
+		*/
+		async function openMarketTarget(input, host) {
+			const detail = normalizeMarketOpenInput(input);
+			if (detail === null) return false;
+			requestOpenPlugin(detail);
+			const doc = host.doc ?? (typeof document !== "undefined" ? document : void 0);
+			if (doc !== void 0 && doc.querySelector("[data-dsh-market-root]") !== null) return true;
+			const nav = host.navigation?.get();
+			if (nav?.openList !== void 0 && doc !== void 0) {
+				nav.openList();
+				for (let i = 0; i < 75; i += 1) {
+					if (doc.querySelector("[data-dsh-market-root]") !== null) return true;
+					const tab = findMarketTab(doc);
+					if (tab !== null) {
+						tab.click();
+						return true;
+					}
+					await wait$2(40);
+				}
+				return true;
+			}
+			if (host.hasSidebarPanel?.() === true) {
+				const layout = host.getLayout?.();
+				if (layout !== void 0) try {
+					layout.selectPanel(SIDEBAR_PANEL_ID);
+					return true;
+				} catch {
+					return false;
+				}
+			}
+			return false;
+		}
+		function parseEventDetail(raw) {
+			if (typeof raw === "string") return normalizeMarketOpenInput(raw);
+			if (raw === null || typeof raw !== "object") return null;
+			const record = raw;
+			if (typeof record.target !== "string") return null;
+			const target = record.target.trim();
+			if (target === "") return null;
+			return {
+				action: record.action === "detail" ? "detail" : "install",
+				target
+			};
+		}
+		/**
+		* Install both the generic `dsh:market:open` event listener and the capture-phase
+		* document click interceptor for `dsh://market/...` and `dshmarket://go-install/...`.
+		* Returns a disposer that removes both listeners.
+		*/
+		function installMarketJumpListeners(host, win) {
+			const targetWin = win ?? (typeof window !== "undefined" ? window : void 0);
+			const targetDoc = host.doc ?? targetWin?.document ?? (typeof document !== "undefined" ? document : void 0);
+			if (targetWin === void 0 || targetDoc === void 0) return () => {};
+			const onMarketOpen = (event) => {
+				if (event.defaultPrevented) return;
+				const detail = parseEventDetail(event.detail);
+				if (detail === null) return;
+				event.preventDefault();
+				openMarketTarget(detail, {
+					...host,
+					doc: targetDoc
+				});
+			};
+			const onDocumentClick = (event) => {
+				if (event.defaultPrevented) return;
+				const mouse = event;
+				if (mouse.button !== 0 || mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey) return;
+				const rawTarget = event.target;
+				const anchor = (rawTarget !== null && typeof rawTarget === "object" && "closest" in rawTarget ? rawTarget : rawTarget !== null && typeof rawTarget === "object" && "parentElement" in rawTarget ? rawTarget.parentElement : null)?.closest?.("a[href]");
+				if (anchor === null || anchor === void 0) return;
+				const href = anchor.getAttribute("href");
+				if (href === null) return;
+				const parsed = parseMarketJumpUri(href);
+				if (parsed === null) return;
+				const openEvent = new CustomEvent(MARKET_OPEN_EVENT, {
+					cancelable: true,
+					detail: parsed
+				});
+				targetWin.dispatchEvent(openEvent);
+				if (openEvent.defaultPrevented) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			};
+			targetWin.addEventListener(MARKET_OPEN_EVENT, onMarketOpen);
+			targetDoc.addEventListener("click", onDocumentClick, true);
+			return () => {
+				targetWin.removeEventListener(MARKET_OPEN_EVENT, onMarketOpen);
+				targetDoc.removeEventListener("click", onDocumentClick, true);
 			};
 		}
 		// src/client/sort-preference.ts
@@ -12303,7 +12635,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			(0, react.useEffect)(() => {
 				if (openRequest === null || data === null) return;
 				if (!claimOpenPlugin(openRequest)) return;
-				const entry = data.plugins.find((plugin) => plugin.url === openRequest);
+				const entry = matchPluginTarget(data.plugins, openRequest.target);
 				setTab("discover");
 				setOpenPluginUnavailable(entry === void 0);
 				setConfirming(entry ?? null);
@@ -22801,7 +23133,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		const SETTINGS_LABEL = /^(设置|Settings|設定)$/i;
 		const MODELS_LABEL = /^(模型|Models|モデル)$/i;
-		function wait$2(ms) {
+		function wait$1(ms) {
 			return new Promise((resolve) => {
 				setTimeout(resolve, ms);
 			});
@@ -22812,7 +23144,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				const found = probe();
 				if (found !== null && found !== void 0) return found;
 				if (Date.now() >= deadline) return null;
-				await wait$2(40);
+				await wait$1(40);
 			}
 		}
 		const labelOf = (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
@@ -22905,22 +23237,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* the command id and drawn with three ways to install, the market's own
 		* dialog first (it explains what installing does before anything happens).
 		*/
-		const wait$1 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		/** Take the user to the market tab; the market opens the dialog when it mounts. */
 		async function goToMarket(url, navigation, doc = document) {
-			requestOpenPlugin(url);
-			const nav = navigation?.get();
-			if (nav?.openList === void 0) return false;
-			nav.openList();
-			for (let i = 0; i < 75; i += 1) {
-				const tab = findMarketTab(doc);
-				if (tab !== null) {
-					tab.click();
-					return true;
-				}
-				await wait$1(40);
-			}
-			return true;
+			return openMarketTarget({
+				action: "install",
+				target: url
+			}, {
+				navigation,
+				doc
+			});
 		}
 		function PickCard({ pick, index, t, navigation, onOpen, canInstall }) {
 			const [install, setInstall] = (0, react.useState)({ phase: "idle" });
@@ -29041,117 +29366,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				]
 			});
 		}
-		// src/client/sidebar-entry.ts
-		/**
-		* The market's own row in the sidebar (#846), beside the host's Plugins page.
-		*
-		* Off by default: the sidebar's global rows are the host's own pages, and
-		* installing plugins is occasional, so the row is something a user turns on
-		* in the market's settings card. The page entries (Settings, and the host's
-		* Plugins tab where it exists) are the defaults; the card refuses to let
-		* the last open door close, this row included (#1015).
-		*
-		* Two facts decide whether the row exists, and they arrive independently:
-		* whether the host declares `sidebar.panellist` at all (hosts before the
-		* Plugins page moved to the sidebar do not), and what the user chose, which
-		* is read from the server. The section gate already owns that ordering
-		* problem for the settings entry; this reuses it with the opposite default.
-		*
-		* Opening the row selects a `main` panel, so the market renders as a page —
-		* the only one-click destination the host's public contracts allow. A
-		* settings-dialog shortcut is not possible: the dialog's state is private
-		* to the host's settings shell.
-		*/
-		/** The `main` key and `sidebar.panellist` id this package registers. */
-		const SIDEBAR_PANEL_ID = "dsh-market";
-		function createSidebarEntry({ gate, fetch, hasOtherSeat }) {
-			const otherSeat = hasOtherSeat ?? (() => true);
-			let supported = false;
-			let enabled = false;
-			let ready = false;
-			/** The user has ever answered; an absent choice is not an "off". */
-			let chosen = false;
-			/** Bumped by every `set` so a slow initial `load` cannot overwrite it. */
-			let epoch = 0;
-			const listeners = /* @__PURE__ */ new Set();
-			const notify = () => {
-				for (const listener of listeners) listener();
-			};
-			/**
-			* One place that answers "is the row shown": the user's own choice wins;
-			* with no choice on record, the row is shown exactly when it is the only
-			* way into the market.
-			*/
-			const decide = () => {
-				if (!supported) return;
-				gate.setVisible(enabled || !chosen && !otherSeat());
-				notify();
-			};
-			const settle = () => {
-				if (ready) return;
-				ready = true;
-				notify();
-			};
-			return {
-				supported: () => supported,
-				enabled: () => enabled,
-				shown: () => gate.visible(),
-				ready: () => ready,
-				onlyDoor: () => !otherSeat(),
-				subscribe: (listener) => {
-					listeners.add(listener);
-					return () => {
-						listeners.delete(listener);
-					};
-				},
-				markSupported: () => {
-					supported = true;
-					gate.available();
-					decide();
-				},
-				refresh: () => {
-					decide();
-				},
-				load: async () => {
-					const at = epoch;
-					try {
-						const response = await fetch(api("/dsh-market/sidebar-entry"), { cache: "no-store" });
-						if (response.ok) {
-							const body = await response.json();
-							if (at === epoch) {
-								enabled = body.enabled === true;
-								chosen = body.chosen === true;
-								decide();
-							}
-						}
-					} catch {} finally {
-						settle();
-					}
-				},
-				set: async (next) => {
-					const at = ++epoch;
-					const response = await fetch(api("/dsh-market/sidebar-entry"), {
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ enabled: next })
-					});
-					let body;
-					try {
-						body = await response.json();
-					} catch {
-						throw new Error(`sidebar entry: HTTP ${response.status}`);
-					}
-					if (body.ok !== true || typeof body.enabled !== "boolean") throw new Error(body.error ?? `sidebar entry: HTTP ${response.status}`);
-					if (at === epoch) {
-						enabled = body.enabled;
-						chosen = true;
-						decide();
-					}
-					settle();
-					return body.enabled;
-				}
-			};
-		}
 		// src/client/AddMenuMarketItem.tsx
 		/**
 		* "Browse the Plugin Market" in the Plugins page's "Add plugin" menu
@@ -29665,6 +29879,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				entries.retire();
 				sidebarGate.retire();
 			};
+			const marketJumpHost = {
+				navigation: hostNavigation,
+				getLayout: () => layout,
+				hasSidebarPanel: () => sidebar?.shown() === true
+			};
+			if (typeof ctx.effect === "function") ctx.effect(() => installMarketJumpListeners(marketJumpHost), "dsh-market: market jump protocol");
+			else installMarketJumpListeners(marketJumpHost);
 			const marketControl = {
 				version: 1,
 				setSettingsVisible: (visible) => {
@@ -29681,7 +29902,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				* panel, chrome included. Cutting the market into host-fillable regions
 				* is a different design and has not been asked for by a second host yet.
 				*/
-				render: (props = {}) => buildMarketElement(props)
+				render: (props = {}) => buildMarketElement(props),
+				/** Open the market and show a plugin's install/detail dialog by package name, URL, or market jump URI. */
+				openPlugin: (target) => openMarketTarget(target, marketJumpHost)
 			};
 			if (typeof ctx.provide === "function") ctx.provide("market", marketControl);
 			ctx.inject(["settingsScope"], (scoped) => {

@@ -28,6 +28,7 @@ import { MARKET_INSTALL_ACTION, MarketActionCardBody, type ActionCardBodyProps, 
 import { FindPluginOverlay, FindPluginRow, FindPluginRowBoundary } from './FindPluginCard.tsx'
 import { onFindPluginExecuted } from './find-plugin-overlay.ts'
 import { createSidebarEntry, SIDEBAR_PANEL_ID, SIDEBAR_PANEL_ORDER } from './sidebar-entry.ts'
+import { installMarketJumpListeners, openMarketTarget, type MarketJumpAction } from './market-jump.ts'
 import type { SidebarEntry } from './sidebar-entry.ts'
 import { MarketLogo } from './MarketSection.tsx'
 import { AddMenuMarketItem } from './AddMenuMarketItem.tsx'
@@ -443,6 +444,18 @@ function mountMarket(ctx: MarketClientContext): void {
   // only what genuinely has to happen IN THE PAGE. Update counts are an HTTP
   // concern and live in the v1 API, where a client with no market UI loaded
   // can still ask for them.
+  const marketJumpHost = {
+    navigation: hostNavigation,
+    getLayout: () => layout,
+    hasSidebarPanel: () => sidebar?.shown() === true,
+  }
+  if (typeof (ctx as { effect?: unknown }).effect === 'function') {
+    ;(ctx as unknown as { effect: (fn: () => () => void, label?: string) => void })
+      .effect(() => installMarketJumpListeners(marketJumpHost), 'dsh-market: market jump protocol')
+  } else {
+    installMarketJumpListeners(marketJumpHost)
+  }
+
   const marketControl = {
     version: 1 as const,
     // The host's own preference (#602), ANDed with the user's saved answer
@@ -461,6 +474,9 @@ function mountMarket(ctx: MarketClientContext): void {
      * is a different design and has not been asked for by a second host yet.
      */
     render: (props: { preferredSubsectionId?: string } = {}): unknown => buildMarketElement(props),
+    /** Open the market and show a plugin's install/detail dialog by package name, URL, or market jump URI. */
+    openPlugin: (target: string | { readonly target: string; readonly action?: MarketJumpAction }): Promise<boolean> =>
+      openMarketTarget(target, marketJumpHost),
   }
   // Guarded: `provide` is cordis's, and a host old enough to be missing it
   // should lose the control surface, not the whole market.
