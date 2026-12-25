@@ -801,7 +801,7 @@ export function mountMarketRoutes(
   const githubDiscoveryManifests = new DiscoveryManifestIndex(
     join(activeProfileDir, '.dsh-market', 'discovery-github-compatibility-v1.json'),
   )
-  configurePersistentLog(persistentLogFile)
+  const releasePersistentLog = configurePersistentLog(persistentLogFile)
   let agentGuardUnavailableLogged = false
   /** Running-agent ids for the mutation gate; logs once when the host exposes no agents service. */
   const runningAgentsForGuard = (): string[] => {
@@ -1039,15 +1039,33 @@ export function mountMarketRoutes(
   let notificationLocalEpoch = 0
   const invalidateNotificationLocalState = (): void => { notificationLocalEpoch += 1 }
 
+  /**
+   * Sync the aliased in-memory `disabled`/`groups`/`groupOrder` collections
+   * from disk without dropping other session state. Needed after a profile HMR
+   * reload: the newly mounted fiber can read `state.json` before the disposed
+   * fiber finishes post-uninstall cleanup on disk (#1491).
+   */
+  function syncDisabledAndGroupsFromDisk(): ReturnType<typeof readMarketState> {
+    const fresh = readMarketState(activeProfileDir)
+    if (fresh.disabled !== disabled) {
+      disabled.clear()
+      for (const name of fresh.disabled) disabled.add(name)
+    }
+    if (fresh.groups !== groups) {
+      for (const key of Object.keys(groups)) delete groups[key]
+      Object.assign(groups, fresh.groups)
+    }
+    if (fresh.groupOrder !== groupOrder) {
+      groupOrder.length = 0
+      groupOrder.push(...fresh.groupOrder)
+    }
+    marketState.brokenPlugins = fresh.brokenPlugins
+    return fresh
+  }
+
   function refreshMarketState(): void {
     invalidateNotificationLocalState()
-    const fresh = readMarketState(activeProfileDir)
-    disabled.clear()
-    for (const name of fresh.disabled) disabled.add(name)
-    for (const key of Object.keys(groups)) delete groups[key]
-    Object.assign(groups, fresh.groups)
-    groupOrder.length = 0
-    groupOrder.push(...fresh.groupOrder)
+    const fresh = syncDisabledAndGroupsFromDisk()
     // The three above are aliased objects other closures hold, so they are
     // mutated in place. These three are read off `marketState` itself and
     // were not being refreshed at all — which is #435: a note written
@@ -5572,6 +5590,7 @@ export function mountMarketRoutes(
         // and the owner map above misses it, leaving a card that reads
         // "installed, not active" for a library the host itself needs (#1367).
         // Same answer, second source: who declares it.
+        const freshState = syncDisabledAndGroupsFromDisk()
         const hostBundleDependencies = bundleDeclaredDependencyOwners(activeProfileDir, hostBundles)
         for (const name of Object.keys(installed)) {
           const manifest = installedManifests.get(name) as { dsh?: { kind?: unknown; bundle?: unknown; client?: unknown } } | null | undefined
@@ -5643,10 +5662,6 @@ export function mountMarketRoutes(
           name => ownEntryIds.get(name) ?? [],
           activeProfileDir,
         )
-        const freshState = readMarketState(activeProfileDir)
-        // Keep the in-memory snapshot aligned with disk in case startup repair
-        // (#1417) or another writer cleared a broken-plugin entry after boot.
-        marketState.brokenPlugins = freshState.brokenPlugins
         const manifestDeps = readManifestDeps(config.profile, activeProfileDir)
         sendJson(response, 200, {
           profile: config.profile,
@@ -6229,6 +6244,7 @@ export function mountMarketRoutes(
               return
             }
           }
+          syncDisabledAndGroupsFromDisk()
           pendingRollbacks.clear()
           let themeFailure: string | undefined
           const layers = enabled && (await themes.installedThemeNames()).has(name)
@@ -6856,6 +6872,7 @@ export function mountMarketRoutes(
             return
           }
           const applyAction = async () => {
+            syncDisabledAndGroupsFromDisk()
             const installed = new Set(Object.keys(readInstalled(config.profile, activeProfileDir)))
             // Theme members follow the global one-active-theme rule: a group
             // holds at most one, and enabling one deactivates every other.
@@ -10416,6 +10433,7 @@ export function mountMarketRoutes(
               // The disable list must not keep a removed plugin: a later
               // reinstall starts enabled. Group memberships follow the same
               // rule so no group toggle ever targets a ghost member.
+              syncDisabledAndGroupsFromDisk()
               disabled.delete(name)
               removeFromGroups({ groups, groupOrder }, name)
               writeMarketState(activeProfileDir, { disabled, groups, groupOrder })
@@ -10440,8 +10458,10 @@ export function mountMarketRoutes(
               }
             }
             const droppedBundles = reportDroppedBundles('uninstall', name, manifestBefore, new Set([name]))
+            const persistAfterDispose = disposed || contextDisposed ? { fallbackFile: persistentLogFile } : undefined
             logEvent(ok || cancelled ? 'info' : 'error', 'uninstall',
-              `${name} exit=${String(result.exitCode)}${cancelled ? ' CANCELLED' : ''}${ok ? ` live-removed=${String(hot)}` : cancelled ? '' : ` err=${failureDetail(result)}`}`)
+              `${name} exit=${String(result.exitCode)}${cancelled ? ' CANCELLED' : ''}${ok ? ` live-removed=${String(hot)}` : cancelled ? '' : ` err=${failureDetail(result)}`}`,
+              persistAfterDispose)
             sendJson(response, ok || cancelled ? 200 : result.busy === true ? 409 : 502, {
               ok,
               cancelled: cancelled || undefined,
@@ -11445,7 +11465,7 @@ export function mountMarketRoutes(
     // unloaded market must never leave an Agent parked behind a hold.
     drainCoordinator.dispose()
     setBuildEnvSource(previousBuildEnvSource)
-    configurePersistentLog(null)
+    releasePersistentLog()
   }
 
   let disposers: (() => void)[]
