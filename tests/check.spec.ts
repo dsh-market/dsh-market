@@ -1568,7 +1568,9 @@ describe('in-box bundles that cannot be located (#369)', () => {
     expect(report.summary.ok).toBe(true)
     // The rollback the report describes happens in trial validation, which
     // refuses an update over any bundle-level error.
-    expect(trialValidate(dir, ['@deepseek-ai/dsh-desktop-host'], {
+    // The Desktop host is an in-box bundle, so the candidate order contains
+    // community bundles only.
+    expect(trialValidate(dir, [], {
       dshInstallDir: install,
       homeDir: join(tmp, 'empty-home'),
     }).errors).toEqual([])

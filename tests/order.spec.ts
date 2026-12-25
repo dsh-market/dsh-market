@@ -85,6 +85,19 @@ describe('readBundleStack (#98 order)', () => {
     expect(stack.community).toEqual(['demo-plugin'])
   })
 
+  it('treats the Desktop host bundle as fixed', () => {
+    const dir = pdir('desktop-profile')
+    writeProfile(dir, {
+      name: 'desktop',
+      dsh: {
+        profile: {
+          bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'demo-plugin'],
+        },
+      },
+    })
+    expect(readBundleStack(dir).community).toEqual(['demo-plugin'])
+  })
+
   it('returns an empty stack when the manifest is missing or unreadable', () => {
     const dir = pdir()
     expect(readBundleStack(dir)).toEqual({ bundles: [], community: [] })
