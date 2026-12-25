@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 jobs:
@@ -35,6 +36,30 @@ jobs:
             exit 1
           fi
           echo "no committed catalog copy"
+
+  # Guard dynamic-sponsor PRs (Spec §4.1, §5.2): when sponsors.json,
+  # sponsors.canary.json, or assets/partners/** changes, require revision to
+  # strictly increase and refuse shrinking an active rollout on the same
+  # rolloutId unless the PR carries the `sponsors-allow-shrink` label.
+  sponsors-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check sponsor revision monotonicity and rollout shrink guard
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          ALLOW_SHRINK: ${{ contains(github.event.pull_request.labels.*.name, 'sponsors-allow-shrink') }}
+        run: |
+          if [ "$ALLOW_SHRINK" = "true" ]; then
+            node scripts/sponsors-rollout.mjs ci-check --base "$BASE" --allow-shrink
+          else
+            node scripts/sponsors-rollout.mjs ci-check --base "$BASE"
+          fi
 
   check:
     strategy:

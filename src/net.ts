@@ -135,15 +135,28 @@ let directAgent: Agent | null = null
  */
 export async function marketFetch(
   url: string,
-  given?: { signal?: AbortSignal; headers?: Record<string, string>; method?: 'GET' | 'HEAD' | 'POST'; body?: string; redirect?: 'follow' | 'manual' },
+  given?: {
+    signal?: AbortSignal
+    headers?: Record<string, string>
+    method?: 'GET' | 'HEAD' | 'POST'
+    body?: string
+    redirect?: 'follow' | 'manual'
+    /** Do not attach `.npmrc` Authorization credentials (e.g. anonymous sponsor list fetches). */
+    omitAuth?: boolean
+  },
 ): Promise<Response> {
+  const { omitAuth, ...fetchInit } = given ?? {}
   // A private npm registry's credential (an `.npmrc` scope routes there) rides
-  // along; a caller that set its own Authorization keeps it. A cross-origin
-  // redirect drops the header again, per the fetch spec.
-  const credential = given?.headers !== undefined && Object.keys(given.headers).some(name => name.toLowerCase() === 'authorization')
-    ? null
-    : authorizationFor(url)
-  const init = credential === null ? given : { ...given, headers: { ...given?.headers, authorization: credential } }
+  // along unless `omitAuth` is set; a caller that set its own Authorization
+  // keeps it. A cross-origin redirect drops the header again, per the fetch spec.
+  const hasExplicitAuth = fetchInit.headers !== undefined
+    && Object.keys(fetchInit.headers).some(name => name.toLowerCase() === 'authorization')
+  const credential = omitAuth === true || hasExplicitAuth ? null : authorizationFor(url)
+  const init = given === undefined && credential === null
+    ? undefined
+    : credential === null
+      ? fetchInit
+      : { ...fetchInit, headers: { ...fetchInit.headers, authorization: credential } }
   const { http, https } = proxyFromEnv()
   if (http === null && https === null) {
     directAgent ??= new Agent()
@@ -189,4 +202,107 @@ function isLoopbackProxy(proxy: string | null): boolean {
   } catch {
     return false
   }
+}
+
+export class ResponseBodyTooLargeError extends Error {
+  readonly maxBytes: number
+  constructor(label: string, maxBytes: number) {
+    super(`${label} exceeds ${String(maxBytes)} bytes`)
+    this.name = 'ResponseBodyTooLargeError'
+    this.maxBytes = maxBytes
+  }
+}
+
+/**
+ * Read a fetch `Response` body incrementally while enforcing a hard byte cap.
+ * Rejects immediately on an oversized `Content-Length` header or as soon as
+ * streamed chunks cross `maxBytes` — cancelling the underlying stream rather
+ * than buffering an unbounded body in memory first.
+ */
+export async function readResponseBytesLimited(
+  response: Response,
+  maxBytes: number,
+  label = 'response body',
+): Promise<Buffer> {
+  const contentLengthRaw = response.headers?.get?.('content-length')
+  if (contentLengthRaw !== null && contentLengthRaw !== undefined && /^\d+$/u.test(contentLengthRaw.trim())) {
+    const declared = Number(contentLengthRaw.trim())
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {})
+      throw new ResponseBodyTooLargeError(label, maxBytes)
+    }
+  }
+
+  if (response.body === null || response.body === undefined || typeof response.body.getReader !== 'function') {
+    const buf = Buffer.from(await response.arrayBuffer())
+    if (buf.byteLength > maxBytes) {
+      throw new ResponseBodyTooLargeError(label, maxBytes)
+    }
+    return buf
+  }
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value === undefined || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new ResponseBodyTooLargeError(label, maxBytes)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    try { reader.releaseLock() } catch { /* ignore */ }
+  }
+  return Buffer.concat(chunks, total)
+}
+
+/**
+ * A failed request as text, including the transport code Node hides in
+ * `error.cause`.
+ *
+ * Node's `fetch` rejects with a bare `fetch failed` for every transport
+ * failure and puts the real reason on the cause — `EAI_AGAIN` when this
+ * machine's DNS cannot resolve, `ECONNRESET` / `UND_ERR_SOCKET` when the
+ * connection broke. Reporting only `error.message` made a local DNS outage
+ * look identical to every mirror being down: the user saw six sources "fetch
+ * failed" and could not tell which side to check (#1489). Causes nest
+ * (undici wraps per-address attempts in an AggregateError), so walk the
+ * chain for a code and, failing that, for a message that adds something.
+ *
+ * @param error - whatever the request rejected with.
+ * @returns the outer message plus `[code=…]`, or `(cause message)` when the
+ *   cause carried no code. Unchanged when the error has no cause.
+ */
+export function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const message = error.message
+  let code: string | null = null
+  let detail = ''
+  let current: unknown = error
+  for (let depth = 0; depth < 5; depth++) {
+    if (current === null || typeof current !== 'object') break
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown }
+    if (code === null && typeof record.code === 'string' && record.code !== '') code = record.code
+    if (depth > 0 && detail === '' && typeof record.message === 'string' && record.message !== ''
+      && record.message !== message && !/^fetch failed$/iu.test(record.message)) {
+      detail = record.message
+    }
+    let next: unknown = record.cause
+    if (next === undefined && Array.isArray(record.errors)) {
+      next = record.errors.find(item => item !== null && typeof item === 'object'
+        && typeof (item as { code?: unknown }).code === 'string')
+        ?? record.errors[0]
+    }
+    current = next
+  }
+  const base = message.trim() === '' ? 'fetch failed' : message
+  if (code !== null) return base.includes(code) ? base : `${base} [code=${code}]`
+  if (detail !== '') return base.includes(detail) ? base : `${base} (${detail})`
+  return base
 }

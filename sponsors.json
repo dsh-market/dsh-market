@@ -1,4 +1,10 @@
-[
+{
+  "revision": 1,
+  "pinned": [
+    "dsh-tokenbank-provider",
+    "https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider"
+  ],
+  "sponsors": [
   {
     "id": "modelgo",
     "tier": "title",
@@ -164,4 +170,5 @@
     },
     "until": null
   }
-]
+  ]
+}

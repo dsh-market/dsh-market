@@ -5,7 +5,7 @@
 
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from './body-progress.ts'
 import { logEvent } from './log.ts'
-import { configuredProxy, marketFetch } from './net.ts'
+import { configuredProxy, describeFetchError, marketFetch } from './net.ts'
 import { catalogFromPackage } from './catalog-npm.ts'
 import {
   discardServed, forgetServedAll, readServed, scheduleServedWrite, type ServedRecord,
@@ -612,7 +612,7 @@ async function fetchCatalog(region: Region, ownSources: number, catalogSources: 
         last = error
         failures.push({
           source: sourceKey(source),
-          reason: error instanceof Error ? error.message : String(error),
+          reason: describeFetchError(error),
         })
       }
     }
@@ -646,7 +646,7 @@ export function describeFetchFailure(
   attempts = 2,
   failures: readonly { source: string; reason: string }[] = [],
 ): string {
-  const reason = error instanceof Error ? error.message : String(error)
+  const reason = describeFetchError(error)
   const proxy = configuredProxy()
   const parts = [`${reason} (${String(Math.round(elapsedMs / 1000))}s, ${String(attempts)} attempts)`]
   if (proxy !== null) {

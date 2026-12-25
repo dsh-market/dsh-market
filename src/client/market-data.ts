@@ -1048,6 +1048,27 @@ export function visiblePlugins(plugins: RegistryPlugin[], options: ListQuery): R
 }
 
 /**
+ * The category chips offered by Discover: with every source selected the
+ * catalog's full list stays as before; with one source selected, only
+ * categories that source actually has a (non-market) entry in remain.
+ * Uses the same source identity rule as visiblePlugins above.
+ */
+export function categoriesForSource(
+  plugins: readonly RegistryPlugin[],
+  categories: Registry['categories'],
+  source: string,
+): string[] {
+  const all = Object.keys(categories)
+  if (source === 'all') return all
+  const present = new Set<string>()
+  for (const plugin of plugins) {
+    if (isMarketItself(plugin) || (plugin.source?.id ?? 'public') !== source) continue
+    for (const id of pluginCategories(plugin)) present.add(id)
+  }
+  return all.filter(id => present.has(id))
+}
+
+/**
  * Favorites tab listing: only bookmarked catalog entries, then the usual
  * search/sort window. Pure — the section renders exactly this.
  */

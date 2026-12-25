@@ -162,7 +162,9 @@ export async function candidateInsertedIds(
     if (Number.isFinite(declaredSize) && declaredSize > MAX_PRECHECK_TARBALL_BYTES) return null
     const raw = Buffer.from(await tarRes.arrayBuffer())
     if (raw.byteLength > MAX_PRECHECK_TARBALL_BYTES) return null
-    const read = await tarFileReaderAsync(raw)
+    // Legitimate plugin tarballs up to 20 MiB compressed can expand well past
+    // the 32 MiB default cap; allow up to 128 MiB during conflict precheck.
+    const read = await tarFileReaderAsync(raw, 128 * 1024 * 1024)
 
     const ids = new Set<string>()
     const manifestBytes = read(MANIFEST_ENTRY)

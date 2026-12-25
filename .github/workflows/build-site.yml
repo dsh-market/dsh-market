@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: '41 3 * * *'
   workflow_dispatch:
+    inputs:
+      sponsors_version:
+        description: Exact dsh-market-sponsors npm version to mirror verbatim into docs/ (set by sponsors-release.yml)
+        required: false
+        default: ''
   push:
     branches: [main]
     paths:
@@ -14,6 +19,8 @@ on:
       - 'scripts/build-site.mjs'
       - 'scripts/site-*.mjs'
       - 'scripts/sponsors.mjs'
+      - 'sponsors.json'
+      - 'src/sponsors-verify.ts'
       - '.github/workflows/build-site.yml'
 
 # The build never writes to the repository: snapshots are fetched into the
@@ -69,9 +76,28 @@ jobs:
             https://awesome-dsh-plugin.com/index.json -o data/market-index.json \
             || echo "index.json unavailable — this deploy carries no market index"
 
+      - name: Fetch signed sponsors snapshot from npm
+        env:
+          SPONSORS_VERSION: ${{ inputs.sponsors_version }}
+        run: |
+          if [ -n "$SPONSORS_VERSION" ]; then
+            node scripts/sponsors-rollout.mjs fetch-signed \
+              --out-dir data \
+              --version "$SPONSORS_VERSION" \
+              --retries 8
+          else
+            node scripts/sponsors-rollout.mjs fetch-signed \
+              --out-dir data \
+              --version latest \
+              --retries 2 \
+              || echo "::warning::dsh-market-sponsors not yet available on npm — deploying site without sponsors-market.json fallback"
+          fi
+
       - name: Build site
         # Auto Ads are intentionally disabled site-wide while AdSense review
         # preparation is underway; do not pass ADSENSE_CLIENT until scheduled.
+        env:
+          SPONSORS_SIGNED_REQUIRED: ${{ inputs.sponsors_version != '' && '1' || '0' }}
         run: node scripts/build-site.mjs
 
       - uses: actions/upload-pages-artifact@v3

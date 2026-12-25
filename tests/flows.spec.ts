@@ -901,6 +901,8 @@ interface Testbed {
   hostPluginCalls: unknown[]
   /** Fire a host event the market subscribes to, e.g. a plugin fiber coming up. */
   emit(event: string, payload: unknown): void
+  /** Mark the host context inactive so reading `host.loader` throws Cordis's inactive-context error (#1491). */
+  deactivateHost(): void
   dispose(): void
 }
 
@@ -914,6 +916,7 @@ function createTestbed(
   const loaderEntries: Testbed['loaderEntries'] = []
   const hostPluginCalls: unknown[] = []
   const listeners = new Map<string, ((payload: unknown) => void)[]>()
+  let hostInactive = false
   const host = {
     webServer: {
       register(route: { path: string; handler: Handler }) {
@@ -921,7 +924,10 @@ function createTestbed(
         return () => routes.delete(route.path)
       },
     },
-    loader: { entries: () => loaderEntries },
+    get loader() {
+      if (hostInactive) throw new Error('cannot get required service "loader" in inactive context')
+      return { entries: () => loaderEntries }
+    },
     plugin: (plugin: unknown) => {
       // Recorded, not asserted here: `hotMount` creates its `.dsh-market`
       // loader entry through this call, so a count of these IS the count of
@@ -994,7 +1000,10 @@ function createTestbed(
   function emit(event: string, payload: unknown): void {
     for (const callback of listeners.get(event) ?? []) callback(payload)
   }
-  return { dispatch, loaderEntries, emit, hostPluginCalls, dispose }
+  function deactivateHost(): void {
+    hostInactive = true
+  }
+  return { dispatch, loaderEntries, emit, deactivateHost, hostPluginCalls, dispose }
 }
 
 // ---------------------------------------------------------------- suite
@@ -13148,6 +13157,77 @@ describe('a pinned install is judged on its own release, not on latest (#581)', 
       expect(cancelForDispose).toHaveBeenCalledTimes(1)
     } finally {
       updateBed.dispose()
+    }
+  })
+
+  it('returns 200 instead of inactive-loader 500 when HMR disposes the market after disabling an uninstalled bundle (#1491)', async () => {
+    const pkgName = '@deepseek-ai/dsh-subagent-codex'
+    fake.npm[pkgName] = {
+      latest: '0.3.0-rc.5',
+      versions: {
+        '0.3.0-rc.5': { manifest: { dsh: { bundle: { patch: 'cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await runDshPlugin('web', ['add', `${pkgName}@0.3.0-rc.5`])).exitCode).toBe(0)
+
+    let uninstallBed!: ReturnType<typeof createTestbed>
+    uninstallBed = createTestbed({ hostReplayWaitMs: 1_000 })
+    const codexEntry = {
+      options: { name: pkgName, id: 'subagent-codex', disabled: null as boolean | null },
+      fiber: { active: true } as unknown,
+      async update(o: { disabled: boolean | null }) {
+        codexEntry.options.disabled = o.disabled
+        if (o.disabled === true) {
+          codexEntry.fiber = undefined
+          // Exact #1491 sequence: setEntryDisabled succeeds (`fiber=false`),
+          // then profile HMR disposes the market context before the HMR replay
+          // wait reads `host.loader.entries()`.
+          uninstallBed.deactivateHost()
+          uninstallBed.dispose()
+        }
+      },
+    }
+    uninstallBed.loaderEntries.push(codexEntry as never)
+
+    try {
+      const answer = await uninstallBed.dispatch('POST', '/dsh-market/uninstall', { name: pkgName })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, hot: true, marketReloaded: true })
+      expect(answer.json.installed?.[pkgName]).toBeUndefined()
+    } finally {
+      uninstallBed.dispose()
+    }
+  })
+
+  it('returns 200 and still cleans disk state when host context goes inactive during pnpm remove before setEntryDisabled (#1491)', async () => {
+    const pkgName = '@deepseek-ai/dsh-subagent-codex'
+    fake.npm[pkgName] = {
+      latest: '0.3.0-rc.5',
+      versions: {
+        '0.3.0-rc.5': { manifest: { dsh: { bundle: { patch: 'cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await runDshPlugin('web', ['add', `${pkgName}@0.3.0-rc.5`])).exitCode).toBe(0)
+
+    let uninstallBed!: ReturnType<typeof createTestbed>
+    uninstallBed = createTestbed({ hostReplayWaitMs: 1_000 }, {
+      runPlugin: async (profile, argv) => {
+        const res = await runDshPlugin(profile, argv)
+        if (argv[0] === 'remove' && argv[1] === pkgName) {
+          // Cordis marks the context inactive even before our disposer runs.
+          uninstallBed.deactivateHost()
+        }
+        return res
+      },
+    })
+
+    try {
+      const answer = await uninstallBed.dispatch('POST', '/dsh-market/uninstall', { name: pkgName })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, hot: false, marketReloaded: true })
+      expect(answer.json.installed?.[pkgName]).toBeUndefined()
+    } finally {
+      uninstallBed.dispose()
     }
   })
 })

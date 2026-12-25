@@ -4,9 +4,15 @@
  * pending-restart bookkeeping in sessionStorage.
  */
 
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import css from './Market.module.css'
 import { api } from './market-data.ts'
+import {
+  applySponsorSlot,
+  armSponsorsApplyOnNextOpen,
+  disarmSponsorsApplyOnNextOpen,
+  fetchLateSponsorsUpdate,
+} from './sponsors-store.ts'
 import { Diagnostics } from './Diagnostics.tsx'
 import { useMarketState } from './market-state.tsx'
 import { useMarketSync } from './market-sync.ts'
@@ -54,6 +60,47 @@ export function MarketSection(props: MarketSectionProps) {
     bodyRef, marketGone, rootRef, setAssignFor, setGroupMenuFor, setInstalledMenuName,
     setPluginMenuUrl, setShowTop, surface, t, tab, themeSnap, themesFullscreen,
   } = c
+
+  // Phase 2 safe-moment sponsor lifecycle (§7.1, §11):
+  // - On mount (opening/reopening the market panel), run in `useLayoutEffect`
+  //   so any pending sponsor snapshot commits synchronously before paint for
+  //   BOTH `bar` and `strip` without triggering a fade-out animation. On
+  //   unmount (closing the panel), arm immediate adoption for the next open's
+  //   first page-0 response.
+  // - While mounted (active session): `strip` ("Recently added") NEVER hot-swaps
+  //   (Phase 3 cancelled). Returning to Discover or becoming visible again after
+  //   >= 30 minutes triggers one silent `GET /dsh-market/sponsors` check; any
+  //   resulting update hot-swaps ONLY the top-right `bar` at a safe moment.
+  useLayoutEffect(() => {
+    const appliedBar = applySponsorSlot('bar')
+    const appliedStrip = applySponsorSlot('strip')
+    if (appliedBar || appliedStrip) {
+      disarmSponsorsApplyOnNextOpen()
+    }
+    return () => {
+      armSponsorsApplyOnNextOpen()
+    }
+  }, [])
+
+  const previousTabRef = useRef(tab)
+  useEffect(() => {
+    const previousTab = previousTabRef.current
+    previousTabRef.current = tab
+    if (previousTab !== 'discover' && tab === 'discover') {
+      void fetchLateSponsorsUpdate()
+    }
+  }, [tab])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchLateSponsorsUpdate()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => { document.removeEventListener('visibilitychange', onVisibilityChange) }
+  }, [])
 
   return (
     <div

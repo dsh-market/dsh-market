@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
+  categoriesForSource, displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
 import { imageAllowed, orgPolicy, setOrgPolicy } from '../src/client/org-policy.ts'
 import type { RegistryPlugin, ScreenshotCandidate, ScreenshotRejection } from '../src/client/market-data.ts'
 
@@ -1446,6 +1446,25 @@ describe('catalog sources on the client', () => {
     expect(visiblePlugins(LIST, { ...query, source: 'acme' }).map(p => p.name)).toEqual(['priv'])
     expect(visiblePlugins(LIST, { ...query, source: 'public' }).map(p => p.name)).toEqual(['pub'])
     expect(visiblePlugins(LIST, { ...query, source: 'nope' })).toEqual([])
+  })
+
+  it('offers only the categories used by the selected catalog, and restores the full list for "all" (#1484)', () => {
+    const rows = [
+      plugin({ name: 'pub-ui', category: 'ui' }),
+      plugin({ name: 'pub-tools', category: ['tools', 'skill'] }),
+      plugin({ name: 'priv', url: 'https://repo.acme/priv', source: acme, category: ['hr', 'tools'] }),
+      plugin({ name: 'mine', url: 'https://repo.mine/mine', source: { id: 'user-1', label: { en: 'Mine' } }, category: 'own' }),
+      plugin({ name: 'dshmarket', npm: 'dshmarket', category: 'market' }),
+    ]
+    const categories = {
+      tools: { en: 'Tools' }, skill: { en: 'Skills' }, hr: { en: 'People' },
+      ui: { en: 'UI' }, own: { en: 'Own' }, market: { en: 'Market' }, empty: { en: 'Empty' },
+    }
+    expect(categoriesForSource(rows, categories, 'all')).toEqual(Object.keys(categories))
+    expect(categoriesForSource(rows, categories, 'public')).toEqual(['tools', 'skill', 'ui'])
+    expect(categoriesForSource(rows, categories, 'acme')).toEqual(['tools', 'hr'])
+    expect(categoriesForSource(rows, categories, 'user-1')).toEqual(['own'])
+    expect(categoriesForSource(rows, categories, 'nope')).toEqual([])
   })
 
   it('names a source in the reader\'s language, then English, then anything', () => {

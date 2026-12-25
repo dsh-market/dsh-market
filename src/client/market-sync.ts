@@ -24,6 +24,7 @@ import {
 import css from './Market.module.css'
 import { discoveryScan } from './MarketImages.tsx'
 import { setOrgPolicy } from './org-policy.ts'
+import { markSponsorsReady } from './sponsors-store.ts'
 import { type MarketStateCtx, observeUpdateCheckBoot, updateCheckBoot } from './market-state.tsx'
 import { RECONNECT_BUDGET_MS, RECONNECT_REQUEST_MS, SLOW_INSTALL_SECONDS } from './market-constants.ts'
 import { installedMap, sameInstalledMap } from './market-helpers.ts'
@@ -473,7 +474,10 @@ const knownHostIdsRef = useRef(new Set<string>())
       // bundled copy, so "cannot reach the registry" and "the catalog is
       // smaller today" looked identical on screen — and the second reading
       // is the one users reached.
-      .catch((error: unknown) => { setLoadError(error instanceof Error ? error.message : String(error)) })
+      .catch((error: unknown) => {
+        markSponsorsReady()
+        setLoadError(error instanceof Error ? error.message : String(error))
+      })
   }, [noteMarketGone, t])
 
   /**
