@@ -250,9 +250,28 @@ describe('catalogFromPackage', () => {
     return tarball([['package/plugins.json', JSON.stringify(CATALOG)]])
   }
 
-  it('resolves a root-relative dist.tarball against the registry host (#1117)', async () => {
+  /**
+   * The host root of a prefixed registry is usually some other site: there
+   * the URL answered an HTML page, and gunzip failed with "incorrect header
+   * check" (#1497).
+   */
+  it('keeps the registry prefix for a root-relative dist.tarball (#1497)', async () => {
     expect(await relativeTarball('/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz'))
-      .toBe('http://npm.example.internal/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz')
+      .toBe('http://npm.example.internal/npm/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz')
+  })
+
+  it('does not repeat a prefix the root-relative dist.tarball already carries (#1497)', async () => {
+    expect(await relativeTarball('/npm/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz'))
+      .toBe('http://npm.example.internal/npm/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz')
+  })
+
+  it('prefixes a root-relative package whose name starts like the prefix (#1497)', async () => {
+    expect(await relativeTarball('/npm-tools/-/npm-tools-2026.8.22.tgz'))
+      .toBe('http://npm.example.internal/npm/npm-tools/-/npm-tools-2026.8.22.tgz')
+  })
+
+  it('resolves a protocol-relative dist.tarball to that host (#1497)', async () => {
+    expect(await relativeTarball('//cdn.example.test/a.tgz')).toBe('http://cdn.example.test/a.tgz')
   })
 
   it('resolves a path with no leading slash under the registry prefix (#1117)', async () => {
