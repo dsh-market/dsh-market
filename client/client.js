@@ -16911,6 +16911,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}));
 						return;
 					}
+					if (body.failureCode === "MISSING_OTHER_BUNDLE" && typeof body.error === "string") {
+						const reason = body.error;
+						setRecords((list) => patch(list, updateRecordId, {
+							state: "failed",
+							reason
+						}));
+						setInstallError(reason);
+						return;
+					}
 					if (status === 409 && body.staleTarget === true) {
 						setRecords((list) => patch(list, updateRecordId, {
 							state: "failed",

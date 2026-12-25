@@ -98,6 +98,7 @@ function bool(value: unknown): boolean {
  * should be able to say so instead of retrying.
  */
 const FORWARDED_FAILURE_CODES = new Set([
+  'MISSING_OTHER_BUNDLE',
   'DOWNGRADE_DETECTED',
   'RESOLVED_VERSION_MISMATCH',
   'market-self-update',

@@ -151,6 +151,21 @@ describe('public update API v1 operation model', () => {
     expect(failed).not.toHaveProperty('stderr')
   })
 
+  it('requires repair instead of retrying an update blocked by a missing plugin (#1502)', () => {
+    const store = new UpdateOperationStoreV1('boot-missing')
+    const operation = store.create('dsh-loop', '1.0.0')
+    store.start(operation.operationId)
+    const failed = store.finish(operation.operationId, 422, {
+      failureCode: 'MISSING_OTHER_BUNDLE',
+      error: 'Reinstall ghost-bundle first.',
+    }, '1.0.0')
+    expect(failed).toMatchObject({
+      state: 'failed',
+      installedVersion: '1.0.0',
+      failure: { code: 'MISSING_OTHER_BUNDLE', message: 'Reinstall ghost-bundle first.', retryable: false },
+    })
+  })
+
   it('keeps AGENT_BARRIER_LOST actionable for public callers', () => {
     const store = new UpdateOperationStoreV1('boot-barrier')
     const operation = store.create('dsh-loop', '1.0.0')

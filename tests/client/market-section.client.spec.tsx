@@ -413,6 +413,33 @@ it('accepts fresh locale objects without looping and still follows language chan
   expect(await screen.findByText('循环执行')).toBeTruthy()
 })
 
+it.each(['en', 'zh'])('shows the pre-existing missing plugin once in %s and keeps the failed update in Tasks (#1502)', async lang => {
+  const dict = lang === 'zh' ? zh : en
+  const snapshot = { active: lang }
+  const chinese = '找不到插件 missing-b，dsh-loop 尚未更新。下次启动可能失败。请重新安装缺失的插件，或移除不再使用的插件后重试。'
+  const english = 'dsh-loop was not updated because missing-b could not be found. The next start may fail. Reinstall the missing plugins or remove the ones you no longer use, then try again.'
+  const reason = lang === 'zh' ? chinese : english
+  stubFetch({
+    '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0' }, live: [] },
+    '/dsh-market/updates': { updates: { 'dsh-loop': {
+      kind: 'npm', current: '1.0.0', latest: '1.2.0', updateAvailable: true,
+    } } },
+    '/dsh-market/update': {
+      __status: 422, ok: false, failureCode: 'MISSING_OTHER_BUNDLE', orphanBundles: ['missing-b'],
+      error: `${chinese} / ${english}`,
+    },
+  })
+  render(<MarketSection {...props()} preferredSubsectionId="installed"
+    t={key => (dict as Record<string, string>)[key] ?? key}
+    locale={{ subscribe: () => () => {}, getSnapshot: () => snapshot }} />)
+  fireEvent.click(await screen.findByRole('button', { name: `${dict.update} v1.2.0` }))
+  expect(await screen.findByText(reason)).toBeTruthy()
+  expect(document.body.textContent).not.toContain(dict.orphanBundle)
+  expect(document.body.textContent).not.toContain(dict.updateFail)
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(dict.opTitle) }))
+  expect(screen.getByText(reason, { selector: '[class*="opStatusBad"]' })).toBeTruthy()
+})
+
 describe('an update that drops rows it never targeted (#1384)', () => {
   it('names the plugins that lost their start-up row instead of reporting a plain success', async () => {
     // The host's in-place update rewrote dsh.profile.bundles and left 17
