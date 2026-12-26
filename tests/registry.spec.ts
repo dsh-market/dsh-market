@@ -24,6 +24,7 @@ import {
   flushServedWrites, readServed, servedSnapshotPath, setServedCacheRootForTests,
   setServedForgetFailForTests, setServedWritesFailForTests,
 } from '../src/catalog-served-cache.ts'
+import { setCatalogTarballMaxBytesForTests } from '../src/catalog-npm.ts'
 import { CHINA_NPM_REGISTRY } from '../src/regions.ts'
 
 /**
@@ -1178,6 +1179,41 @@ describe('pluginPreviousNpm (#1012 P1)', () => {
     expect(pluginPreviousNpm({ name: 'evo', npm: 'evo' })).toEqual([])
     expect(pluginPreviousNpm({ name: 'evo', npm: 'evo', previousNpm: 'old' })).toEqual(['old'])
     expect(pluginPreviousNpm({ name: 'evo', npm: 'evo', previousNpm: [] })).toEqual([])
+  })
+})
+
+describe('fetchCatalog tarball size-cap failure (#1500)', () => {
+  it('does not retry the same npm mirror after TarballTooLargeError and falls back immediately', async () => {
+    setCatalogTarballMaxBytesForTests(512)
+    const requested: string[] = []
+    try {
+      vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+        const url = String(input)
+        requested.push(url)
+        if (url.endsWith('/latest')) {
+          const base = url.replace(/\/[^/]+\/latest$/u, '')
+          return new Response(JSON.stringify({
+            version: '2026.1225.40680',
+            dist: { tarball: `${base}/dsh-plugin-catalog/-/catalog.tgz` },
+          }), { status: 200 })
+        }
+        if (url.endsWith('.tgz')) return new Response(catalogTarball(CATALOG), { status: 200 })
+        if (url.endsWith('/plugins.json')) return ok(CATALOG)
+        return Promise.reject(new Error(`unexpected ${url}`))
+      }))
+
+      const registry = await loadRegistry('china')
+      expect(registry.plugins).toHaveLength(1)
+
+      // Each npm mirror's tarball must be downloaded at most ONCE (never retried
+      // on a deterministic size-cap error) before falling back to the JSON URL.
+      const tarballCalls = requested.filter(url => url.endsWith('.tgz'))
+      expect(tarballCalls.length).toBeGreaterThan(0)
+      expect(new Set(tarballCalls).size).toBe(tarballCalls.length)
+      expect(requested.some(url => url.endsWith('/plugins.json'))).toBe(true)
+    } finally {
+      setCatalogTarballMaxBytesForTests(null)
+    }
   })
 })
 

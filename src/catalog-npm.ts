@@ -19,12 +19,22 @@
  * its own host in that field.
  */
 
-import { fetchBodyWhileProgressing } from './body-progress.ts'
+import { MAX_BODY_BYTES, fetchBodyWhileProgressing } from './body-progress.ts'
 import { marketFetch } from './net.ts'
 import { registryFor } from './npmrc.ts'
-import { absoluteTarballUrl, fileFromTarball, fileFromTarballAsync, tarFileReaderAsync } from './tarball.ts'
+import { TarballTooLargeError, absoluteTarballUrl, fileFromTarball, fileFromTarballAsync, tarFileReaderAsync } from './tarball.ts'
 
-export { absoluteTarballUrl, fileFromTarball, fileFromTarballAsync, tarFileReaderAsync }
+export { TarballTooLargeError, absoluteTarballUrl, fileFromTarball, fileFromTarballAsync, tarFileReaderAsync }
+
+/** Same ceiling as `src/row-conflicts.ts` for general plugin tarballs. */
+const PACKAGE_TARBALL_MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024
+
+let catalogTarballMaxBytes = MAX_BODY_BYTES
+
+/** Override the unpacked catalog tarball ceiling in tests without allocating 256 MiB. */
+export function setCatalogTarballMaxBytesForTests(maxBytes: number | null): void {
+  catalogTarballMaxBytes = maxBytes ?? MAX_BODY_BYTES
+}
 
 /** Long enough for a multi-megabyte tarball on a slow link, short enough to fall back. */
 const TIMEOUT_MS = 20_000
@@ -55,6 +65,8 @@ export async function catalogFromPackage(
   known?: string,
   /** The entry to extract; the catalog package carries `plugins.json`, companions theirs. */
   file = 'package/plugins.json',
+  /** Unpacked tar ceiling; matches the JSON catalog's `MAX_BODY_BYTES` (#1500). */
+  maxDecompressedBytes = catalogTarballMaxBytes,
 ): Promise<{ version: string; data: unknown | null }> {
   const metaRes = await marketFetch(`${registry}/${encodeURIComponent(pkg)}/latest`, {
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -80,9 +92,12 @@ export async function catalogFromPackage(
   // the ceiling while bytes were still arriving, and the catalog fell through
   // to a source that took longer still. TIMEOUT_MS still bounds the wait for
   // the response to start, the one thing a fixed timer is good at.
+  // The unpacked catalog tar already passed 31 MiB by late 2026, so it must
+  // share the JSON catalog's 256 MiB ceiling rather than inheriting the 32 MiB
+  // general tarball default (#1500).
   const bytes = await fileFromTarballAsync(Buffer.from(
     await fetchBodyWhileProgressing(marketFetch, absoluteTarballUrl(tarball, registry), `${pkg} tarball`),
-  ), file)
+  ), file, maxDecompressedBytes)
   if (bytes === null) throw new Error(`${pkg}@${version} carries no ${file}`)
   return { version, data: JSON.parse(bytes.toString('utf8')) as unknown }
 }
@@ -114,7 +129,11 @@ export async function packageFileFromRegistry(base: string, pkg: string, file: s
     if (tarball === null) return null
     const tarRes = await marketFetch(absoluteTarballUrl(tarball, registry), { signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!tarRes.ok) return null
-    return await fileFromTarballAsync(Buffer.from(await tarRes.arrayBuffer()), file)
+    return await fileFromTarballAsync(
+      Buffer.from(await tarRes.arrayBuffer()),
+      file,
+      PACKAGE_TARBALL_MAX_DECOMPRESSED_BYTES,
+    )
   } catch {
     return null
   }

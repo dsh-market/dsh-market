@@ -105,6 +105,8 @@ export function savePreset(
   name: unknown,
   bundleOrder: unknown,
   disabled: unknown,
+  /** The host's own installation anchor, when it gave one (#781 review). */
+  dshInstallDir?: string | null,
 ): PresetResult {
   if (typeof name !== 'string' || !PRESET_NAME_RE.test(name) || name.trim() === '') {
     return { ok: false, error: 'invalid preset name / 组合名称无效' }
@@ -115,7 +117,7 @@ export function savePreset(
   // The stored order must be a permutation of the CURRENT community bundles:
   // a stale snapshot is refused here instead of failing later at apply time
   // (issue #98 review M3 — the comment now matches the implementation).
-  const { community } = readBundleStack(profileDir)
+  const { community } = readBundleStack(profileDir, dshInstallDir)
   const order = bundleOrder as string[]
   if (new Set(order).size !== order.length || order.length !== community.length || order.some(name => !community.includes(name))) {
     return { ok: false, error: 'bundle order must be a permutation of the current community bundles / bundle 顺序必须是当前社区 bundle 的排列' }
@@ -186,8 +188,8 @@ export interface PresetMismatch {
 }
 
 /** Compare a preset's order against the current community bundle set. */
-function presetMismatch(profileDir: string, bundleOrder: string[]): PresetMismatch {
-  const { community } = readBundleStack(profileDir)
+function presetMismatch(profileDir: string, bundleOrder: string[], dshInstallDir?: string | null): PresetMismatch {
+  const { community } = readBundleStack(profileDir, dshInstallDir)
   const current = new Set(community)
   const preset = new Set(bundleOrder)
   const missing = community.filter(name => !preset.has(name))
@@ -213,7 +215,7 @@ export function previewPreset(
 
   // Full composition replay only makes sense when the bundle SET matches;
   // otherwise report the mismatch (and keep the apply path's hard refusal).
-  const mismatch = presetMismatch(profileDir, preset.bundleOrder)
+  const mismatch = presetMismatch(profileDir, preset.bundleOrder, dshInstallDir)
   if (mismatch.stale) {
     const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
     return {
@@ -232,7 +234,7 @@ export function previewPreset(
     }
   }
 
-  const { community } = readBundleStack(profileDir)
+  const { community } = readBundleStack(profileDir, dshInstallDir)
   const reordered = community.filter((name, index) => name !== preset.bundleOrder[index])
   const currentDisabled = readMarketState(profileDir).disabled
   // The market's own names are never applied (self-disable guard) — exclude
@@ -270,7 +272,7 @@ export function applyPreset(
 
   // A stale preset (bundle set differs) cannot be applied as-is; say exactly
   // what differs instead of the raw trial-merge error (issue #98 report).
-  const mismatch = presetMismatch(profileDir, preset.bundleOrder)
+  const mismatch = presetMismatch(profileDir, preset.bundleOrder, dshInstallDir)
   if (mismatch.stale) {
     const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
     logEvent('warn', 'preset', `apply "${name}" rejected: preset out of date — ${detail}`)
@@ -292,10 +294,10 @@ export function applyPreset(
   }
   // Before/after rules (review B5): the reorder endpoint refuses rule-violating
   // stacks; the preset path must enforce the same gate before writing.
-  const { bundles } = readBundleStack(profileDir)
-  const merged = mergeOrder(bundles, preset.bundleOrder)
+  const { bundles } = readBundleStack(profileDir, dshInstallDir)
+  const merged = mergeOrder(bundles, preset.bundleOrder, dshInstallDir)
   if (merged.ok) {
-    const conflicts = validateOrder(merged.bundles, readBundleRules(profileDir))
+    const conflicts = validateOrder(merged.bundles, readBundleRules(profileDir, dshInstallDir))
     if (conflicts.length > 0) {
       logEvent('warn', 'preset', `apply "${name}" rejected by before/after rules: ${conflicts.map(c => c.reason).join('; ')}`)
       return {
@@ -305,14 +307,14 @@ export function applyPreset(
     }
   }
 
-  const preview = previewPreset(profileDir, name)
+  const preview = previewPreset(profileDir, name, dshInstallDir)
   const captured = createProfileSnapshot(profileDir, maxSnapshots)
   if (!captured.ok) {
     logEvent('error', 'preset', `apply "${name}" refused: ${captured.error}`)
     return { ok: false, error: captured.error }
   }
   const snapshot = captured.snapshot
-  const ordered = applyBundleOrder(profileDir, preset.bundleOrder)
+  const ordered = applyBundleOrder(profileDir, preset.bundleOrder, dshInstallDir)
   if (!ordered.ok) {
     return { ok: false, error: ordered.error }
   }

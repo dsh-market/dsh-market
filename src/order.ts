@@ -28,6 +28,41 @@ export const INBOX_BUNDLES = new Set([
   '@deepseek-ai/dsh-sdk-app',
 ])
 
+/**
+ * True when the installation anchor points inside an Electron `app.asar`
+ * archive. Inside an archive every filesystem probe answers "absent", so the
+ * host's own `@deepseek-ai/*` bundles cannot be told from community ones by
+ * name alone (#676, #1281, #1402); the layout is the only reliable signal.
+ *
+ * It used to be two fixed name lists — `dsh-experimental-agent-team-profile`
+ * as a bundle, `dsh-mcp-client` as a loader — and every name a Desktop build
+ * shipped that was not on them reproduced the same false "will fail to boot".
+ * A list of which bundles a host ships cannot be maintained from inside a
+ * market that cannot see the host.
+ */
+export function isPackagedDesktopInstall(dshInstallDir: string | null): boolean {
+  return dshInstallDir !== null && /[/\\]app\.asar[/\\]/iu.test(dshInstallDir)
+}
+
+/** Resolve an omitted anchor the same way analyzeProfile/trialValidate do. */
+function resolveInstallDir(dshInstallDir: string | null | undefined): string | null {
+  return dshInstallDir === undefined ? findDshInstallDir() : dshInstallDir
+}
+
+/**
+ * Bundle names the running host supplies in-box and that must stay put: the
+ * fixed in-box list, plus on a packaged Desktop build every `@deepseek-ai/*`
+ * bundle (the host owns that scope there even inside app.asar). Shared with
+ * check.ts so the check report, ordering, trial validation and presets all
+ * draw the same community boundary (#1493).
+ */
+export function isHostProvidedBundle(name: string, dshInstallDir: string | null): boolean {
+  // Packaged Desktop hides its installation inside app.asar; every
+  // `@deepseek-ai/*` bundle there is supplied by the host (#676).
+  return INBOX_BUNDLES.has(name)
+    || (isPackagedDesktopInstall(dshInstallDir) && name.startsWith('@deepseek-ai/'))
+}
+
 /** The bundle stack as it appears in the profile manifest. */
 export interface BundleStack {
   /** Full ordered list from dsh.profile.bundles. */
@@ -51,9 +86,15 @@ export interface OrderConflict {
   reason: string
 }
 
-/** Read the profile's bundle stack (empty when the manifest is unreadable). */
-export function readBundleStack(profileDir: string): BundleStack {
+/**
+ * Read the profile's bundle stack (empty when the manifest is unreadable).
+ * `dshInstallDir` selects the host layout: a packaged Desktop install owns
+ * every `@deepseek-ai/*` bundle, so those are fixed host bundles rather than
+ * reorderable community ones (#1493).
+ */
+export function readBundleStack(profileDir: string, dshInstallDir?: string | null): BundleStack {
   try {
+    const install = resolveInstallDir(dshInstallDir)
     const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as {
       dsh?: { profile?: { bundles?: unknown } }
     }
@@ -62,7 +103,7 @@ export function readBundleStack(profileDir: string): BundleStack {
       : []
     return {
       bundles,
-      community: bundles.filter(name => !INBOX_BUNDLES.has(name)),
+      community: bundles.filter(name => !isHostProvidedBundle(name, install)),
     }
   } catch {
     return { bundles: [], community: [] }
@@ -104,8 +145,8 @@ function resolveBundlePackageJson(profileDir: string, name: string): string | nu
  * (`dsh.bundle.order.{before,after}` — a list of bundle package names).
  * Unresolvable packages and missing declarations contribute nothing.
  */
-export function readBundleRules(profileDir: string): BundleRule[] {
-  const { bundles } = readBundleStack(profileDir)
+export function readBundleRules(profileDir: string, dshInstallDir?: string | null): BundleRule[] {
+  const { bundles } = readBundleStack(profileDir, dshInstallDir)
   const rules: BundleRule[] = []
   for (const name of bundles) {
     const packageJson = resolveBundlePackageJson(profileDir, name)
@@ -174,8 +215,13 @@ export function validateOrder(bundleNames: string[], rules: BundleRule[]): Order
  * not a permutation of the community bundles (duplicates, additions,
  * omissions, official names).
  */
-export function mergeOrder(bundles: string[], newOrder: string[]): { ok: true; bundles: string[] } | { ok: false; error: string } {
-  const communitySet = new Set(bundles.filter(name => !INBOX_BUNDLES.has(name)))
+export function mergeOrder(
+  bundles: string[],
+  newOrder: string[],
+  dshInstallDir?: string | null,
+): { ok: true; bundles: string[] } | { ok: false; error: string } {
+  const install = resolveInstallDir(dshInstallDir)
+  const communitySet = new Set(bundles.filter(name => !isHostProvidedBundle(name, install)))
   if (new Set(newOrder).size !== newOrder.length) {
     return { ok: false, error: 'duplicate bundle names in the new order / 新顺序包含重复的 bundle' }
   }
@@ -191,7 +237,7 @@ export function mergeOrder(bundles: string[], newOrder: string[]): { ok: true; b
   let cursor = 0
   for (let index = 0; index < merged.length; index += 1) {
     const name = merged[index]
-    if (name === undefined || INBOX_BUNDLES.has(name)) continue
+    if (name === undefined || isHostProvidedBundle(name, install)) continue
     merged[index] = newOrder[cursor]
     cursor += 1
   }
@@ -214,8 +260,10 @@ export function mergeOrder(bundles: string[], newOrder: string[]): { ok: true; b
 export function suggestOrder(
   bundleNames: string[],
   rules: BundleRule[],
+  dshInstallDir?: string | null,
 ): { ok: true; order: string[] } | { ok: false; cycle: string[] } | null {
-  const names = bundleNames.filter(name => !INBOX_BUNDLES.has(name))
+  const install = resolveInstallDir(dshInstallDir)
+  const names = bundleNames.filter(name => !isHostProvidedBundle(name, install))
   const inOrder = new Set(names)
   const active = rules.filter(rule => inOrder.has(rule.name))
   // No rule applies to the current stack — nothing to suggest.
@@ -275,9 +323,13 @@ export function suggestOrder(
  * omissions). On any failure the manifest is left untouched.
  * @returns the new full stack on success, or an error description.
  */
-export function applyBundleOrder(profileDir: string, newOrder: string[]): { ok: true; bundles: string[] } | { ok: false; error: string } {
-  const { bundles } = readBundleStack(profileDir)
-  const merged = mergeOrder(bundles, newOrder)
+export function applyBundleOrder(
+  profileDir: string,
+  newOrder: string[],
+  dshInstallDir?: string | null,
+): { ok: true; bundles: string[] } | { ok: false; error: string } {
+  const { bundles } = readBundleStack(profileDir, dshInstallDir)
+  const merged = mergeOrder(bundles, newOrder, dshInstallDir)
   if (!merged.ok) return merged
   try {
     const manifestPath = join(profileDir, 'package.json')

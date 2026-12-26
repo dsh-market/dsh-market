@@ -13230,6 +13230,69 @@ describe('a pinned install is judged on its own release, not on latest (#581)', 
       uninstallBed.dispose()
     }
   })
+
+  it('syncs disabled/groups on a reloaded fiber and persists the final uninstall log after HMR dispose (#1491)', async () => {
+    const pkgName = '@deepseek-ai/dsh-subagent-codex'
+    const keeper = 'dshm-harmless-fixture'
+    fake.npm[pkgName] = {
+      latest: '0.3.0-rc.5',
+      versions: {
+        '0.3.0-rc.5': { manifest: { dsh: { bundle: { patch: 'cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    fake.npm[keeper] = {
+      latest: '1.0.0',
+      versions: {
+        '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await runDshPlugin('web', ['add', `${pkgName}@0.3.0-rc.5`])).exitCode).toBe(0)
+    expect((await runDshPlugin('web', ['add', `${keeper}@1.0.0`])).exitCode).toBe(0)
+
+    // Seed disabled + group membership on disk like the #1491 follow-up report.
+    hot.disabled = new Set([pkgName])
+    hot.groups = { 'fix1491-cleanup-group': [pkgName, keeper] }
+    hot.groupOrder = ['fix1491-cleanup-group']
+
+    let oldBed!: ReturnType<typeof createTestbed>
+    let reloadedBed: ReturnType<typeof createTestbed> | null = null
+    oldBed = createTestbed({ hostReplayWaitMs: 1_000 }, {
+      runPlugin: async (profile, argv) => {
+        const res = await runDshPlugin(profile, argv)
+        if (argv[0] === 'remove' && argv[1] === pkgName) {
+          // Profile HMR watches package.json, disposes the old market fiber,
+          // and mounts the replacement fiber BEFORE the old fiber reaches its
+          // post-uninstall disk cleanup (#1491 follow-up).
+          oldBed.deactivateHost()
+          oldBed.dispose()
+          reloadedBed = createTestbed({ hostReplayWaitMs: 0 })
+        }
+        return res
+      },
+    })
+
+    try {
+      const answer = await oldBed.dispatch('POST', '/dsh-market/uninstall', { name: pkgName })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
+      expect(reloadedBed).not.toBeNull()
+
+      // The replacement fiber booted while disk still held the old disabled/group
+      // rows; its immediate GET /installed must reflect the post-uninstall disk state.
+      const installedRes = await reloadedBed!.dispatch('GET', '/dsh-market/installed')
+      expect(installedRes.status).toBe(200)
+      expect(installedRes.json.disabled).toEqual([])
+      expect(installedRes.json.groups).toEqual({ 'fix1491-cleanup-group': [keeper] })
+
+      // The final `uninstall` event from the disposed fiber must still land in log.ndjson.
+      const persistedLog = readFileSync(join(fake.profileDir, '.dsh-market', 'log.ndjson'), 'utf8')
+      expect(persistedLog).toContain('"event":"uninstall"')
+      expect(persistedLog).toContain(`${pkgName} exit=0`)
+    } finally {
+      reloadedBed?.dispose()
+      oldBed.dispose()
+    }
+  })
 })
 
 describe('Issue #991 Desktop stable npm update route', () => {

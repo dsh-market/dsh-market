@@ -32,6 +32,8 @@ const PERSISTENT_MAX_BYTES = 256 * 1024
 
 const entries: LogEntry[] = []
 let persistentFile: string | null = null
+/** Owning mount token so an older fiber's dispose never clears a newer mount's sink (#1491). */
+let persistentSinkToken: symbol | null = null
 /** Bytes in the sink file, tracked so the cap holds without a stat per event. */
 let persistentBytes = 0
 
@@ -53,7 +55,12 @@ function sanitize(text: string): string {
  * @param event - short machine-ish event name (e.g. `install`, `hot-mount`).
  * @param detail - free-form context; credentials and home paths are masked.
  */
-export function logEvent(level: LogLevel, event: string, detail: string): void {
+export function logEvent(
+  level: LogLevel,
+  event: string,
+  detail: string,
+  options?: { fallbackFile?: string },
+): void {
   // A drain probe replays a route only to capture its target. Writing the
   // same "pinned to" lines a second time would claim an operation happened
   // before the operation was even accepted.
@@ -66,23 +73,33 @@ export function logEvent(level: LogLevel, event: string, detail: string): void {
   }
   entries.push(entry)
   if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES)
-  if (persistentFile === null) return
+  if (persistentFile !== null) {
+    try {
+      const line = `${JSON.stringify(entry)}\n`
+      appendFileSync(persistentFile, line)
+      // Bytes, not UTF-16 units: CJK detail is 3 bytes a character on disk,
+      // and the counter has to agree with `statSync().size` it started from.
+      persistentBytes += Buffer.byteLength(line)
+      // Trimming only on mount left the cap unenforced for the life of a
+      // process: 20k events grew the file to 3.2 MB in a measurement, and a
+      // retry loop is exactly the situation that both logs hardest and never
+      // restarts. Re-trim in place once the ceiling is crossed.
+      if (persistentBytes > PERSISTENT_MAX_BYTES) trimPersistentLog(persistentFile)
+    } catch {
+      // Only append failures reach this: a read-only or full disk. The
+      // in-memory log still serves this session's export; persistence
+      // disables itself so one bad write cannot break every future event.
+      persistentFile = null
+      persistentSinkToken = null
+    }
+    return
+  }
+  if (options?.fallbackFile === undefined) return
   try {
-    const line = `${JSON.stringify(entry)}\n`
-    appendFileSync(persistentFile, line)
-    // Bytes, not UTF-16 units: CJK detail is 3 bytes a character on disk,
-    // and the counter has to agree with `statSync().size` it started from.
-    persistentBytes += Buffer.byteLength(line)
-    // Trimming only on mount left the cap unenforced for the life of a
-    // process: 20k events grew the file to 3.2 MB in a measurement, and a
-    // retry loop is exactly the situation that both logs hardest and never
-    // restarts. Re-trim in place once the ceiling is crossed.
-    if (persistentBytes > PERSISTENT_MAX_BYTES) trimPersistentLog(persistentFile)
+    mkdirSync(dirname(options.fallbackFile), { recursive: true })
+    appendFileSync(options.fallbackFile, `${JSON.stringify(entry)}\n`)
   } catch {
-    // Only append failures reach this: a read-only or full disk. The
-    // in-memory log still serves this session's export; persistence
-    // disables itself so one bad write cannot break every future event.
-    persistentFile = null
+    // Best-effort persistence for an in-flight request finishing after dispose.
   }
 }
 
@@ -110,19 +127,31 @@ function trimPersistentLog(file: string): void {
  * configure, so one long-lived profile cannot grow it without bound.
  * @param file - the sink file, or null to disable persistence.
  */
-export function configurePersistentLog(file: string | null): void {
+export function configurePersistentLog(file: string | null): () => void {
+  if (file === null) {
+    persistentFile = null
+    persistentSinkToken = null
+    return () => {}
+  }
+  const token = Symbol('persistent-log')
   persistentFile = file
-  if (file === null) return
+  persistentSinkToken = token
   try {
     mkdirSync(dirname(file), { recursive: true })
     persistentBytes = existsSync(file) ? statSync(file).size : 0
-    if (persistentBytes <= PERSISTENT_MAX_BYTES) return
-    trimPersistentLog(file)
+    if (persistentBytes > PERSISTENT_MAX_BYTES) trimPersistentLog(file)
   } catch {
     // Only configure-time filesystem failures reach this (the directory
     // cannot be created, the file cannot be read or rewritten). The market
     // must mount regardless; the session simply runs memory-only.
     persistentFile = null
+    persistentSinkToken = null
+  }
+  return () => {
+    if (persistentSinkToken === token) {
+      persistentFile = null
+      persistentSinkToken = null
+    }
   }
 }
 

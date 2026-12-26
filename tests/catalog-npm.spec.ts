@@ -14,7 +14,8 @@
 
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { catalogFromPackage, fileFromTarball, fileFromTarballAsync } from '../src/catalog-npm.ts'
+import { TarballTooLargeError, catalogFromPackage, fileFromTarball, fileFromTarballAsync, tarFileReaderAsync } from '../src/catalog-npm.ts'
+import { DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES } from '../src/tarball.ts'
 
 const CATALOG = { updated: '2026-08-22', count: 1, categories: {}, plugins: [{ name: 'p' }] }
 
@@ -250,9 +251,28 @@ describe('catalogFromPackage', () => {
     return tarball([['package/plugins.json', JSON.stringify(CATALOG)]])
   }
 
-  it('resolves a root-relative dist.tarball against the registry host (#1117)', async () => {
+  /**
+   * The host root of a prefixed registry is usually some other site: there
+   * the URL answered an HTML page, and gunzip failed with "incorrect header
+   * check" (#1497).
+   */
+  it('keeps the registry prefix for a root-relative dist.tarball (#1497)', async () => {
     expect(await relativeTarball('/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz'))
-      .toBe('http://npm.example.internal/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz')
+      .toBe('http://npm.example.internal/npm/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz')
+  })
+
+  it('does not repeat a prefix the root-relative dist.tarball already carries (#1497)', async () => {
+    expect(await relativeTarball('/npm/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz'))
+      .toBe('http://npm.example.internal/npm/awesome-dsh-plugin/-/awesome-dsh-plugin-2026.8.22.tgz')
+  })
+
+  it('prefixes a root-relative package whose name starts like the prefix (#1497)', async () => {
+    expect(await relativeTarball('/npm-tools/-/npm-tools-2026.8.22.tgz'))
+      .toBe('http://npm.example.internal/npm/npm-tools/-/npm-tools-2026.8.22.tgz')
+  })
+
+  it('resolves a protocol-relative dist.tarball to that host (#1497)', async () => {
+    expect(await relativeTarball('//cdn.example.test/a.tgz')).toBe('http://cdn.example.test/a.tgz')
   })
 
   it('resolves a path with no leading slash under the registry prefix (#1117)', async () => {
@@ -269,5 +289,40 @@ describe('catalogFromPackage', () => {
     const bytes = await fileFromTarballAsync(gz, 'package/plugins.json')
     expect(bytes?.toString('utf8')).toBe(JSON.stringify(CATALOG))
     expect(await fileFromTarballAsync(gz, 'package/missing.json')).toBeNull()
+  })
+
+  it('decompresses a catalog tarball larger than the 32 MiB general tarball cap (#1500)', async () => {
+    // Pad valid JSON past DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES (32 MiB).
+    // Spaces compress to ~35 KiB so the test stays fast while exercising the
+    // real inflation cap that broke 1.89.0-beta.1 once the catalog neared 32 MiB.
+    const padded = `${JSON.stringify(CATALOG)}${' '.repeat(DEFAULT_MAX_TARBALL_DECOMPRESSED_BYTES + 64 * 1024)}`
+    const largeGz = tarball([['package/plugins.json', padded]])
+
+    await expect(fileFromTarballAsync(largeGz, 'package/plugins.json')).rejects.toBeInstanceOf(TarballTooLargeError)
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.endsWith('/latest')) {
+        return new Response(JSON.stringify({
+          version: '2026.1225.40680',
+          dist: { tarball: `${REGISTRY}/dsh-plugin-catalog/-/dsh-plugin-catalog-2026.1225.40680.tgz` },
+        }), { status: 200 })
+      }
+      return new Response(largeGz, { status: 200 })
+    }))
+
+    await expect(catalogFromPackage(REGISTRY, 'dsh-plugin-catalog'))
+      .resolves.toEqual({ version: '2026.1225.40680', data: CATALOG })
+  })
+
+  it('throws TarballTooLargeError across sync, async, and reader helpers when a cap is exceeded (#1500)', async () => {
+    const gz = tarball([['package/plugins.json', JSON.stringify(CATALOG)]])
+    expect(() => fileFromTarball(gz, 'package/plugins.json', 512)).toThrow(TarballTooLargeError)
+    await expect(fileFromTarballAsync(gz, 'package/plugins.json', 512)).rejects.toBeInstanceOf(TarballTooLargeError)
+    await expect(tarFileReaderAsync(gz, 512)).rejects.toBeInstanceOf(TarballTooLargeError)
+
+    stub()
+    await expect(catalogFromPackage(REGISTRY, 'awesome-dsh-plugin', undefined, 'package/plugins.json', 512))
+      .rejects.toBeInstanceOf(TarballTooLargeError)
   })
 })

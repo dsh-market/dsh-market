@@ -337,4 +337,19 @@ describe('URL userinfo redaction', () => {
     const elapsedMs = performance.now() - started
     expect(elapsedMs).toBeLessThan(200)
   })
+
+  it('scopes sink release to its mount token and writes fallbackFile after dispose (#1491)', () => {
+    const releaseFirst = configurePersistentLog(logFile)
+    const releaseSecond = configurePersistentLog(logFile)
+    // An older fiber disposing after a newer mount must not clear the active sink.
+    releaseFirst()
+    logEvent('info', 'uninstall', 'kept-by-newer-mount')
+    expect(readPersistentLog(logFile).some(line => line.includes('kept-by-newer-mount'))).toBe(true)
+
+    // Once all mounts release the sink, an explicit fallbackFile still persists
+    // an in-flight route's completion event to log.ndjson.
+    releaseSecond()
+    logEvent('info', 'uninstall', 'after-dispose-completion', { fallbackFile: logFile })
+    expect(readPersistentLog(logFile).some(line => line.includes('after-dispose-completion'))).toBe(true)
+  })
 })
