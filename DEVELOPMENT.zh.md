@@ -239,7 +239,7 @@ node scripts/preflight.mjs                        # 发布前打包完整性预�
 对着本机真实 DSH 宿主跑 E2E 测试：
 
 ```sh
-DSHM_E2E_DSH=/path/to/dsh npm run test:e2e
+DSHM_E2E_DSH=/path/to/dsh npm run test:web
 ```
 
 ### 如果确实需要 Fork 维护自研版本

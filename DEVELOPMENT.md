@@ -239,7 +239,7 @@ node scripts/preflight.mjs                        # Verify package publish invar
 Real-host E2E tests against a local DSH CLI binary:
 
 ```sh
-DSHM_E2E_DSH=/path/to/dsh npm run test:e2e
+DSHM_E2E_DSH=/path/to/dsh npm run test:web
 ```
 
 ### If you maintain a fork
