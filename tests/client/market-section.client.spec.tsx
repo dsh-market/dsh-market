@@ -7046,9 +7046,8 @@ describe('blocked plugins (#657)', () => {
     await waitFor(() => expect(screen.queryByText('Loop task runner')).toBeNull())
     expect(await screen.findByText(en.blockMoved)).toBeTruthy()
     await openHeadMenu(en.tabBlocked + ' (1)')
-    const hidden = (await screen.findByText('Loop task runner')).closest('[class*="card"]') as HTMLElement
-    fireEvent.click(within(hidden).getByRole('button', { name: en.groupMore }))
-    fireEvent.click(screen.getByRole('menuitem', { name: en.blockRemove }))
+    // The hidden list restores in one click: no catalog card, no nested "···" menu.
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp('^' + en.blockRemove) }))
     await waitFor(() => expect(screen.getByText(en.blockedEmpty)).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: en.tabDiscover }))
     expect(await screen.findByText('Loop task runner')).toBeTruthy()
@@ -7163,6 +7162,149 @@ describe('blocked plugins (#657)', () => {
       const call = fetchCalls.find(c => c.path === '/dsh-market/block')
       expect(call?.body).toEqual({ name: 'dsh-loop-pkg', blocked: false })
     })
+  })
+
+  it('lists hidden catalog entries as compact rows with a direct visible unhide button', async () => {
+    const state = { blocked: ['dsh-loop', 'dsh-notify'] }
+    stubFetch({
+      '/dsh-market/installed': () => ({
+        profile: 'web', installed: {}, live: [], disabled: [], groups: {}, groupOrder: [],
+        favorites: [], blocked: [...state.blocked],
+      }),
+      '/dsh-market/block': (body: any) => {
+        const name = String(body.name)
+        state.blocked = body.blocked === true
+          ? [...new Set([...state.blocked, name])]
+          : state.blocked.filter(entry => entry !== name)
+        return { ok: true, blocked: [...state.blocked] }
+      },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('Whale theme')
+    await openHeadMenu(new RegExp(`^${en.tabBlocked}`))
+    // Both catalog-listed entries use the same compact row pattern as missing ones.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: new RegExp('^' + en.blockRemove) })).toHaveLength(2))
+    expect(document.querySelectorAll(`.${css.card}`)).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: en.install })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.groupMore })).toBeNull()
+
+    const row = screen.getByText('dsh-loop').closest(`.${css.blockedBarRow}`) as HTMLElement
+    expect(row).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: new RegExp('^' + en.blockRemove) }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: new RegExp('^' + en.blockRemove) })).toHaveLength(1))
+    const calls = fetchCalls.filter(call => call.path === '/dsh-market/block')
+    expect(calls[calls.length - 1]?.body).toEqual({ name: 'dsh-loop', blocked: false })
+  })
+
+  it('unhides a catalog entry by its stored block alias, not a different catalog name', async () => {
+    const fork = {
+      name: 'loop-repo', owner: 'alice', url: 'https://github.com/alice/loop-repo', category: 'tools',
+      npm: 'dsh-loop-pkg', stars: 1, added: '2026-08-01', description: { en: 'Forked loop', zh: '分叉循环' }, install: '',
+    }
+    const state = { blocked: ['dsh-loop-pkg'] }
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'live',
+        registry: { ...REGISTRY, plugins: [...REGISTRY.plugins, fork] },
+      },
+      '/dsh-market/installed': () => ({
+        profile: 'web',
+        installed: { 'my-loop': 'link:../my-loop' },
+        live: [],
+        disabled: [],
+        blocked: [...state.blocked],
+        repoIdentities: { 'my-loop': ['alice/loop-repo'] },
+      }),
+      '/dsh-market/block': (body: any) => {
+        if (body.blocked !== false) return { ok: false, blocked: [...state.blocked] }
+        // Removing only an exact stored match keeps an unrelated catalog name a no-op.
+        state.blocked = state.blocked.filter(entry => entry !== String(body.name))
+        return { ok: true, blocked: [...state.blocked] }
+      },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('Whale theme')
+    await openHeadMenu(new RegExp(`^${en.tabBlocked}`))
+    const row = (await screen.findByText('loop-repo')).closest(`.${css.blockedBarRow}`) as HTMLElement
+    expect(row).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: new RegExp('^' + en.blockRemove) }))
+    await waitFor(() => expect(state.blocked).toEqual([]))
+    expect(screen.getByText(en.blockedEmpty)).toBeTruthy()
+  })
+
+  it('distinguishes hidden plugins that share a repo name but belong to different owners', async () => {
+    const alicePlugin = {
+      name: 'shared-name', owner: 'alice', url: 'https://github.com/alice/shared-name', category: 'tools',
+      npm: 'dsh-alice-shared', stars: 1, added: '2026-08-01', description: { en: 'Alice shared', zh: 'Alice 共享' }, install: '',
+    }
+    const bobPlugin = {
+      name: 'shared-name', owner: 'bob', url: 'https://github.com/bob/shared-name', category: 'tools',
+      npm: 'dsh-bob-shared', stars: 1, added: '2026-08-01', description: { en: 'Bob shared', zh: 'Bob 共享' }, install: '',
+    }
+    const state = { blocked: ['dsh-alice-shared', 'dsh-bob-shared'] }
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'live',
+        registry: { ...REGISTRY, plugins: [...REGISTRY.plugins, alicePlugin, bobPlugin] },
+      },
+      '/dsh-market/installed': () => ({
+        profile: 'web', installed: {}, live: [], disabled: [], blocked: [...state.blocked],
+      }),
+      '/dsh-market/block': (body: any) => {
+        if (body.blocked !== false) return { ok: false, blocked: [...state.blocked] }
+        state.blocked = state.blocked.filter(entry => entry !== String(body.name))
+        return { ok: true, blocked: [...state.blocked] }
+      },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('Whale theme')
+    await openHeadMenu(new RegExp(`^${en.tabBlocked}`))
+
+    // Two compact rows (no cards), both showing the shared label, but each with
+    // a distinct muted identity, a distinct full-identity tooltip and a distinct
+    // accessible name on its unhide button.
+    await waitFor(() => expect(document.querySelectorAll(`.${css.blockedBarRow}`)).toHaveLength(2))
+    expect(document.querySelectorAll(`.${css.card}`)).toHaveLength(0)
+    const rows = Array.from(document.querySelectorAll(`.${css.blockedBarRow}`)) as HTMLElement[]
+    const aliceRow = rows.find(row => row.textContent?.includes('alice')) as HTMLElement
+    const bobRow = rows.find(row => row.textContent?.includes('bob')) as HTMLElement
+    expect(aliceRow).toBeTruthy()
+    expect(bobRow).toBeTruthy()
+    expect(aliceRow).not.toBe(bobRow)
+    expect(within(aliceRow).getByText('shared-name')).toBeTruthy()
+    expect(within(bobRow).getByText('shared-name')).toBeTruthy()
+    expect(aliceRow.textContent).not.toBe(bobRow.textContent)
+    expect(aliceRow.textContent).toContain('dsh-alice-shared')
+    expect(bobRow.textContent).toContain('dsh-bob-shared')
+
+    const aliceName = aliceRow.querySelector(`.${css.blockedBarName}`) as HTMLElement
+    const bobName = bobRow.querySelector(`.${css.blockedBarName}`) as HTMLElement
+    const aliceTitle = aliceName.getAttribute('title')
+    const bobTitle = bobName.getAttribute('title')
+    expect(aliceTitle).toContain('alice/shared-name')
+    expect(bobTitle).toContain('bob/shared-name')
+    expect(aliceTitle).not.toBe(bobTitle)
+
+    const aliceBtn = within(aliceRow).getByRole('button', { name: new RegExp(`^${en.blockRemove} `) })
+    const bobBtn = within(bobRow).getByRole('button', { name: new RegExp(`^${en.blockRemove} `) })
+    expect(aliceBtn).toBeTruthy()
+    expect(bobBtn).toBeTruthy()
+    expect(aliceBtn.getAttribute('aria-label')).toBe(`${en.blockRemove} alice/shared-name · dsh-alice-shared`)
+    expect(bobBtn.getAttribute('aria-label')).toBe(`${en.blockRemove} bob/shared-name · dsh-bob-shared`)
+    expect(aliceBtn.getAttribute('aria-label')).not.toBe(bobBtn.getAttribute('aria-label'))
+
+    // Restoring Alice must remove ONLY her stored package name; Bob stays hidden.
+    fireEvent.click(aliceBtn)
+    await waitFor(() => expect(state.blocked).toEqual(['dsh-bob-shared']))
+    const blockCalls = fetchCalls.filter(call => call.path === '/dsh-market/block')
+    expect(blockCalls[blockCalls.length - 1]?.body).toEqual({ name: 'dsh-alice-shared', blocked: false })
+    await waitFor(() => expect(document.querySelectorAll(`.${css.blockedBarRow}`)).toHaveLength(1))
+    const remaining = document.querySelector(`.${css.blockedBarRow}`) as HTMLElement
+    expect(remaining.textContent).toContain('bob')
+    expect(remaining.textContent).toContain('dsh-bob-shared')
+    expect(screen.getByRole('button', { name: `${en.blockRemove} bob/shared-name · dsh-bob-shared` })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: `${en.blockRemove} alice/shared-name · dsh-alice-shared` })).toBeNull()
+    expect(screen.queryByText(en.blockedEmpty)).toBeNull()
   })
 })
 

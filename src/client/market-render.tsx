@@ -216,6 +216,9 @@ export function useMarketRender(c: MarketRenderIn) {
     </div>
   )
 
+  const blockTargetOf = (plugin: RegistryPlugin): string =>
+    blockToggleName(blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints)))
+
   const renderPluginMenu = (plugin: RegistryPlugin, key = plugin.url) => {
     const aliases = blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints))
     const hidden = aliases.some(name => blockedNameSet.has(name))
@@ -226,7 +229,7 @@ export function useMarketRender(c: MarketRenderIn) {
         onSelect={(id) => {
           setPluginMenuUrl(null)
           if (id === 'favorite') toggleFavorite(plugin.url)
-          if (id === 'block') toggleBlock(blockToggleName(aliases))
+          if (id === 'block') toggleBlock(blockTargetOf(plugin))
         }}
         align="end"
         portal
@@ -1216,7 +1219,7 @@ export function useMarketRender(c: MarketRenderIn) {
   const updateCheckFailed = updateCheck.failed === null
     || (updateCheck.failed.size > 0 && updateCheck.failed.size >= Object.keys(updateCheck.updates).length)
   return {
-    anyThemePlugins, applyGroupTheme, authoredDescription, batchActions, canOrganizeByCategory, capabilityDetail,
+    anyThemePlugins, applyGroupTheme, authoredDescription, batchActions, blockTargetOf, canOrganizeByCategory, capabilityDetail,
     categories, catsExpanded, doOrganizeByCategory, eligibleMarketVersion, groupQuery, hasUpdates,
     heldMarketVersion, installedBlurb, installedThemeNames, labelledCheckbox, matchesInstalledQuery,
     missingRestoreCount, onOffSwitch, openThemePanel, orderedInstalledEntries, organizingByCategory,
