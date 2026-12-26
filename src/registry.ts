@@ -5,7 +5,7 @@
 
 import { BODY_STALL_TIMEOUT_MS, HEADERS_TIMEOUT_MS, readBodyWhileProgressing } from './body-progress.ts'
 import { logEvent } from './log.ts'
-import { configuredProxy, describeFetchError, marketFetch } from './net.ts'
+import { configuredProxy, describeFetchError, fetchErrorDetails, marketFetch } from './net.ts'
 import { TarballTooLargeError, catalogFromPackage } from './catalog-npm.ts'
 import {
   discardServed, forgetServedAll, readServed, scheduleServedWrite, type ServedRecord,
@@ -491,6 +491,8 @@ function publishServed(revision: number, snapshot: ServedSnapshot, persist: bool
   scheduleServedWrite(record)
 }
 
+type CatalogFailure = { source: string; reason: string; dnsHost?: string }
+
 async function fetchCatalog(region: Region, ownSources: number, catalogSources: CatalogSource[], revision: number): Promise<Registry> {
   const started = Date.now()
   let last: unknown
@@ -505,7 +507,7 @@ async function fetchCatalog(region: Region, ownSources: number, catalogSources: 
    * first. Which source said what IS the diagnosis here — the two fail for
    * different reasons, and usually only one of them is worth acting on.
    */
-  const failures: { source: string; reason: string }[] = []
+  const failures: CatalogFailure[] = []
   // Sources in order, each a fallback for the one before it. The catalog is
   // the FIRST request the market makes, so a mirror that has gone down must
   // mean a slow market rather than an empty one — the list ends at the
@@ -610,10 +612,15 @@ async function fetchCatalog(region: Region, ownSources: number, catalogSources: 
         return servedBy(data)
       } catch (error) {
         last = error
-        failures.push({
-          source: sourceKey(source),
-          reason: describeFetchError(error),
-        })
+        const { reason, code, hostname } = fetchErrorDetails(error)
+        // A proxy or tarball host can be shared by otherwise distinct sources.
+        // Prefer the name Node actually tried to resolve when it is available.
+        let dnsHost: string | undefined
+        if (code === 'EAI_AGAIN' || code === 'ENOTFOUND') {
+          const url = source.kind === 'npm' ? source.registry : source.url
+          dnsHost = (hostname ?? URL.parse(url)?.hostname)?.toLowerCase().replace(/\.$/u, '')
+        }
+        failures.push({ source: key, reason, dnsHost })
         // Exceeding the decompressed size cap is a deterministic property of
         // the published tarball, not a transient network glitch; retrying the
         // same mirror would only re-download the same multi-megabyte archive
@@ -649,11 +656,16 @@ export function describeFetchFailure(
   error: unknown,
   elapsedMs: number,
   attempts = 2,
-  failures: readonly { source: string; reason: string }[] = [],
+  failures: readonly CatalogFailure[] = [],
 ): string {
   const reason = describeFetchError(error)
   const proxy = configuredProxy()
   const parts = [`${reason} (${String(Math.round(elapsedMs / 1000))}s, ${String(attempts)} attempts)`]
+  // Keep the hint ahead of the attempt list: merged catalogs clip this detail at 400 characters.
+  // Retries on a single host and mixed failures do not point to a shared DNS problem (#1489).
+  if (failures.every(entry => entry.dnsHost) && new Set(failures.map(entry => entry.dnsHost)).size > 1) {
+    parts.push('Multiple catalog hosts could not be resolved. Please check your local DNS and network connection.')
+  }
   if (proxy !== null) {
     parts.push(`tried through the configured proxy ${proxy.replace(/\/\/[^@]*@/u, '//***@')}`)
   }
