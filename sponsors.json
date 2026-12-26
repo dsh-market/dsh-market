@@ -1,174 +1,177 @@
 {
-  "revision": 1,
+  "revision": 2,
   "pinned": [
     "dsh-tokenbank-provider",
     "https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider"
   ],
   "sponsors": [
-  {
-    "id": "modelgo",
-    "tier": "title",
-    "name": {
-      "zh": "ModelGo",
-      "en": "ModelGo",
-      "ja": "ModelGo"
+    {
+      "id": "modelgo",
+      "tier": "title",
+      "name": {
+        "zh": "ModelGo",
+        "en": "ModelGo",
+        "ja": "ModelGo"
+      },
+      "scope": {
+        "zh": "企业级 AI 大模型 API",
+        "en": "Enterprise AI model API",
+        "ja": "エンタープライズ向け AI モデル API"
+      },
+      "url": "https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-market&ad_group_id=readme",
+      "logo": "assets/partners/modelgo.svg",
+      "logoDark": "assets/partners/modelgo-dark.svg",
+      "mark": "assets/partners/modelgo.svg",
+      "site": "site/assets/modelgo.svg",
+      "readme": {
+        "zh": "感谢 <strong>ModelGo</strong> 赞助本项目！<br>ModelGo 提供企业级 AI 大模型 API 服务，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等最新主流 AI 模型。<strong>当前注册即享 6 折 DeepSeek V4.1 Flash，首充赠最高 $25！</strong>立即体验：<a href=\"{url}\">ModelGo 官网</a>",
+        "en": "Thanks to <strong>ModelGo</strong> for sponsoring this project!<br>ModelGo provides an enterprise-grade AI model API: one API key reaches the latest mainstream models, including Claude, GPT, Gemini and DeepSeek. <strong>Sign up now for 40% off DeepSeek V4.1 Flash, and get up to $25 extra on your first top-up!</strong> Try it: <a href=\"{url}\">ModelGo website</a>"
+      },
+      "until": null,
+      "utm": {
+        "readme": "readme",
+        "site": "website",
+        "market": "market_search",
+        "plugin": "market_first_plugin"
+      },
+      "siteWidth": 104,
+      "markWidth": 64,
+      "readmeBox": 150,
+      "plugins": [
+        "@model-go/dsh-modelgo-provider"
+      ]
     },
-    "scope": {
-      "zh": "企业级 AI 大模型 API",
-      "en": "Enterprise AI model API",
-      "ja": "エンタープライズ向け AI モデル API"
+    {
+      "id": "qiniu",
+      "tier": "title",
+      "name": {
+        "zh": "七牛云",
+        "en": "Qiniu Cloud",
+        "ja": "七牛云 (Qiniu Cloud)"
+      },
+      "scope": {
+        "zh": "企业级 MaaS 平台",
+        "en": "Enterprise MaaS platform",
+        "ja": "エンタープライズ MaaS プラットフォーム"
+      },
+      "url": "https://www.qiniu.com/ai/free-models/conatus-2026?utm_source=dsh-market&utm_medium=oss&utm_campaign=comatus_202611&utm_content=readme",
+      "logo": "assets/partners/qiniu.png",
+      "mark": "assets/partners/qiniu-mark.png",
+      "site": "site/assets/qiniu.png",
+      "readme": {
+        "zh": "感谢 <strong>七牛云</strong> 赞助本项目！<br>七牛云（02567.HK）旗下企业级 MaaS 平台，一站式调用全球 150+ 主流模型，兼容全球主流模型厂商协议，覆盖文本、图像、音频、视频、文件处理等全模态处理能力，服务超过 180 万企业级开发者用户。<strong>企业新用户免费领 2000 万 token；年终回馈，新用户<a href=\"{url}\">最高免费享 10 亿 Token/日</a></strong>",
+        "en": "Thanks to <strong>Qiniu Cloud</strong> for sponsoring this project!<br>Qiniu Cloud (02567.HK) runs an enterprise MaaS platform: one place to call 150+ leading models from around the world, compatible with the major model vendors' protocols, covering text, image, audio, video and file processing. It serves more than 1.8 million enterprise developers. <strong>New enterprise users get 20 million tokens free. Year-end offer: new users can <a href=\"{url}\">get up to 1 billion free tokens a day</a>.</strong>"
+      },
+      "until": null
     },
-    "url": "https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-market&ad_group_id=readme",
-    "logo": "assets/partners/modelgo.svg",
-    "logoDark": "assets/partners/modelgo-dark.svg",
-    "mark": "assets/partners/modelgo.svg",
-    "site": "site/assets/modelgo.svg",
-    "readme": {
-      "zh": "感谢 <strong>ModelGo</strong> 赞助本项目！<br>ModelGo 提供企业级 AI 大模型 API 服务，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等最新主流 AI 模型。<strong>当前注册即享 6 折 DeepSeek V4.1 Flash，首充赠最高 $25！</strong>立即体验：<a href=\"{url}\">ModelGo 官网</a>",
-      "en": "Thanks to <strong>ModelGo</strong> for sponsoring this project!<br>ModelGo provides an enterprise-grade AI model API: one API key reaches the latest mainstream models, including Claude, GPT, Gemini and DeepSeek. <strong>Sign up now for 40% off DeepSeek V4.1 Flash, and get up to $25 extra on your first top-up!</strong> Try it: <a href=\"{url}\">ModelGo website</a>"
+    {
+      "id": "fenno",
+      "tier": "title",
+      "name": {
+        "zh": "Fenno.ai",
+        "en": "Fenno.ai",
+        "ja": "Fenno.ai"
+      },
+      "scope": {
+        "zh": "编程模型 API 中转",
+        "en": "API relay for coding models",
+        "ja": "コーディング向けモデルの API 中継"
+      },
+      "url": "https://api.fenno.ai/?utm_source=dsh-market&utm_medium=oss&utm_campaign=fenno_202611&utm_content=readme",
+      "logo": "assets/partners/fenno.png",
+      "mark": "assets/partners/fenno-mark.png",
+      "site": "site/assets/fenno.png",
+      "readme": {
+        "zh": "感谢 <strong>Fenno.ai</strong> 赞助了本项目！<br>Fenno.ai 是面向编程场景的 API 中转服务商，主营 Codex 中转，把 GPT、Claude、Grok 等编程模型统一到一个 API Key 下，兼容 OpenAI 与 Anthropic 双协议，可直连 Codex、Claude Code、Cline、OpenCode 等主流编程工具，支持国内及海外主体公对公结算与开票。<strong>新用户<a href=\"{url}\">1.99 美元体验 50 美元额度</a>；邀请好友最高 20% 返佣，多邀多得。</strong>",
+        "en": "Thanks to <strong>Fenno.ai</strong> for sponsoring this project!<br>Fenno.ai is an API relay service built for coding, best known for its Codex relay. It puts GPT, Claude, Grok and other coding models behind one API key, speaks both the OpenAI and Anthropic protocols, and plugs straight into Codex, Claude Code, Cline, OpenCode and other popular coding tools. Company-to-company billing and invoicing are available for both mainland China and overseas entities. <strong>New users <a href=\"{url}\">get $50 of credit for $1.99</a>; invite friends and earn up to 20% back.</strong>"
+      },
+      "until": null
     },
-    "until": null,
-    "utm": {
-      "readme": "readme",
-      "site": "website",
-      "market": "market_search",
-      "plugin": "market_first_plugin"
+    {
+      "id": "cheso",
+      "tier": "title",
+      "name": {
+        "zh": "Cheso",
+        "en": "Cheso",
+        "ja": "Cheso"
+      },
+      "scope": {
+        "zh": "腾讯 AI 创意伙伴",
+        "en": "AI creative product by Tencent",
+        "ja": "Tencent の AI クリエイティブパートナー"
+      },
+      "url": "https://cheso.ai/agent?channel=dsh-market&source=github-readme",
+      "urls": {
+        "readme": "https://cheso.ai/agent?channel=dsh-market&source=github-readme",
+        "site": "https://cheso.ai/agent?channel=dsh-market&source=website",
+        "market": "https://cheso.ai/agent?channel=dsh-market&source=market",
+        "plugin": "https://cheso.ai/agent?channel=dsh-market&source=carousel"
+      },
+      "logo": "assets/partners/cheso.png",
+      "logoDark": "assets/partners/cheso-dark.png",
+      "mark": "assets/partners/cheso-mark.png",
+      "site": "site/assets/cheso.png",
+      "pluginLogo": "assets/partners/cheso-plugin.png",
+      "siteWidth": 112,
+      "markWidth": 64,
+      "readme": {
+        "zh": "感谢 <a href=\"{url}\"><strong>腾讯Cheso</strong></a> 赞助本项目！<br><strong>Cheso</strong> 是一款 AI 创意伙伴，致力于帮助用户将想法、文件和研究资料快速转化为精彩的演示文稿、海报、视频等创意内容。通过 AI 创作与编辑能力，让内容创作更加简单高效，轻松实现从创意构思到作品呈现。无论是工作汇报、视觉设计还是视频创作，Cheso 都能助你突破创意边界，打造令人眼前一亮的作品。<br><strong><a href=\"{url}\">新用户注册即可免费领取 2,000 AI 积分，首月订阅享 90% OFF！</a></strong>",
+        "en": "Thanks to <a href=\"{url}\"><strong>Cheso, an AI creative product by Tencent</strong></a>, for sponsoring this project!<br><strong>Cheso</strong> is your AI creative companion, helping you turn ideas, files, and research into stunning presentations, posters, videos, and more. With powerful AI creation and editing capabilities, Cheso makes content creation easier and more efficient, taking you from initial ideas to polished results. Whether you're working on presentations, visual designs, or videos, Cheso empowers you to go beyond the ordinary and create content that stands out.<br><strong><a href=\"{url}\">New users get 2,000 free AI credits and 90% OFF their first month!</a></strong>"
+      },
+      "until": null,
+      "plugins": [
+        "dsh-cheso-design",
+        "https://github.com/cheso-ai-platform/dsh-cheso-design"
+      ]
     },
-    "siteWidth": 104,
-    "markWidth": 64,
-    "readmeBox": 150,
-    "plugins": [
-      "@model-go/dsh-modelgo-provider"
-    ]
-  },
-  {
-    "id": "qiniu",
-    "tier": "title",
-    "name": {
-      "zh": "七牛云",
-      "en": "Qiniu Cloud",
-      "ja": "七牛云 (Qiniu Cloud)"
+    {
+      "id": "hualong",
+      "tier": "title",
+      "name": {
+        "zh": "华龙算力",
+        "en": "HuaLongAI",
+        "ja": "華龍算力 (HuaLongAI)"
+      },
+      "scope": {
+        "zh": "Codex、DeepSeek 与 Claude 模型 API 中转",
+        "en": "API relay for Codex, DeepSeek and Claude models",
+        "ja": "Codex・DeepSeek・Claude モデルの API 中継"
+      },
+      "url": "https://dsh-market.hualong-ai.com/",
+      "logo": "assets/partners/hualong.png",
+      "mark": "assets/partners/hualong-mark.png",
+      "site": "site/assets/hualong.png",
+      "readme": {
+        "zh": "感谢 <strong>华龙算力（HuaLongAI）</strong> 赞助本项目！<br>HuaLongAI（华龙算力） 是一家稳定、高效的 API 中转服务商，主营 Codex 、Deepseek与 Claude 系列模型，100% 官方源直供、不掺假、高可用，平均SLA高于99.2%；计费透明，Token 级账单可逐笔核验，支持企业合同与发票，<a href=\"{url}\">点击此处注册赠送2$专属使用额度</a>",
+        "en": "Thanks to <strong>HuaLongAI</strong> for sponsoring this project!<br>HuaLongAI is a stable, efficient API relay service focused on Codex, DeepSeek and Claude models: 100% direct from official sources, never diluted, highly available, with average SLA above 99.2%. Billing is transparent, with token-level bills you can verify line by line, and enterprise contracts and invoices are supported. <a href=\"{url}\">Sign up here for $2 of free credit</a>"
+      },
+      "until": null
     },
-    "scope": {
-      "zh": "企业级 MaaS 平台",
-      "en": "Enterprise MaaS platform",
-      "ja": "エンタープライズ MaaS プラットフォーム"
-    },
-    "url": "https://www.qiniu.com/ai/free-models/conatus-2026?utm_source=dsh-market&utm_medium=oss&utm_campaign=comatus_202611&utm_content=readme",
-    "logo": "assets/partners/qiniu.png",
-    "mark": "assets/partners/qiniu-mark.png",
-    "site": "site/assets/qiniu.png",
-    "readme": {
-      "zh": "感谢 <strong>七牛云</strong> 赞助本项目！<br>七牛云（02567.HK）旗下企业级 MaaS 平台，一站式调用全球 150+ 主流模型，兼容全球主流模型厂商协议，覆盖文本、图像、音频、视频、文件处理等全模态处理能力，服务超过 180 万企业级开发者用户。<strong>企业新用户免费领 2000 万 token；年终回馈，新用户<a href=\"{url}\">最高免费享 10 亿 Token/日</a></strong>",
-      "en": "Thanks to <strong>Qiniu Cloud</strong> for sponsoring this project!<br>Qiniu Cloud (02567.HK) runs an enterprise MaaS platform: one place to call 150+ leading models from around the world, compatible with the major model vendors' protocols, covering text, image, audio, video and file processing. It serves more than 1.8 million enterprise developers. <strong>New enterprise users get 20 million tokens free. Year-end offer: new users can <a href=\"{url}\">get up to 1 billion free tokens a day</a>.</strong>"
-    },
-    "until": null
-  },
-  {
-    "id": "fenno",
-    "tier": "title",
-    "name": {
-      "zh": "Fenno.ai",
-      "en": "Fenno.ai",
-      "ja": "Fenno.ai"
-    },
-    "scope": {
-      "zh": "编程模型 API 中转",
-      "en": "API relay for coding models",
-      "ja": "コーディング向けモデルの API 中継"
-    },
-    "url": "https://api.fenno.ai/?utm_source=dsh-market&utm_medium=oss&utm_campaign=fenno_202611&utm_content=readme",
-    "logo": "assets/partners/fenno.png",
-    "mark": "assets/partners/fenno-mark.png",
-    "site": "site/assets/fenno.png",
-    "readme": {
-      "zh": "感谢 <strong>Fenno.ai</strong> 赞助了本项目！<br>Fenno.ai 是面向编程场景的 API 中转服务商，主营 Codex 中转，把 GPT、Claude、Grok 等编程模型统一到一个 API Key 下，兼容 OpenAI 与 Anthropic 双协议，可直连 Codex、Claude Code、Cline、OpenCode 等主流编程工具，支持国内及海外主体公对公结算与开票。<strong>新用户<a href=\"{url}\">1.99 美元体验 50 美元额度</a>；邀请好友最高 20% 返佣，多邀多得。</strong>",
-      "en": "Thanks to <strong>Fenno.ai</strong> for sponsoring this project!<br>Fenno.ai is an API relay service built for coding, best known for its Codex relay. It puts GPT, Claude, Grok and other coding models behind one API key, speaks both the OpenAI and Anthropic protocols, and plugs straight into Codex, Claude Code, Cline, OpenCode and other popular coding tools. Company-to-company billing and invoicing are available for both mainland China and overseas entities. <strong>New users <a href=\"{url}\">get $50 of credit for $1.99</a>; invite friends and earn up to 20% back.</strong>"
-    },
-    "until": null
-  },
-  {
-    "id": "cheso",
-    "tier": "title",
-    "name": {
-      "zh": "Cheso",
-      "en": "Cheso",
-      "ja": "Cheso"
-    },
-    "scope": {
-      "zh": "腾讯 AI 创意伙伴",
-      "en": "AI creative product by Tencent",
-      "ja": "Tencent の AI クリエイティブパートナー"
-    },
-    "url": "https://cheso.ai/agent?channel=dsh-market&source=github-readme",
-    "urls": {
-      "readme": "https://cheso.ai/agent?channel=dsh-market&source=github-readme",
-      "site": "https://cheso.ai/agent?channel=dsh-market&source=website",
-      "market": "https://cheso.ai/agent?channel=dsh-market&source=market",
-      "plugin": "https://cheso.ai/agent?channel=dsh-market&source=carousel"
-    },
-    "logo": "assets/partners/cheso.png",
-    "logoDark": "assets/partners/cheso-dark.png",
-    "mark": "assets/partners/cheso-mark.png",
-    "site": "site/assets/cheso.png",
-    "pluginLogo": "assets/partners/cheso-plugin.png",
-    "siteWidth": 112,
-    "markWidth": 64,
-    "readme": {
-      "zh": "感谢 <a href=\"{url}\"><strong>腾讯Cheso</strong></a> 赞助本项目！<br><strong>Cheso</strong> 是一款 AI 创意伙伴，致力于帮助用户将想法、文件和研究资料快速转化为精彩的演示文稿、海报、视频等创意内容。通过 AI 创作与编辑能力，让内容创作更加简单高效，轻松实现从创意构思到作品呈现。无论是工作汇报、视觉设计还是视频创作，Cheso 都能助你突破创意边界，打造令人眼前一亮的作品。<br><strong><a href=\"{url}\">新用户注册即可免费领取 2,000 AI 积分，首月订阅享 90% OFF！</a></strong>",
-      "en": "Thanks to <a href=\"{url}\"><strong>Cheso, an AI creative product by Tencent</strong></a>, for sponsoring this project!<br><strong>Cheso</strong> is your AI creative companion, helping you turn ideas, files, and research into stunning presentations, posters, videos, and more. With powerful AI creation and editing capabilities, Cheso makes content creation easier and more efficient, taking you from initial ideas to polished results. Whether you're working on presentations, visual designs, or videos, Cheso empowers you to go beyond the ordinary and create content that stands out.<br><strong><a href=\"{url}\">New users get 2,000 free AI credits and 90% OFF their first month!</a></strong>"
-    },
-    "until": null,
-    "plugins": [
-      "dsh-cheso-design",
-      "https://github.com/cheso-ai-platform/dsh-cheso-design"
-    ]
-  },
-  {
-    "id": "hualong",
-    "tier": "title",
-    "name": {
-      "zh": "华龙算力",
-      "en": "HuaLongAI",
-      "ja": "華龍算力 (HuaLongAI)"
-    },
-    "scope": {
-      "zh": "Codex、DeepSeek 与 Claude 模型 API 中转",
-      "en": "API relay for Codex, DeepSeek and Claude models",
-      "ja": "Codex・DeepSeek・Claude モデルの API 中継"
-    },
-    "url": "https://dsh-market.hualong-ai.com/",
-    "logo": "assets/partners/hualong.png",
-    "mark": "assets/partners/hualong-mark.png",
-    "site": "site/assets/hualong.png",
-    "readme": {
-      "zh": "感谢 <strong>华龙算力（HuaLongAI）</strong> 赞助本项目！<br>HuaLongAI（华龙算力） 是一家稳定、高效的 API 中转服务商，主营 Codex 、Deepseek与 Claude 系列模型，100% 官方源直供、不掺假、高可用，平均SLA高于99.2%；计费透明，Token 级账单可逐笔核验，支持企业合同与发票，<a href=\"{url}\">点击此处注册赠送2$专属使用额度</a>",
-      "en": "Thanks to <strong>HuaLongAI</strong> for sponsoring this project!<br>HuaLongAI is a stable, efficient API relay service focused on Codex, DeepSeek and Claude models: 100% direct from official sources, never diluted, highly available, with average SLA above 99.2%. Billing is transparent, with token-level bills you can verify line by line, and enterprise contracts and invoices are supported. <a href=\"{url}\">Sign up here for $2 of free credit</a>"
-    },
-    "until": null
-  },
-  {
-    "id": "subrouter",
-    "tier": "title",
-    "name": {
-      "zh": "SubRouter",
-      "en": "SubRouter",
-      "ja": "SubRouter"
-    },
-    "scope": {
-      "zh": "Claude、GPT-6.3、Gemini 一键接入。",
-      "en": "Claude, GPT-6.3 & Gemini, one-click integration.",
-      "ja": "1つのキーでワンクリック接続、従量課金"
-    },
-    "url": "https://subrouter.ai/register?aff=DXAy&lang=zh",
-    "logo": "assets/partners/subrouter.png",
-    "mark": "assets/partners/subrouter-mark.png",
-    "site": "site/assets/subrouter.png",
-    "readme": {
-      "zh": "特别感谢 SubRouter，新用户注册就赠送百万 Token。Claude、GPT-6.3 Astra、Gemini、DeepSeek、Grok 等几百个模型，一个密钥任意调用，价格优惠、余额不过期。Claude Code、Cursor、DeepSeek Harness 等工具一键接入，把更多时间留给创造。<br><a href=\"{url}\">{url}</a>",
-      "en": "Special thanks to SubRouter: new users receive one million tokens for signing up. With a single API key, you can call hundreds of models—including Claude, GPT-6.3 Astra, Gemini, DeepSeek, and Grok—at great prices, with no expiration on your balance. Tools such as Claude Code, Cursor, and DeepSeek Harness can be integrated with one click, freeing up more time for creation.<br><a href=\"{url}\">{url}</a>"
-    },
-    "until": null
+    {
+      "id": "subrouter",
+      "tier": "title",
+      "name": {
+        "zh": "SubRouter",
+        "en": "SubRouter",
+        "ja": "SubRouter"
+      },
+      "scope": {
+        "zh": "Claude、GPT-6.3、Gemini 一键接入。",
+        "en": "Claude, GPT-6.3 & Gemini, one-click integration.",
+        "ja": "1つのキーでワンクリック接続、従量課金"
+      },
+      "url": "https://subrouter.ai/register?aff=DXAy&lang=zh",
+      "logo": "assets/partners/subrouter.png",
+      "mark": "assets/partners/subrouter-mark.png",
+      "site": "site/assets/subrouter.png",
+      "readme": {
+        "zh": "特别感谢 SubRouter，新用户注册就赠送百万 Token。Claude、GPT-6.3 Astra、Gemini、DeepSeek、Grok 等几百个模型，一个密钥任意调用，价格优惠、余额不过期。Claude Code、Cursor、DeepSeek Harness 等工具一键接入，把更多时间留给创造。<br><a href=\"{url}\">{url}</a>",
+        "en": "Special thanks to SubRouter: new users receive one million tokens for signing up. With a single API key, you can call hundreds of models—including Claude, GPT-6.3 Astra, Gemini, DeepSeek, and Grok—at great prices, with no expiration on your balance. Tools such as Claude Code, Cursor, and DeepSeek Harness can be integrated with one click, freeing up more time for creation.<br><a href=\"{url}\">{url}</a>"
+      },
+      "until": null
+    }
+  ],
+  "control": {
+    "applyPercent": 10
   }
-  ]
 }
