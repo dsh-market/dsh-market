@@ -11427,6 +11427,34 @@ describe('custom groups (#60)', () => {
     await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })
   }
 
+  it('creates, moves, renames and deletes groups without consulting the catalog', async () => {
+    const load = registryModule.loadRegistry
+    const before = load.mock.calls.length
+    await load.withImplementation(() => Promise.reject(new Error('catalog unavailable')), async () => {
+      const post = (body: Record<string, string>) => bed.dispatch('POST', '/dsh-market/groups', body)
+      expect((await post({ action: 'create', name: 'work' })).status).toBe(200)
+      expect((await post({ action: 'create', name: 'other' })).status).toBe(200)
+      expect((await post({ action: 'move', name: 'other', direction: 'up' })).json.groupOrder).toEqual(['other', 'work'])
+      expect((await post({ action: 'rename', name: 'work', newName: 'daily' })).json.groupOrder).toEqual(['other', 'daily'])
+      expect((await post({ action: 'delete', name: 'other' })).json.groupOrder).toEqual(['daily'])
+    })
+    expect(load.mock.calls.length).toBe(before)
+  })
+
+  it('uses groups saved after the current host loaded when renaming offline', async () => {
+    hot.groups = { work: ['dsh-loop'], other: [] }
+    hot.groupOrder = ['other', 'work']
+    const load = registryModule.loadRegistry
+    const before = load.mock.calls.length
+    const result = await bed.dispatch('POST', '/dsh-market/groups', {
+      action: 'rename', name: 'work', newName: 'daily',
+    })
+    expect(result.status).toBe(200)
+    expect(hot.groups).toEqual({ daily: ['dsh-loop'], other: [] })
+    expect(hot.groupOrder).toEqual(['other', 'daily'])
+    expect(load.mock.calls.length).toBe(before)
+  })
+
   it('moves a group one place and rejects invalid moves without changing the order (#1420)', async () => {
     const post = (action: string, name: string, direction?: string) =>
       bed.dispatch('POST', '/dsh-market/groups', { action, name, direction })

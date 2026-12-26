@@ -6874,16 +6874,16 @@ export function mountMarketRoutes(
           }
           const applyAction = async () => {
             syncDisabledAndGroupsFromDisk()
-            const installed = new Set(Object.keys(readInstalled(config.profile, activeProfileDir)))
-            // Theme members follow the global one-active-theme rule: a group
-            // holds at most one, and enabling one deactivates every other.
-            const themeNames = await themes.installedThemeNames()
+            // Only membership and toggle operations need catalog-based theme classification.
+            const installedNames = () => new Set(Object.keys(readInstalled(config.profile, activeProfileDir)))
             let ok = true
             let error: string | undefined
             let appliedSome = false
             let restartMembers: string[] = []
             let refreshMembers: string[] = []
             if (action === 'toggle') {
+              const installed = installedNames()
+              const themeNames = await themes.installedThemeNames()
               const name = typeof body.name === 'string' ? body.name : ''
               const enabled = body.enabled === true
               if (groups[name] === undefined) {
@@ -6936,7 +6936,7 @@ export function mountMarketRoutes(
                 : action === 'rename' ? renameGroup(state, body.name, body.newName)
                 : action === 'delete' ? deleteGroup(state, body.name)
                 : action === 'move' ? moveGroup(state, body.name, body.direction)
-                : setGroupMembers(state, body.name, body.members, installed, themeNames)
+                : setGroupMembers(state, body.name, body.members, installedNames(), await themes.installedThemeNames())
               ok = result.ok
               error = result.error
             }
