@@ -35,6 +35,7 @@ import { isSettled, type OperationRecord, pruneSettled, restoreSettled, serializ
 import type { RecoveryView } from './RecoveryPanel.tsx'
 import { exportMarketLog } from './self-check.ts'
 import { claimOpenPlugin, pendingOpenPlugin, subscribeOpenPlugin } from './open-request.ts'
+import { matchPluginTarget } from './market-jump.ts'
 import { readInstalledSort, readSortChoice, rememberInstalledSort, rememberSortChoice } from './sort-preference.ts'
 import {
   installedRepoHints,
@@ -349,12 +350,12 @@ const t = props.t
   const [confirming, setConfirming] = useState<RegistryPlugin | null>(null)
   const [openPluginUnavailable, setOpenPluginUnavailable] = useState(false)
   const openPluginUnavailableDone = useCallback(() => setOpenPluginUnavailable(false), [])
-  // The /find-plugin card names a specific catalog entry by repository URL.
+  // /find-plugin cards and external market jump requests name a catalog entry by URL, npm package, name, or owner/repo.
   const openRequest = useSyncExternalStore(subscribeOpenPlugin, pendingOpenPlugin, () => null)
   useEffect(() => {
     if (openRequest === null || data === null) return
     if (!claimOpenPlugin(openRequest)) return
-    const entry = data.plugins.find(plugin => plugin.url === openRequest)
+    const entry = matchPluginTarget(data.plugins, openRequest.target)
     setTab('discover')
     setOpenPluginUnavailable(entry === undefined)
     setConfirming(entry ?? null)

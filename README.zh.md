@@ -276,6 +276,39 @@ DSHM_REGISTRY_URL=https://your-mirror.example/plugins.json dsh web
 - `policy.json`、私有 npm、内网 Git 与离线包完整手册：[ENTERPRISE.zh.md](ENTERPRISE.zh.md)
 
 <details>
+<summary>从其他插件跳转到插件市场安装页（Market 跳转协议）</summary>
+
+其他 DSH 插件无需依赖 `dsh-market`，即可通过以下任一方式直接跳转到插件市场并打开指定插件的安装/详情弹窗（协议设计兼容任意实现该约定的市场插件）：
+
+1. **URI 链接（适用于 Markdown、对话消息与 React 界面，零代码依赖）：**
+   - **推荐主格式（通用，任意 market 可复用）：** `dsh://market/install/<package-or-url>`（亦支持 `dsh://market/detail/<package-or-url>`）
+   - **兼容别名：** `dshmarket://go-install/<package-or-url>`
+   - `<package-or-url>` 支持 npm 包名（如 `dsh-context`、`@scope/pkg` 或 URL 编码的 `%40scope%2Fpkg`）、目录插件名、`owner/repo` 或 URL 编码后的仓库地址。
+
+   ```markdown
+   [安装 dsh-context](dsh://market/install/dsh-context)
+   ```
+
+2. **通用 DOM 事件（任意 market 协同协议）：**
+   ```ts
+   window.dispatchEvent(new CustomEvent('dsh:market:open', {
+     cancelable: true,
+     detail: { action: 'install', target: 'dsh-context' },
+   }))
+   ```
+   任意市场插件在 `window` 上监听 `dsh:market:open`，先判断 `if (event.defaultPrevented) return`，认领时调用 `event.preventDefault()`，即可避免多个市场重复弹窗。
+
+3. **Cordis 客户端服务（`dsh-market`）：**
+   ```ts
+   ctx.inject(['market'], (scope) => {
+     void scope.market.openPlugin('dsh-context')
+     // 或：scope.market.openPlugin({ action: 'detail', target: 'dsh-context' })
+   })
+   ```
+
+</details>
+
+<details>
 <summary>给市场面板做主题（主题作者）</summary>
 
 市场面板的每个颜色都取自宿主的 `--dsw-alias-*` 设计令牌，所以主题只要覆写令牌就能给它换肤——不需要、也不可能用选择器去补面板 DOM：面板的类名是构建哈希。[THEMING.md](THEMING.md) 列出面板及其引入的原语消费的全部令牌、稳定的数据属性挂点（`data-dsh-market-root`、`[data-dshm-stuck]`、壁纸主题需要遵守的 `--dshm-sticky-bg` 约定）和一个完整示例。主题的令牌清单没覆盖全时，缺口会最先在市场面板里显形——tab 胶囊行和选中 pill 保持原生配色，是主题侧的令牌缺口，不是市场的 bug。

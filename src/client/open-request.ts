@@ -1,34 +1,52 @@
 /**
- * "Open this plugin's install dialog" from outside the market page: the
- * `/find-plugin` card in the chat.
+ * "Open this plugin's install/detail dialog" from outside the market page:
+ * the `/find-plugin` card in the chat, external market jump URIs
+ * (`dsh://market/install/<pkg-or-url>`, `dshmarket://go-install/<pkg-or-url>`),
+ * the generic `dsh:market:open` DOM event, and `ctx.market.openPlugin(...)`.
  *
- * The card cannot reach the market's state, and the market page may not even
- * be mounted yet when the button is pressed (the host navigates there first).
- * So the request waits here until a mounted market claims it, once its
- * catalog has loaded and it can find the entry by repository URL.
+ * The caller cannot reach the market's React state directly, and the market page
+ * may not even be mounted yet when the jump fires (the host navigates there
+ * first). So the request waits here until a mounted market claims it, once its
+ * catalog has loaded and it can match the entry.
  */
+export type OpenPluginAction = 'install' | 'detail'
+
+export interface OpenPluginRequest {
+  readonly target: string
+  readonly action: OpenPluginAction
+}
+
 type Listener = () => void
 
-let pending: { url: string; at: number } | null = null
+let pending: { readonly request: OpenPluginRequest; readonly at: number } | null = null
 const listeners = new Set<Listener>()
 
 /** How long a request waits for a market to claim it. */
 const TTL_MS = 30_000
 
-export function requestOpenPlugin(url: string): void {
-  pending = { url, at: Date.now() }
+export function requestOpenPlugin(input: string | { readonly target: string; readonly action?: OpenPluginAction }): void {
+  const target = (typeof input === 'string' ? input : input.target).trim()
+  if (target === '') return
+  const action: OpenPluginAction = typeof input === 'string' ? 'install' : (input.action ?? 'install')
+  pending = { request: { target, action }, at: Date.now() }
   for (const listener of [...listeners]) listener()
 }
 
-/** The catalog URL a market should open, or null. Expired requests are dropped. */
-export function pendingOpenPlugin(): string | null {
+/** The pending open request a market should handle, or null. Expired requests are dropped. */
+export function pendingOpenPlugin(): OpenPluginRequest | null {
   if (pending !== null && Date.now() - pending.at > TTL_MS) pending = null
-  return pending?.url ?? null
+  return pending?.request ?? null
 }
 
 /** Claim it: the first market to open the dialog clears the request. */
-export function claimOpenPlugin(url: string): boolean {
-  if (pendingOpenPlugin() !== url) return false
+export function claimOpenPlugin(expected: OpenPluginRequest | string): boolean {
+  const current = pendingOpenPlugin()
+  if (current === null) return false
+  if (typeof expected === 'string') {
+    if (current.target !== expected) return false
+  } else if (current !== expected) {
+    return false
+  }
   pending = null
   return true
 }

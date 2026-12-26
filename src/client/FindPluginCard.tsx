@@ -12,8 +12,7 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
 import { api, formatCount } from './market-data.ts'
 import { OwnerAvatar } from './MarketImages.tsx'
-import { requestOpenPlugin } from './open-request.ts'
-import { findMarketTab } from './SettingsNotice.tsx'
+import { openMarketTarget } from './market-jump.ts'
 import type { HostNavigationStore } from './host-navigation.ts'
 import { closeOverlay, noteFindRowShown, overlayRequest, subscribeOverlay } from './find-plugin-overlay.ts'
 
@@ -50,20 +49,9 @@ interface CommandNodeLike {
   outcome: { kind: 'success' | 'error'; text?: string } | null
 }
 
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
-
 /** Take the user to the market tab; the market opens the dialog when it mounts. */
 export async function goToMarket(url: string, navigation: HostNavigationStore | undefined, doc: Document = document): Promise<boolean> {
-  requestOpenPlugin(url)
-  const nav = navigation?.get()
-  if (nav?.openList === undefined) return false
-  nav.openList()
-  for (let i = 0; i < 75; i += 1) {
-    const tab = findMarketTab(doc)
-    if (tab !== null) { tab.click(); return true }
-    await wait(40)
-  }
-  return true
+  return openMarketTarget({ action: 'install', target: url }, { navigation, doc })
 }
 
 type InstallState =

@@ -285,6 +285,39 @@ Embedding `dsh-market` in a custom DSH app or deploying an internal enterprise p
 - Full `policy.json`, private npm, internal Git & offline bundle reference: [ENTERPRISE.md](ENTERPRISE.md)
 
 <details>
+<summary>Open a plugin in the market from another plugin (Market Jump Protocol)</summary>
+
+Other DSH plugins can jump directly to a plugin's install/detail dialog in any market plugin that implements this protocol — no dependency on `dsh-market` required:
+
+1. **URI link (works in Markdown, chat messages, and React UI):**
+   - **Recommended (generic, any market):** `dsh://market/install/<package-or-url>` (or `dsh://market/detail/<package-or-url>`)
+   - **Compatibility alias:** `dshmarket://go-install/<package-or-url>`
+   - `<package-or-url>` accepts an npm package name (e.g. `dsh-context`, `@scope/pkg` or URL-encoded `%40scope%2Fpkg`), a catalog plugin name, `owner/repo`, or a URL-encoded repository URL.
+
+   ```markdown
+   [Install dsh-context](dsh://market/install/dsh-context)
+   ```
+
+2. **Generic DOM event (any-market interop):**
+   ```ts
+   window.dispatchEvent(new CustomEvent('dsh:market:open', {
+     cancelable: true,
+     detail: { action: 'install', target: 'dsh-context' },
+   }))
+   ```
+   Any market plugin can listen on `window` for `dsh:market:open`, check `if (event.defaultPrevented) return`, and call `event.preventDefault()` to claim it so multiple markets never double-open.
+
+3. **Cordis client service (`dsh-market`):**
+   ```ts
+   ctx.inject(['market'], (scope) => {
+     void scope.market.openPlugin('dsh-context')
+     // or: scope.market.openPlugin({ action: 'detail', target: 'dsh-context' })
+   })
+   ```
+
+</details>
+
+<details>
 <summary>Theming the market panel (theme authors)</summary>
 
 The market takes every color from the host's `--dsw-alias-*` design tokens, so a theme re-skins it by overriding tokens — no selector patching of the market's DOM required, and none possible: the panel's class names are build hashes. [THEMING.md](THEMING.md) lists every token the panel and its imported primitives consume, the stable data-attribute hooks (`data-dsh-market-root`, `[data-dshm-stuck]`, the `--dshm-sticky-bg` contract for wallpaper themes), and a worked example. Under-covering the token list is why a theme's gaps show up in the market panel first — segmented tab rows and selected pills in stock colors are a theme-side token gap, not a market bug.
