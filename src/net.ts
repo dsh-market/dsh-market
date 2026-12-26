@@ -280,15 +280,24 @@ export async function readResponseBytesLimited(
  *   cause carried no code. Unchanged when the error has no cause.
  */
 export function describeFetchError(error: unknown): string {
-  if (!(error instanceof Error)) return String(error)
+  return fetchErrorDetails(error).reason
+}
+
+/** Keep the transport code and failed lookup separate from the text shown to users. */
+export function fetchErrorDetails(error: unknown): { reason: string; code: string | null; hostname?: string } {
+  if (!(error instanceof Error)) return { reason: String(error), code: null }
   const message = error.message
   let code: string | null = null
+  let hostname: string | undefined
   let detail = ''
   let current: unknown = error
   for (let depth = 0; depth < 5; depth++) {
     if (current === null || typeof current !== 'object') break
-    const record = current as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown }
-    if (code === null && typeof record.code === 'string' && record.code !== '') code = record.code
+    const record = current as { code?: unknown; hostname?: unknown; message?: unknown; cause?: unknown; errors?: unknown }
+    if (code === null && typeof record.code === 'string' && record.code !== '') {
+      code = record.code
+      if (typeof record.hostname === 'string' && record.hostname !== '') hostname = record.hostname
+    }
     if (depth > 0 && detail === '' && typeof record.message === 'string' && record.message !== ''
       && record.message !== message && !/^fetch failed$/iu.test(record.message)) {
       detail = record.message
@@ -302,7 +311,6 @@ export function describeFetchError(error: unknown): string {
     current = next
   }
   const base = message.trim() === '' ? 'fetch failed' : message
-  if (code !== null) return base.includes(code) ? base : `${base} [code=${code}]`
-  if (detail !== '') return base.includes(detail) ? base : `${base} (${detail})`
-  return base
+  if (code !== null) return { reason: base.includes(code) ? base : `${base} [code=${code}]`, code, hostname }
+  return { reason: detail && !base.includes(detail) ? `${base} (${detail})` : base, code }
 }

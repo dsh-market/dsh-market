@@ -326,7 +326,7 @@ describe('loadRegistry download regions', () => {
     const refused = new TypeError('fetch failed', {
       cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' }),
     })
-    byUrl([[/mirrors\.cloud\.tencent\.com/, dns], [/./, refused]])
+    byUrl([[/awesome-dsh-plugin\.com/, refused], [/./, dns]])
     const message = await loadRegistry('china').then(
       () => { throw new Error('expected the whole list to fail') },
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
@@ -334,6 +334,35 @@ describe('loadRegistry download regions', () => {
     expect(message).toContain('fetch failed [code=ECONNREFUSED]')
     expect(message).toContain('earlier:')
     expect(message).toContain('fetch failed [code=EAI_AGAIN]')
+    expect(message).not.toContain('check your local DNS')
+  })
+
+  it('suggests checking local DNS when every catalog host fails to resolve (#1489)', async () => {
+    const temporary = new TypeError('fetch failed', { cause: { code: 'EAI_AGAIN' } })
+    const missing = new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })
+    const stub = byUrl([[/awesome-dsh-plugin\.com/, missing], [/./, temporary]])
+    const message = await loadRegistry('china').then(
+      () => { throw new Error('expected the whole list to fail') },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    // A merged catalog only keeps the first 400 characters of each source's error.
+    expect(message.slice(0, 400)).toContain('check your local DNS and network connection')
+    expect(message).toContain('earlier:')
+    expect(stub).toHaveBeenCalledTimes(6)
+  })
+
+  it('does not count retries or different routes on the same host as independent DNS failures (#1489)', async () => {
+    vi.stubEnv('DSHM_REGISTRY_URL', 'https://catalog.example/plugins.json')
+    vi.stubEnv('DSHM_NPM_MIRROR', 'https://CATALOG.example:8443/npm')
+    const stub = byUrl([[/./, new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })]])
+    await expect(loadRegistry('global')).rejects.not.toThrow(/check your local DNS/)
+    expect(stub).toHaveBeenCalledTimes(4)
+  })
+
+  it('counts the actual failed lookup when all sources went through the same proxy (#1489)', async () => {
+    const cause = { code: 'EAI_AGAIN', hostname: 'proxy.example' }
+    byUrl([[/./, new TypeError('fetch failed', { cause })]])
+    await expect(loadRegistry('china')).rejects.not.toThrow(/check your local DNS/)
   })
 
   it('stops at its own region when that region answers (#891)', async () => {
