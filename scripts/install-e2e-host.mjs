@@ -59,10 +59,15 @@ const OVERRIDES = {
   // 2026-12-12: cordis-plugin-include 1.2.0 published and removed
   // `entryListSchema`, breaking 0.1.0-rc.8 and 0.1.2-alpha.2 fresh installs
   // (`^1.0.6` / `^1.0.7` floated onto 1.2.0). Pin 1.0.10 alongside cordis 4.0.5.
+  // 2026-12-26: cordis-plugin-timer 1.4.0 published alongside DSH 0.4.0-rc.1
+  // (requiring `std:timer` / cordis 4.3), breaking 0.1.0-rc.8 (`^1.1.3`) and
+  // 0.1.2-alpha.2 (`^1.1.4`) at boot in `new TimerService`. Pin 1.1.6
+  // (`@deepseek-ai/cordis: ~4.0.4`, same line 0.1.7-rc.2 uses).
   '@deepseek-ai/cordis': '4.0.5',
   '@deepseek-ai/cordis-plugin-loader': '1.0.2',
   '@deepseek-ai/cordis-plugin-hmr': '1.0.16',
   '@deepseek-ai/cordis-plugin-include': '1.0.10',
+  '@deepseek-ai/cordis-plugin-timer': '1.1.6',
 }
 
 /**
