@@ -413,6 +413,33 @@ it('accepts fresh locale objects without looping and still follows language chan
   expect(await screen.findByText('循环执行')).toBeTruthy()
 })
 
+it.each(['en', 'zh'])('shows the pre-existing missing plugin once in %s and keeps the failed update in Tasks (#1502)', async lang => {
+  const dict = lang === 'zh' ? zh : en
+  const snapshot = { active: lang }
+  const chinese = '找不到插件 missing-b，dsh-loop 尚未更新。下次启动可能失败。请重新安装缺失的插件，或移除不再使用的插件后重试。'
+  const english = 'dsh-loop was not updated because missing-b could not be found. The next start may fail. Reinstall the missing plugins or remove the ones you no longer use, then try again.'
+  const reason = lang === 'zh' ? chinese : english
+  stubFetch({
+    '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0' }, live: [] },
+    '/dsh-market/updates': { updates: { 'dsh-loop': {
+      kind: 'npm', current: '1.0.0', latest: '1.2.0', updateAvailable: true,
+    } } },
+    '/dsh-market/update': {
+      __status: 422, ok: false, failureCode: 'MISSING_OTHER_BUNDLE', orphanBundles: ['missing-b'],
+      error: `${chinese} / ${english}`,
+    },
+  })
+  render(<MarketSection {...props()} preferredSubsectionId="installed"
+    t={key => (dict as Record<string, string>)[key] ?? key}
+    locale={{ subscribe: () => () => {}, getSnapshot: () => snapshot }} />)
+  fireEvent.click(await screen.findByRole('button', { name: `${dict.update} v1.2.0` }))
+  expect(await screen.findByText(reason)).toBeTruthy()
+  expect(document.body.textContent).not.toContain(dict.orphanBundle)
+  expect(document.body.textContent).not.toContain(dict.updateFail)
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(dict.opTitle) }))
+  expect(screen.getByText(reason, { selector: '[class*="opStatusBad"]' })).toBeTruthy()
+})
+
 describe('an update that drops rows it never targeted (#1384)', () => {
   it('names the plugins that lost their start-up row instead of reporting a plain success', async () => {
     // The host's in-place update rewrote dsh.profile.bundles and left 17
@@ -15284,6 +15311,47 @@ describe('compact header, detail view and quiet notes', () => {
       fireEvent.click(close.at(-1)!)
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
+
+    it('hides the install command fold on a desktop installed detail view (#1476)', async () => {
+      stubFetch({
+        '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '^1.0.0' }, live: ['dsh-loop'], disabled: [] },
+        '/dsh-market/registry': {
+          source: 'live',
+          hostVersion: '0.1.2-alpha.2',
+          registry: {
+            ...REGISTRY,
+            plugins: REGISTRY.plugins.map(p => ({ ...p, install: `dsh plugin --profile web add ${p.name}` })),
+          },
+        },
+      })
+      render(<MarketSection {...props()} />)
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'dsh-loop' }).length).toBeGreaterThan(0))
+      fireEvent.click(screen.getAllByRole('button', { name: 'dsh-loop' })[0]!)
+      const dialog = await screen.findByRole('dialog', { name: 'dsh-loop' })
+      // There is no Install button in this view, so neither the hint that
+      // points at one nor an empty command fold may render.
+      expect(within(dialog).queryByText(en.cmdDetails)).toBeNull()
+      expect(within(dialog).queryByText(en.cmdDesktopUnavailable)).toBeNull()
+    })
+
+    it('keeps the desktop hint in the install dialog for a plugin not yet installed (#1476)', async () => {
+      stubFetch({
+        '/dsh-market/installed': { profile: 'desktop', installed: {}, live: [], disabled: [] },
+        '/dsh-market/registry': {
+          source: 'live',
+          hostVersion: '0.1.2-alpha.2',
+          registry: {
+            ...REGISTRY,
+            plugins: REGISTRY.plugins.map(p => ({ ...p, install: `dsh plugin --profile web add ${p.name}` })),
+          },
+        },
+      })
+      render(<MarketSection {...props()} />)
+      await screen.findAllByText('Loop task runner')
+      fireEvent.click(screen.getAllByRole('button', { name: en.install })[0]!)
+      fireEvent.click(await screen.findByText(en.cmdDetails))
+      expect(await screen.findByText(en.cmdDesktopUnavailable)).toBeTruthy()
+    })
   })
 })
 
@@ -15336,6 +15404,38 @@ describe('catalogs beyond the public one', () => {
     expect(screen.queryAllByRole('button', { name: 'badge' })).toHaveLength(0)
     fireEvent.click(within(group).getByRole('button', { name: en.srcAll }))
     await screen.findAllByRole('button', { name: 'badge' })
+  })
+
+  it('shows only the categories used by the selected catalog (#1484)', async () => {
+    serve(MERGED)
+    const { container } = render(<MarketSection {...props()} />)
+    await screen.findAllByRole('button', { name: 'badge' })
+    const chipLabels = () => [...container.querySelectorAll('[data-chip="1"]')]
+      .map(el => el.textContent?.trim() ?? '')
+    const group = screen.getByRole('group', { name: en.srcFilterLabel })
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+    await waitFor(() => { expect(screen.queryAllByRole('button', { name: 'dsh-notify' })).toHaveLength(0) })
+    expect(chipLabels()).toEqual(['All (4)', 'People'])
+
+    fireEvent.click(within(group).getByRole('button', { name: en.srcAll }))
+    await screen.findAllByRole('button', { name: 'dsh-notify' })
+    expect(chipLabels()).toEqual([expect.stringMatching(/^All \(/), 'Tools', 'Skills', 'Themes', 'People'])
+  })
+
+  it('clears a selected category the chosen catalog does not offer (#1484)', async () => {
+    serve(MERGED)
+    render(<MarketSection {...props()} />)
+    await screen.findAllByRole('button', { name: 'badge' })
+    const group = screen.getByRole('group', { name: en.srcFilterLabel })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }))
+    await waitFor(() => { expect(screen.queryAllByRole('button', { name: 'dsh-notify' })).toHaveLength(0) })
+    expect(screen.getByText('dsh-loop')).toBeTruthy()
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Acme internal' }))
+    await screen.findAllByRole('button', { name: 'badge' })
+    expect(screen.queryByText('dsh-loop')).toBeNull()
   })
 
   it('shows no filter, no tag and no notice to someone who uses only the public catalog', async () => {

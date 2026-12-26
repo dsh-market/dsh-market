@@ -1366,7 +1366,16 @@ export function createOfficialDesktopRuntime(
     if (profile !== profileName) return Promise.resolve(refusedBeforeDispatch('refusing to change a different profile'))
     // A repair uses the same manager; overlapping the two would race the
     // profile's write lock and the route's single-operation rule.
-    if (busy()) return Promise.resolve({ ...failure('another plugin operation is running', 127), busy: true })
+    if (busy()) {
+      const busyMsg = active?.cancelled === true
+        ? `上一个已取消的操作（${progress.target || '插件操作'}）还在收尾，等桌面端松开占用后就能继续，请稍候再试 / Waiting for the previously cancelled operation (${progress.target || 'plugin operation'}) to finish cleaning up on desktop — please try again shortly`
+        : repairing
+          ? '正在恢复上次中断的插件更新，请稍候再试 / Restoring a previously interrupted plugin update — please try again shortly'
+          : progress.target !== ''
+            ? `另一个插件操作（${progress.target}）仍在运行，请等它完成后再试 / Another plugin operation (${progress.target}) is still running — please wait for it to finish`
+            : 'another plugin operation is running'
+      return Promise.resolve({ ...failure(busyMsg, 127), busy: true })
+    }
     const manager = managerLookup()
     if (manager === undefined
       || typeof manager.installBundle !== 'function'

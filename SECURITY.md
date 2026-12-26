@@ -69,6 +69,62 @@ browser, and never carries a path, a plugin list, a hostname or a username.
   set `DSH_MARKET_TELEMETRY=0` or `DO_NOT_TRACK=1` in the environment. It is
   also never sent when `CI` is set or under test runs.
 
+## Remote sponsor list updates
+
+The market periodically fetches a signed sponsor list snapshot from the Node
+side in the background so sponsor changes do not require a full plugin release:
+
+- **Endpoints**: first `dsh-market-sponsors` on the active npm registry
+  (`https://registry.npmjs.org` globally, or
+  `https://mirrors.cloud.tencent.com/npm` in the China region; overridden by
+  `DSHM_NPM_MIRROR` or enterprise `policy.json` `mirrors.npm`), falling back to
+  `https://dshmarket.com/sponsors-market.json` and
+  `https://dshmarket.com/sponsors-market.json.sig`.
+- **Request properties**: `GET` only, no cookies, no `.npmrc` `Authorization`
+  headers, no query parameters or user identifiers, and a fixed
+  `User-Agent: dsh-market`. Uses `If-None-Match` (`ETag`) when a cached copy
+  exists.
+- **Schedule**: once 30 seconds after host startup, then every 6 hours, plus
+  a check on market open if the local cache is older than 30 minutes (running
+  in parallel with the catalog request under a 300 ms first-paint budget; if
+  the refresh finishes later, the browser makes one silent local follow-up to
+  `GET /dsh-market/sponsors` and smoothly updates the top-right sponsor bar at
+  a safe moment, while "Recently added" updates on the next open).
+- **Verification & local bucketing**: every payload is verified offline against
+  built-in Ed25519 public keys with strict schema and anti-rollback checks, and
+  cached at `<DSH_HOME>/dsh-market/sponsors-cache/v1.json`. Gradual rollout
+  bucketing uses a local-only random seed in
+  `<DSH_HOME>/dsh-market/sponsors-rollout.json` (mode `0600`, independent of
+  `telemetry.json`); the seed and bucket are computed strictly on this machine
+  and are never sent over the network or returned in any HTTP response.
+- **Local-only render fault reporting**: if the sponsor bar hits an unexpected
+  UI error, the browser sends a same-origin `POST /dsh-market/sponsors/fault`
+  to the local host only to pause remote sponsor updates for 24 hours; nothing
+  is sent externally.
+- **Turn it off**: set `DSH_MARKET_SPONSORS=0` in the environment to stay on
+  the built-in snapshot, or set `sponsors: false` in `policy.json` to disable
+  sponsor display and all sponsor requests completely. Remote sponsor fetches
+  are also automatically disabled when `policy.publicCatalog` is `false`, when
+  `policy.mirrors.catalog` is set, when running in offline/private-only catalog
+  mode, when `DSHM_REGISTRY_URL` is set, or when `DSH_MARKET_SPONSORS_FILE` is
+  set.
+
+## Sponsored carousel click pings
+
+When you click a sponsored plugin card in the **Recently added** strip
+(its title/description, **Install**, or GitHub icon), the browser sends a
+background `GET` request (`credentials: 'omit'`, `referrerPolicy: 'no-referrer'`,
+`mode: 'no-cors'`) to that sponsor's own carousel tracking URL
+(`trackSponsoredCarouselClick`). It is triggered only by an explicit click on a
+sponsored tile — never on page load, hover, or scroll — and carries no
+credentials, cookies, or personal identifiers (trial and standard lists may use
+different group-level `utm_content` tags such as `canary` or `stable`, which
+identify only the list variant and never an individual user). Because the
+request goes directly from the browser to the sponsor's endpoint, the sponsor
+will see the request's source IP address. When an organization sets
+`sponsors: false` in `policy.json`, sponsored tiles and click pings are both
+disabled.
+
 ## AI search, `/find-plugin` and AI recommendations
 
 These call the model **you** configured in DSH, through DSH's own model

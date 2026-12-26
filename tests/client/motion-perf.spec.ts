@@ -178,4 +178,18 @@ describe('motion tokens and compositor-only performance guardrails', () => {
       }
     }
   })
+
+  it('keeps .head above sibling .body stacking contexts so the Tasks popover is never occluded (#1473)', () => {
+    const headMatch = CSS.match(/^\.head\{([^}]*)\}/mu)
+    expect(headMatch, '.head rule not found').not.toBeNull()
+    expect(headMatch![1]).toMatch(/position\s*:\s*relative/u)
+    const headZ = headMatch![1]!.match(/z-index\s*:\s*(\d+)/u)
+    expect(headZ, '.head must establish a positive z-index above .panelHost .body').not.toBeNull()
+    expect(Number(headZ![1])).toBeGreaterThan(20)
+    // Newly appended cards must not retain a permanent transform stacking context after entering.
+    const cardEnter = CSS.match(/^\.cardEnter\{([^}]*)\}/mu)
+    expect(cardEnter, '.cardEnter rule not found').not.toBeNull()
+    expect(cardEnter![1]).toMatch(/\bbackwards\b/u)
+    expect(cardEnter![1]).not.toMatch(/\b(?:both|forwards)\b/u)
+  })
 })

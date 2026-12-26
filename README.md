@@ -110,6 +110,15 @@ its own dsh: it may be older than the one `npm` would give you (#139).
 
 </details>
 
+## Guides & Data
+
+Plain-language guides, troubleshooting handbooks, and real-host data at [dshmarket.com](https://dshmarket.com/guides/):
+
+- [All DSH Plugin Guides](https://dshmarket.com/guides/) — install, update, rollback, backup, security, and publishing
+- [Real-Host Install Tests](https://dshmarket.com/tested/) — observed install results for top plugins on a clean DSH host
+- [DSH Plugin Ecosystem Report](https://dshmarket.com/report/) — catalog growth, categories, download concentration, and capability stats
+- [Troubleshooting Install & Startup Errors](https://dshmarket.com/guides/fix-dsh-plugin-errors/) · ["Installed, Not in Effect"](https://dshmarket.com/guides/plugin-states/) · [Why an Update Says "Waiting"](https://dshmarket.com/guides/release-age-wait/) · [Permission Labels](https://dshmarket.com/guides/permission-labels/) · [Desktop App vs `dsh web`](https://dshmarket.com/guides/desktop-vs-web/)
+
 ## Features
 
 <table>

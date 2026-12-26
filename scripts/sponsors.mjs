@@ -1,30 +1,113 @@
 #!/usr/bin/env node
 /**
  * One list of sponsors (sponsors.json) feeds every place they appear:
- *   - README.md / README.zh.md  — the block between the sponsors markers
- *   - src/client/sponsors.generated.ts — what the market shows (logos inlined)
+ *   - README.md / README.zh.md          — the block between the sponsors markers
+ *   - src/client/sponsors.generated.ts  — browser built-in snapshot (logos inlined)
+ *   - src/sponsors-builtin.generated.ts — server built-in snapshot (logos inlined)
  *   - the site strip, via sponsorStripHtml() used by build-site.mjs
+ *
  * The order of the list is the display order everywhere (highest sponsorship
  * first); amounts never go in this file.
- * `plugins` (optional): the sponsor's own plugins, by npm name or repo URL.
- * They stay at the front of the market's "Recently added" row, marked as
- * sponsored, for as long as the sponsorship runs; the mark links to the
- * sponsor with the `plugin` place's tag.
- * An entry with `until` (YYYY-MM-DD) drops out of all of them by itself once
- * that day has passed, so ending a sponsorship never needs a code change.
+ * `pinned` (top-level): additional plugins pinned after active sponsors' own
+ * plugins in "Recently added", without attaching any sponsor's branding.
+ * `until` (YYYY-MM-DD or null): required on every entry; expires at 23:59:59
+ * Asia/Shanghai (exclusive bound = next day 00:00+08:00, i.e. 16:00:00Z).
  * SPONSORS_FILE=other.json builds from a different list (previews).
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  isSponsorActive,
+  MAX_PINNED_ITEM_LENGTH,
+  MAX_REVISION,
+  MIN_REVISION,
+  sanitizeSvgText,
+  sponsorEndsAt,
+  SPONSORS_SCHEMA_ID,
+  validateSponsorsPayload,
+} from '../src/sponsors-verify.ts'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SPONSOR_MAILTO = 'mailto:sponsor@dshmarket.com?subject=dsh-market%20Sponsorship'
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
-export function loadSponsors(file = process.env.SPONSORS_FILE ?? 'sponsors.json', today = new Date().toISOString().slice(0, 10)) {
-  const list = JSON.parse(fs.readFileSync(path.join(ROOT, file), 'utf8'))
-  return list.filter(s => s.until == null || s.until >= today)
+export { isSponsorActive, sponsorEndsAt }
+
+function isValidCalendarDate(dateText) {
+  if (!DATE_RE.test(dateText)) return false
+  const [y, m, d] = dateText.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
+/**
+ * Validate and clean SVG markup before inlining as a data URL (Spec §3.3).
+ * Uses the exact same validator as `src/sponsors-verify.ts` (rejects CDATA and
+ * checks raw unstripped input before stripping comments).
+ */
+export function sanitizeSvg(svgText, sourceLabel = 'svg') {
+  const checked = sanitizeSvgText(String(svgText))
+  if (!checked.ok) throw new Error(`${sourceLabel}: ${checked.error}`)
+  return checked.value
+}
+
+function assertUntilPresent(entry) {
+  if (!Object.prototype.hasOwnProperty.call(entry, 'until') || entry.until === undefined) {
+    throw new Error(`sponsors.json: entry "${entry?.id ?? '?'}" is missing required field "until" (use null or "YYYY-MM-DD")`)
+  }
+  if (entry.until !== null && (typeof entry.until !== 'string' || !isValidCalendarDate(entry.until))) {
+    throw new Error(`sponsors.json: entry "${entry?.id ?? '?'}" has invalid "until" (${String(entry.until)})`)
+  }
+}
+
+function resolveNowMs(nowOrDate) {
+  if (typeof nowOrDate === 'number') return nowOrDate
+  if (typeof nowOrDate === 'string' && DATE_RE.test(nowOrDate)) {
+    return Date.parse(`${nowOrDate}T00:00:00+08:00`)
+  }
+  return Date.now()
+}
+
+export function loadSponsorsConfig(file = process.env.SPONSORS_FILE ?? 'sponsors.json', nowOrDate = Date.now()) {
+  const fullPath = path.isAbsolute(file) ? file : path.join(ROOT, file)
+  const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'))
+  const isLegacyArray = Array.isArray(parsed)
+  const rawList = isLegacyArray ? parsed : parsed?.sponsors
+  if (!Array.isArray(rawList)) throw new Error(`${file}: expected an array or an object with a "sponsors" array`)
+
+  let revision = 1
+  let pinned = []
+  if (!isLegacyArray) {
+    if (typeof parsed.revision !== 'number' || !Number.isInteger(parsed.revision)
+      || parsed.revision < MIN_REVISION || parsed.revision > MAX_REVISION) {
+      throw new Error(`${file}: "revision" must be an integer between ${MIN_REVISION} and ${MAX_REVISION}`)
+    }
+    revision = parsed.revision
+
+    if (parsed.pinned !== undefined) {
+      if (!Array.isArray(parsed.pinned)) {
+        throw new Error(`${file}: "pinned" must be an array of non-empty strings`)
+      }
+      for (let i = 0; i < parsed.pinned.length; i += 1) {
+        const item = parsed.pinned[i]
+        if (typeof item !== 'string' || item.trim() === '' || item.length > MAX_PINNED_ITEM_LENGTH) {
+          throw new Error(`${file}: pinned[${i}] must be a non-empty string (<= ${MAX_PINNED_ITEM_LENGTH} chars)`)
+        }
+      }
+      pinned = [...parsed.pinned]
+    }
+  }
+
+  const nowMs = resolveNowMs(nowOrDate)
+  for (const entry of rawList) assertUntilPresent(entry)
+  const sponsors = rawList.filter(s => isSponsorActive(s.until, nowMs))
+  return { revision, pinned, sponsors }
+}
+
+export function loadSponsors(file = process.env.SPONSORS_FILE ?? 'sponsors.json', nowOrDate = Date.now()) {
+  return loadSponsorsConfig(file, nowOrDate).sponsors
 }
 
 const logoName = s => path.basename(s.site ?? s.logo)
@@ -88,29 +171,118 @@ export function sponsorStripHtml(list, lang) {
   return `<div class="sponsor"><div class="wrap"><span class="sponsorLabel">${zh ? '赞助商' : 'Sponsors'}</span>${items}</div></div>\n`
 }
 
-function clientModule(list) {
-  const mime = f => f.endsWith('.svg') ? 'image/svg+xml' : f.endsWith('.png') ? 'image/png' : 'image/jpeg'
-  const inlineImage = f => `data:${mime(f)};base64,${fs.readFileSync(path.join(ROOT, f)).toString('base64')}`
-  const rows = list.map(s => ({
-    id: s.id, name: s.name, scope: s.scope, url: linkFor(s, 'market'), until: s.until ?? null, plugins: s.plugins ?? [], pluginUrl: linkFor(s, 'plugin'),
+export function inlineImage(relFile) {
+  const full = path.isAbsolute(relFile) ? relFile : path.join(ROOT, relFile)
+  const lower = relFile.toLowerCase()
+  if (lower.endsWith('.svg')) {
+    const cleaned = sanitizeSvg(fs.readFileSync(full, 'utf8'), relFile)
+    return `data:image/svg+xml;base64,${Buffer.from(cleaned, 'utf8').toString('base64')}`
+  }
+  if (lower.endsWith('.png')) {
+    return `data:image/png;base64,${fs.readFileSync(full).toString('base64')}`
+  }
+  if (lower.endsWith('.webp')) {
+    return `data:image/webp;base64,${fs.readFileSync(full).toString('base64')}`
+  }
+  throw new Error(`${relFile}: unsupported sponsor image format (only .png, .webp, and .svg are allowed)`)
+}
+
+export function buildMarketRows(list) {
+  return list.map(s => ({
+    id: s.id,
+    name: s.name,
+    scope: s.scope,
+    url: new URL(linkFor(s, 'market')).href,
+    until: s.until ?? null,
+    plugins: s.plugins ?? [],
+    pluginUrl: new URL(linkFor(s, 'plugin')).href,
     ...(s.markWidth ? { markWidth: Number(s.markWidth) } : {}),
-    logo: inlineImage(s.mark ?? s.logo),
+    mark: inlineImage(s.mark ?? s.logo),
+    ...(s.markDark ? { markDark: inlineImage(s.markDark) } : {}),
     ...(s.pluginLogo ? { pluginLogo: inlineImage(s.pluginLogo) } : {}),
   }))
-  return `// Generated by scripts/sponsors.mjs from sponsors.json — do not edit.\nexport const SPONSORS: ReadonlyArray<{ id: string; name: Record<'zh' | 'en' | 'ja', string>; scope: Record<'zh' | 'en' | 'ja', string>; url: string; until: string | null; plugins: string[]; pluginUrl: string; markWidth?: number; logo: string; pluginLogo?: string }> = ${JSON.stringify(rows, null, 2)}\n`
+}
+
+/**
+ * Assemble a complete `dsh-market/sponsors/v1` payload from `config` and run
+ * `validateSponsorsPayload` before any generated artifacts are written.
+ */
+export function buildAndValidatePayload(config, issuedAt = new Date().toISOString()) {
+  const rows = buildMarketRows(config.sponsors)
+  const rawPayload = {
+    schema: SPONSORS_SCHEMA_ID,
+    revision: config.revision,
+    issuedAt,
+    control: { applyPercent: 100 },
+    revokedKeys: [],
+    stable: {
+      sponsors: rows,
+      pinned: config.pinned,
+    },
+    canary: null,
+  }
+  const checked = validateSponsorsPayload(JSON.stringify(rawPayload))
+  if (!checked.ok) {
+    throw new Error(`sponsors payload validation failed: ${checked.error}`)
+  }
+  return checked.value
+}
+
+function clientModule(validated) {
+  const rows = validated.stable.sponsors
+  return `// Generated by scripts/sponsors.mjs from sponsors.json — do not edit.
+export interface GeneratedSponsor {
+  id: string
+  name: Record<'zh' | 'en', string> & Record<string, string>
+  scope: Record<'zh' | 'en', string> & Record<string, string>
+  url: string
+  until: string | null
+  plugins: string[]
+  pluginUrl: string
+  markWidth?: number
+  mark: string
+  markDark?: string
+  /** Alias of \`mark\` kept for callers and tests that read \`.logo\`. */
+  logo: string
+  pluginLogo?: string
+}
+
+export const SPONSORS_REVISION = ${String(validated.revision)}
+export const SPONSORS_PINNED: readonly string[] = ${JSON.stringify(validated.stable.pinned, null, 2)}
+
+const RAW_SPONSORS: ReadonlyArray<Omit<GeneratedSponsor, 'logo'>> = ${JSON.stringify(rows, null, 2)}
+
+export const SPONSORS: ReadonlyArray<GeneratedSponsor> = RAW_SPONSORS.map(sponsor => ({
+  ...sponsor,
+  logo: sponsor.mark,
+}))
+`
+}
+
+function serverBuiltinModule(validated) {
+  return `// Generated by scripts/sponsors.mjs from sponsors.json — do not edit.
+import type { VerifiedSponsor } from './sponsors-verify.ts'
+
+export const BUILTIN_SPONSORS_REVISION = ${String(validated.revision)}
+export const BUILTIN_SPONSORS_PINNED: readonly string[] = ${JSON.stringify(validated.stable.pinned, null, 2)}
+export const BUILTIN_SPONSORS: ReadonlyArray<VerifiedSponsor> = ${JSON.stringify(validated.stable.sponsors, null, 2)}
+`
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const list = loadSponsors()
+  const config = loadSponsorsConfig()
+  // Validate complete sponsors-v1 payload BEFORE writing any output files.
+  const validated = buildAndValidatePayload(config)
   for (const [file, lang] of [['README.md', 'en'], ['README.zh.md', 'zh']]) {
     const p = path.join(ROOT, file)
     let s = fs.readFileSync(p, 'utf8')
-    const block = `<!-- sponsors:start -->\n${readmeBlock(list, lang)}<!-- sponsors:end -->`
+    const block = `<!-- sponsors:start -->\n${readmeBlock(config.sponsors, lang)}<!-- sponsors:end -->`
     s = /<!-- sponsors:start -->[\s\S]*<!-- sponsors:end -->/.test(s)
       ? s.replace(/<!-- sponsors:start -->[\s\S]*<!-- sponsors:end -->/, () => block)
       : s.replace(/\n## (Install|安装)\n/, (m) => `\n${block}\n${m}`)
     fs.writeFileSync(p, s)
   }
-  fs.writeFileSync(path.join(ROOT, 'src/client/sponsors.generated.ts'), clientModule(list))
-  console.log(`sponsors: ${list.length} active`)
+  fs.writeFileSync(path.join(ROOT, 'src/client/sponsors.generated.ts'), clientModule(validated))
+  fs.writeFileSync(path.join(ROOT, 'src/sponsors-builtin.generated.ts'), serverBuiltinModule(validated))
+  console.log(`sponsors: ${validated.stable.sponsors.length} active (rev ${validated.revision}, pinned ${validated.stable.pinned.length})`)
 }

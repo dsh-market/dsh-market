@@ -70,14 +70,25 @@ export function baseVersion(scaffold: WebScaffold): string {
 }
 
 /**
+ * Derive a valid semver version strictly higher than `base` for test build `n`.
+ * Strips any prerelease suffix (e.g. `1.89.0-beta.2` → `1.89.1`) so `patch`
+ * never parses as `NaN` on beta branches.
+ */
+export function nextBuildVersion(base: string, n: number): string {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-[^+]+)?(?:\+.+)?$/u.exec(base.trim())
+  if (match === null) throw new Error(`unexpected package version: ${base}`)
+  const [, major, minor, patch] = match
+  return `${major}.${minor}.${String(Number(patch) + n)}`
+}
+
+/**
  * @param n - 1 for the first build landed on this scaffold, then 2, 3 ...;
  * it becomes the patch version above the base build.
  * @returns the version that landed.
  */
 export async function landBuild(scaffold: WebScaffold, n: number, options: BuildOptions = {}): Promise<string> {
   const base = baseVersion(scaffold)
-  const [major, minor, patch] = base.split('.').map(Number)
-  const version = `${String(major)}.${String(minor)}.${String(patch! + n)}`
+  const version = nextBuildVersion(base, n)
   const work = join(scaffold.home, `build-${String(n)}`)
   mkdirSync(work)
   execSync(`tar xzf ${JSON.stringify(baseTarball(scaffold))} -C ${JSON.stringify(work)}`)

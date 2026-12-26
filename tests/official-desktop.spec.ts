@@ -1129,4 +1129,27 @@ writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, version, dsh: { 
       await runtime.dispose()
     }
   })
+
+  it('names the previously cancelled operation when Desktop is still cleaning up (#1475)', async () => {
+    const service = manager()
+    let finish!: (result: { application: string }) => void
+    service.installBundle.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      const first = runtime.runPlugin('desktop', ['add', '@mars-sea/dsh-commandcode-provider@0.21.5'])
+      expect(runtime.cancelActive()).toBe(true)
+      expect(service.cancelInstall).toHaveBeenCalledTimes(1)
+
+      const second = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.88.10'])
+      expect(second.busy).toBe(true)
+      expect(second.exitCode).toBe(127)
+      expect(second.stderr).toContain('@mars-sea/dsh-commandcode-provider@0.21.5')
+      expect(second.stderr).toContain('还在收尾')
+
+      finish({ application: 'cancelled' })
+      await expect(first).resolves.toMatchObject({ exitCode: 1, cancelled: true })
+    } finally {
+      await runtime.dispose()
+    }
+  })
 })

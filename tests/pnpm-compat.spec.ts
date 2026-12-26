@@ -1458,6 +1458,33 @@ describe('pnpm 12 native engine out of memory (#701)', () => {
   })
 })
 
+describe('the Windows abort code does not override an error pnpm named (#1466)', () => {
+  // #927's retry runs the same argv once more; when that second run ended with
+  // exit 3221226505 (0xC0000409) while its output still carried the named
+  // error from a mirror that had not synced the exact version, the generic
+  // exit-code fallback claimed native-oom and the user was told to switch
+  // pnpm majors on a machine already running pnpm 11.
+  const MIRROR_MISS = '[ERR_PNPM_NO_MATCHING_VERSION] No matching version found for dsh-vscode-mode@0.54.2 while fetching it from https://registry.npmmirror.com/'
+
+  it('keeps the exact-version-missing diagnosis instead of native-oom', () => {
+    const failure = classifyPnpmFailure(MIRROR_MISS, 3221226505)
+    expect(failure?.code).toBe('exact-version-missing')
+    expect(failure?.pkg).toBe('dsh-vscode-mode')
+    expect(failure?.message).toContain('dsh-vscode-mode@0.54.2')
+    expect(failure?.message).not.toContain('pnpm 12')
+  })
+
+  it('keeps any other named pnpm error ahead of the exit-code fallback', () => {
+    expect(classifyPnpmFailure('[ERR_PNPM_FETCH_404] GET https://registry.npmjs.org/ghost: Not Found - 404', 3221226505)?.code).toBe('fetch-404')
+    // A code with no branch of its own still must not be reported as OOM.
+    expect(classifyPnpmFailure('[ERR_PNPM_PACKAGE_NOT_FOUND] missing', 3221226505)?.code).not.toBe('native-oom')
+  })
+
+  it('still trusts the abort text when the allocation message is present', () => {
+    expect(classifyPnpmFailure(`memory allocation of 5368709120 bytes failed\n${MIRROR_MISS}`, 3221226505)?.code).toBe('native-oom')
+  })
+})
+
 describe('a pnpm run the host stopped for silence (#817)', () => {
   // The reporter's tail, verbatim: cloudflared's postinstall downloading its
   // binary from GitHub Releases on a network that cannot reach it.

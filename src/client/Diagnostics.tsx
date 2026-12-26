@@ -145,6 +145,28 @@ interface CheckReport {
     namespaces: string[]
     ownEntryIds: string[]
   }>
+  /** Mirrors SponsorsDiagnosticsStatus in src/sponsors.ts (Spec §8). */
+  sponsorsStatus?: {
+    versionNumber: number
+    updatedAt: string | null
+    envOverride: 'canary' | 'stable' | 'file' | 'off' | null
+    pausedUntil: number | null
+    pauseReason: 'failures' | 'fault' | null
+    disabledByPolicy: boolean
+  }
+}
+
+function formatSponsorAge(updatedAt: string, t: Translate): string {
+  const ts = Date.parse(updatedAt)
+  if (Number.isNaN(ts)) return t('diagSponsorsJustNow')
+  const diffMs = Math.max(0, Date.now() - ts)
+  const mins = Math.floor(diffMs / 60_000)
+  if (mins < 1) return t('diagSponsorsJustNow')
+  if (mins < 60) return t('diagSponsorsMinutesAgo').replace('{0}', String(mins))
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return t('diagSponsorsHoursAgo').replace('{0}', String(hours))
+  const days = Math.floor(hours / 24)
+  return t('diagSponsorsDaysAgo').replace('{0}', String(days))
 }
 
 /**
@@ -247,6 +269,7 @@ export function Diagnostics(props: { t: Translate }) {
   const [explainOpen, setExplainOpen] = useState(false)
   const [snapOpen, setSnapOpen] = useState(false)
   const [presetOpen, setPresetOpen] = useState(false)
+  const [sponsorsOpen, setSponsorsOpen] = useState(false)
   const [fixMsg, setFixMsg] = useState<string | null>(null)
   /** The built AI-fix prompt when the clipboard path failed — rendered as a
    * selectable text block so the user can still copy it manually. */
@@ -984,6 +1007,44 @@ export function Diagnostics(props: { t: Translate }) {
       <CollapsibleSection title={t('snapSection')} open={snapOpen} onToggle={() => setSnapOpen(o => !o)}>
         <SnapshotPanel t={t} open={snapOpen} onRefresh={refresh} />
       </CollapsibleSection>
+
+      {report.sponsorsStatus !== undefined && !report.sponsorsStatus.disabledByPolicy && (
+        <CollapsibleSection title={t('diagSponsorsSection')} open={sponsorsOpen} onToggle={() => setSponsorsOpen(o => !o)}>
+          <div className={css.diagList}>
+            <div className={css.diagRow}>
+              <span>
+                {report.sponsorsStatus.updatedAt === null
+                  ? t('diagSponsorsVersionBuiltin').replace('{0}', String(report.sponsorsStatus.versionNumber))
+                  : t('diagSponsorsVersionUpdated')
+                      .replace('{0}', String(report.sponsorsStatus.versionNumber))
+                      .replace('{1}', formatSponsorAge(report.sponsorsStatus.updatedAt, t))}
+              </span>
+            </div>
+            {report.sponsorsStatus.envOverride !== null && (
+              <div className={css.diagRow}>
+                <span>
+                  {report.sponsorsStatus.envOverride === 'canary'
+                    ? t('diagSponsorsEnvCanary')
+                    : report.sponsorsStatus.envOverride === 'stable'
+                      ? t('diagSponsorsEnvStable')
+                      : report.sponsorsStatus.envOverride === 'file'
+                        ? t('diagSponsorsEnvFile')
+                        : t('diagSponsorsEnvOff')}
+                </span>
+              </div>
+            )}
+            {report.sponsorsStatus.pauseReason !== null && (
+              <div className={css.diagRow}>
+                <span>
+                  {report.sponsorsStatus.pauseReason === 'fault'
+                    ? t('diagSponsorsPausedFault')
+                    : t('diagSponsorsPausedFailures')}
+                </span>
+              </div>
+            )}
+          </div>
+        </CollapsibleSection>
+      )}
     </div>
   )
 }

@@ -331,7 +331,11 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
               />
             </ConfirmFold>
           )}
-          {requestedVersion === '' && <ConfirmFold
+          {/* The installed detail view has no Install button — the footer is
+              Close alone — so a desktop profile's "use the Install button
+              above" note had nothing to point at (#1476). The fold is part of
+              the install dialog, not of the detail view. */}
+          {!confirmingInstalled && requestedVersion === '' && <ConfirmFold
             icon={<ConfirmTerminalIcon />}
             title={t('cmdDetails')}
             open={cmdOpen}

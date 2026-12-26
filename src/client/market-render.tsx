@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState } 
 import { Button, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   blockAliases,
+  categoriesForSource,
   catalogEntryForInstalled,
   compareInstalledRows,
   hostCompatibilityKey,
@@ -42,6 +43,7 @@ import {
 import { CardShot, OwnerAvatar, ThemeCover } from './MarketImages.tsx'
 import { PinnedNote, SourceTag } from './SourceParts.tsx'
 import { orgPolicy } from './org-policy.ts'
+import { useSponsorsStore } from './sponsors-store.ts'
 import { sponsorOfPlugin, trackSponsoredCarouselClick } from './sponsored-plugins.ts'
 import { GithubRepoMark } from './MarketLogo.tsx'
 import { CardDesc } from './MarketLayout.tsx'
@@ -55,7 +57,7 @@ import type { MarketSectionProps } from './market-types.ts'
 type MarketRenderIn = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
     'activations' | 'backupRestored' | 'bodyRef' | 'bootId' | 'busyUrl' | 'cancelling' | 'capsOpen' |
-    'catalogPreview' | 'catalogVersionTip' | 'catsOpen' | 'catsSentinel' | 'catsStuck' | 'catsWrapRef' |
+    'cat' | 'catalogPreview' | 'catalogVersionTip' | 'catsOpen' | 'catsSentinel' | 'catsStuck' | 'catsWrapRef' |
     'clearingStale' | 'data' | 'doneUrls' | 'envReady' |
     'groupOrder' | 'groups' | 'hostBusyNames' | 'hostCompatibility' | 'hotNames' | 'hotUrls' | 'installTimes' |
     'installed' | 'installedFiles' | 'installedMenuName' | 'installedSort' | 'installedView' |
@@ -67,7 +69,7 @@ type MarketRenderIn = { props: MarketSectionProps }
     'setConfirming' | 'setDeletingGroup' | 'setGroupMenuFor' | 'setInstallError' |
     'setInstalledMenuName' | 'setPluginMenuUrl' | 'setRemoveConfirm' | 'setRenamingGroup' |
     'setStuckExpanded' | 'setTab' | 'setThemePanel' | 'setThemePick' | 'setVisibleCats' | 'skins' |
-    'stuckExpanded' | 'surface' | 't' | 'tab' | 'themeSnap' | 'toggleRestart' | 'togglingName' |
+    'source' | 'stuckExpanded' | 'surface' | 't' | 'tab' | 'themeSnap' | 'toggleRestart' | 'togglingName' |
     'updateCheck' | 'updatedNames' | 'updates' | 'updatingAll' | 'updatingName' | 'visibleCats'>
   & Pick<MarketSyncCtx,
     'blockedNameSet' | 'catalogInstalled' | 'effectiveDisabledSet' | 'favoriteUrlSet' |
@@ -85,7 +87,7 @@ type MarketRenderIn = { props: MarketSectionProps }
 export function useMarketRender(c: MarketRenderIn) {
   const {
     activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId,
-    busyUrl, cancelling, capsOpen, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel,
+    busyUrl, cancelling, capsOpen, cat, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel,
     catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel,
     doGroupAction, doRemoveDeclaration, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls,
     effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups,
@@ -94,7 +96,7 @@ export function useMarketRender(c: MarketRenderIn) {
     localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup,
     pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct,
     progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames,
-    reminderBatchUpdatableNames, reminderUpdatableNames, removedCount,
+    reminderBatchUpdatableNames, reminderUpdatableNames, removedCount, source,
     removingName, repoHints, repoIdentities, restartNames, restartNoticeDismissed, selfName,
     setAddPanel, setCapsOpen, setCat, setCatsStuck, setCommentsFor, setConfirming, setDeletingGroup,
     setGroupMenuFor, setInstallError, setInstalledMenuName, setPluginMenuUrl, setRemoveConfirm,
@@ -590,11 +592,12 @@ export function useMarketRender(c: MarketRenderIn) {
     </a>
   )
 
+  const appliedStrip = useSponsorsStore().applied.strip
   const recentTile = (p: RegistryPlugin) => {
     const desc = (p.description && (p.description[lang] || p.description.en)) || ''
     const record = recordForUrl(records, p.url)
     const blocked = record !== null && (record.state === 'input' || record.state === 'failed')
-    const sponsor = sponsorOfPlugin(p)
+    const sponsor = sponsorOfPlugin(p, appliedStrip.list)
     const trackCarousel = sponsor === undefined ? undefined : () => { trackSponsoredCarouselClick(p) }
     const openDetail = () => {
       trackCarousel?.()
@@ -910,9 +913,20 @@ export function useMarketRender(c: MarketRenderIn) {
     )
   }
 
-  const categories = discoverCatalog === null ? [] : Object.keys(discoverCatalog.categories)
+  const categories = useMemo(
+    () => discoverCatalog === null
+      ? []
+      : categoriesForSource(discoverCatalog.plugins, discoverCatalog.categories, source),
+    [discoverCatalog, source],
+  )
+  // A category that does not exist in the newly selected source cannot stay
+  // the active filter: that source's list would only ever be empty. Selecting
+  // a source that still offers the category keeps it.
+  useEffect(() => {
+    if (discoverCatalog !== null && cat !== 'all' && !categories.includes(cat)) setCat('all')
+  }, [discoverCatalog, cat, categories, setCat])
 
-  useLayoutEffect(() => { setVisibleCats(null) }, [lang, categories.length])
+  useLayoutEffect(() => { setVisibleCats(null) }, [lang, categories])
   // The sidebar page is often much wider than the settings dialog. A budget
   // measured once at the first (sometimes still-zero) width left a half-empty
   // category row on the wide panel — remeasure whenever the wrap's width
