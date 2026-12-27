@@ -1,5 +1,5 @@
 /** #1507 — restore real profile bundle membership after a package toggle. */
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dshAvailable, launchMarketScaffold, type WebScaffold } from './scaffold.ts'
@@ -29,7 +29,8 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: preset membership switches', () =
     return { order: report.bundles.filter(bundle => bundle.kind === 'community').map(bundle => bundle.name), ...installed }
   }
 
-  const live = () => existsSync(join(scaffold.home, `e2e-${NAME}.alive`))
+  const marker = () => join(scaffold.home, `e2e-${NAME}.alive`)
+  const live = () => existsSync(marker())
   async function save(name: string) {
     const { order, disabled } = await current()
     await post('/dsh-market/presets', { action: 'save', name, bundleOrder: order, disabled })
@@ -55,6 +56,11 @@ describe.skipIf(!HAS_DSH).sequential('web e2e: preset membership switches', () =
 
     await post('/dsh-market/presets', { action: 'preview', name: 'off' })
     await post('/dsh-market/presets', { action: 'apply', name: 'off' })
+    // On Windows, `scaffold.restart()` stops the old host with `taskkill /T /F`,
+    // which skips Cordis `dispose` hooks and can leave the previous process's
+    // liveness marker on disk (see tests/web/self-reload.e2e.ts). Clear the old
+    // marker before restarting so `live()` observes only the restarted host.
+    rmSync(marker(), { force: true })
     await scaffold.restart()
     expect(live()).toBe(false)
     const restoredOff = await current()
