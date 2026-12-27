@@ -252,6 +252,28 @@ describe('applyPreset', () => {
     expect(applyPreset(dir, 42 as unknown as string)).toMatchObject({ ok: false })
   })
 
+  it('rejects a preview when an updated plugin rules out the saved order', () => {
+    const dir = pdir()
+    writeProfile(dir, ['beta', 'alpha'])
+    const alpha = writeBundle(dir, 'alpha', '1.0.0', [{ insert: [{ id: 'alpha-entry', name: 'alpha' }] }])
+    writeBundle(dir, 'beta', '1.0.0', [{ insert: [{ id: 'beta-entry', name: 'beta' }] }])
+    expect(savePreset(dir, 'original', ['beta', 'alpha'], [])).toEqual({ ok: true })
+
+    writeProfile(dir, ['alpha', 'beta'])
+    expect(previewPreset(dir, 'original').ok).toBe(true)
+    writeFileSync(join(alpha, 'package.json'), JSON.stringify({
+      name: 'alpha',
+      version: '2.0.0',
+      dsh: { bundle: { patch: './cordis.patch.yml', order: { before: ['beta'] } } },
+    }))
+
+    const preview = previewPreset(dir, 'original')
+    expect(preview.ok).toBe(false)
+    expect(preview.error).toContain('before/after rules')
+    expect(applyPreset(dir, 'original')).toEqual(preview)
+    expect(existsSync(join(dir, '.dsh-market', 'snapshots'))).toBe(false)
+  })
+
   it('previews the change a preset would make, without writing anything', () => {
     const dir = pdir()
     writeProfile(dir, ['alpha', 'beta'])
