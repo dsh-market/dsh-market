@@ -199,9 +199,7 @@ function presetMismatch(profileDir: string, bundleOrder: string[], dshInstallDir
 
 /**
  * Preview what applying a preset would change, WITHOUT writing anything.
- * A stale preset (bundle set mismatch) is NOT a hard failure: the preview
- * reports the mismatch alongside the still-computable changes (relative
- * order + enabled/disabled diffs over the intersection).
+ * Report a bundle set mismatch or an invalid order before showing changes.
  */
 export function previewPreset(
   profileDir: string,
@@ -234,7 +232,30 @@ export function previewPreset(
     }
   }
 
-  const { community } = readBundleStack(profileDir, dshInstallDir)
+  const preview = previewPresetOrder(profileDir, preset, dshInstallDir)
+  if (!preview.ok) return { ok: false, error: preview.error }
+  return preview
+}
+
+// A plugin update can change before/after rules without changing the bundle
+// set. Check the full stack, including fixed host slots, on both paths.
+function previewPresetOrder(
+  profileDir: string,
+  preset: Preset,
+  dshInstallDir?: string | null,
+): { ok: true; changes: PresetChange } | { ok: false; error: string; detail: string } {
+  const { bundles, community } = readBundleStack(profileDir, dshInstallDir)
+  const merged = mergeOrder(bundles, preset.bundleOrder, dshInstallDir)
+  if (!merged.ok) return { ok: false, error: merged.error, detail: merged.error }
+  const conflicts = validateOrder(merged.bundles, readBundleRules(profileDir, dshInstallDir))
+  if (conflicts.length > 0) {
+    return {
+      ok: false,
+      error: 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则',
+      detail: conflicts.map(c => c.reason).join('; '),
+    }
+  }
+
   const reordered = community.filter((name, index) => name !== preset.bundleOrder[index])
   const currentDisabled = readMarketState(profileDir).disabled
   // The market's own names are never applied (self-disable guard) — exclude
@@ -292,22 +313,11 @@ export function applyPreset(
       trial: { errors: trial.errors, warnings: trial.warnings, diff: trial.diff },
     }
   }
-  // Before/after rules (review B5): the reorder endpoint refuses rule-violating
-  // stacks; the preset path must enforce the same gate before writing.
-  const { bundles } = readBundleStack(profileDir, dshInstallDir)
-  const merged = mergeOrder(bundles, preset.bundleOrder, dshInstallDir)
-  if (merged.ok) {
-    const conflicts = validateOrder(merged.bundles, readBundleRules(profileDir, dshInstallDir))
-    if (conflicts.length > 0) {
-      logEvent('warn', 'preset', `apply "${name}" rejected by before/after rules: ${conflicts.map(c => c.reason).join('; ')}`)
-      return {
-        ok: false,
-        error: 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则',
-      }
-    }
+  const preview = previewPresetOrder(profileDir, preset, dshInstallDir)
+  if (!preview.ok) {
+    logEvent('warn', 'preset', `apply "${name}" rejected by order validation: ${preview.detail}`)
+    return { ok: false, error: preview.error }
   }
-
-  const preview = previewPreset(profileDir, name, dshInstallDir)
   const captured = createProfileSnapshot(profileDir, maxSnapshots)
   if (!captured.ok) {
     logEvent('error', 'preset', `apply "${name}" refused: ${captured.error}`)
@@ -329,7 +339,7 @@ export function applyPreset(
   state.disabled = new Set(filtered)
   writeMarketState(profileDir, state)
   logEvent('info', 'preset', `applied "${name}" (snapshot ${snapshot.id})`)
-  return { ok: true, snapshot: snapshot.id, changes: preview.ok ? preview.changes : undefined }
+  return { ok: true, snapshot: snapshot.id, changes: preview.changes }
 }
 
 /*
