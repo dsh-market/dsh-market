@@ -583,6 +583,32 @@ describe('body validation — 400 contracts', () => {
     expect(String(jsonBody(badAction).error)).toMatch(/save \| preview \| apply \| delete/)
   })
 
+  it('restores a switched-off installed skin through the preset HTTP routes (#1507)', async () => {
+    const skin = '@smalltailqwq/dsh-client-ui-skin-maid-atelier'
+    const path = '/dsh-market/presets'
+    writeProfile(['alpha', skin])
+    writeBundle('alpha')
+    writeBundle(skin, { entries: [{ id: 'skin-entry', name: skin }] })
+    const call = (body: unknown) => hit(routes, path, post(path, body))
+    expect((await call({ action: 'save', name: 'on', bundleOrder: ['alpha', skin], disabled: [] })).status).toBe(200)
+    const manifestPath = join(dir, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.dsh.profile.bundles = ['alpha']
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const market = readMarketState(dir)
+    market.disabled.add(skin)
+    writeMarketState(dir, market)
+    writeFileSync(join(dir, 'cordis.patch.yml'), '- id: skin-entry\n  disabled: true\n')
+    expect((await call({ action: 'save', name: 'off', bundleOrder: ['alpha'], disabled: [skin] })).status).toBe(200)
+    expect(jsonBody(await call({ action: 'preview', name: 'on' }))).toMatchObject({ ok: true, changes: { enabled: [skin] } })
+    expect((await call({ action: 'apply', name: 'on' })).status).toBe(200)
+    expect(JSON.parse(readFileSync(manifestPath, 'utf8')).dsh.profile.bundles).toEqual(['alpha', skin])
+    expect(readMarketState(dir).disabled.has(skin)).toBe(false)
+    expect((await call({ action: 'apply', name: 'off' })).status).toBe(200)
+    expect(JSON.parse(readFileSync(manifestPath, 'utf8')).dsh.profile.bundles).toEqual(['alpha'])
+    expect(readMarketState(dir).disabled.has(skin)).toBe(true)
+  })
+
   it('previewing a preset that does not exist is 422, not a 500', async () => {
     const res = await hit(routes, '/dsh-market/presets', post('/dsh-market/presets', { action: 'preview', name: 'ghost' }))
     expect(res.status).toBe(422)

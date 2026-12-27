@@ -11,13 +11,19 @@
  * shape routes.ts owns.
  */
 
-import { mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from './atomic-write.ts'
 import { readMarketState, writeMarketState } from './hot.ts'
-import { applyBundleOrder, mergeOrder, readBundleRules, readBundleStack, validateOrder } from './order.ts'
-import { createProfileSnapshot, DEFAULT_MAX_SNAPSHOTS } from './snapshot.ts'
-import { trialValidate, type TrialDiff, type TrialIssue } from './trial.ts'
+import { applyBundleOrder, isHostProvidedBundle, mergeOrder, readBundleRules, readBundleStack, validateOrder } from './order.ts'
+import { createProfileSnapshot, restoreSnapshot, DEFAULT_MAX_SNAPSHOTS } from './snapshot.ts'
+import { trialValidate, trialValidatePreset, type TrialDiff, type TrialIssue } from './trial.ts'
+import { findDshInstallDir } from './dsh-install.ts'
+import { readInstalled, readInstalledManifest, declaredBundlePatchFiles } from './profile.ts'
+import { NPM_NAME_RE } from './sources.ts'
+import { parsePatchFile } from './check.ts'
+import { planPresetSwitchPatch, publishPresetSwitchPatch, foreignRowIds, carrierRowIds } from './patch.ts'
+import { packageOfEntryName } from './entry-identity.ts'
 import { logEvent } from './log.ts'
 
 /** Group-style name rule: letters/digits (incl. CJK), spaces, _, -; ≤ 40 chars, at least one non-space. */
@@ -54,6 +60,8 @@ export interface Preset {
   name: string
   /** Community-bundle order this preset restores. */
   bundleOrder: string[]
+  /** Installed community bundles (including stack-disabled ones); absent in older presets. */
+  bundleSet?: string[]
   /** Disabled plugin names this preset restores. */
   disabled: string[]
   createdAt: number
@@ -135,6 +143,7 @@ export function savePreset(
   presets.push({
     name,
     bundleOrder: order,
+    bundleSet: installedBundleSet(profileDir, order, normalizedDisabled, dshInstallDir),
     disabled: normalizedDisabled,
     createdAt: Date.now(),
   })
@@ -187,19 +196,142 @@ export interface PresetMismatch {
   stale: boolean
 }
 
-/** Compare a preset's order against the current community bundle set. */
-function presetMismatch(profileDir: string, bundleOrder: string[], dshInstallDir?: string | null): PresetMismatch {
-  const { community } = readBundleStack(profileDir, dshInstallDir)
+/** Require both a dependency declaration and a real installed bundle. Merely
+ * keeping a stale name in state.json is not evidence the package is installed. */
+function installedCommunityBundle(profileDir: string, name: string, install: string | null): boolean {
+  if (!NPM_NAME_RE.test(name) || MARKET_SELF_NAMES.has(name) || isHostProvidedBundle(name, install)) return false
+  if (!Object.hasOwn(readInstalled('desktop', profileDir), name)) return false
+  const manifest = readInstalledManifest('desktop', name, profileDir) as { name?: string; dsh?: { bundle?: unknown } } | null
+  return manifest !== null && manifest.name === name && manifest.dsh?.bundle !== undefined
+}
+
+function installedBundleSet(profileDir: string, community: string[], disabled: Iterable<string>, dshInstallDir?: string | null): string[] {
+  const install = dshInstallDir === undefined ? findDshInstallDir() : dshInstallDir
+  return [...new Set([...community, ...[...disabled].filter(name => installedCommunityBundle(profileDir, name, install))])]
+}
+
+type PresetPlan =
+  | { ok: true; bundles: string[]; community: string[]; disabled: string[]; beforeManifest: string | null; beforePatch: string | null; patch: string | null; switches: boolean }
+  | { ok: false; error: string; mismatch?: PresetMismatch }
+
+function stalePreset(missing: string[], extra: string[]): PresetPlan {
+  const detail = [...missing.map(n => `+${n}`), ...extra.map(n => `-${n}`)].join(' ')
+  return { ok: false, mismatch: { missing, extra, stale: true },
+    error: `preset is out of date — current profile differs: ${detail} / 组合已过期——当前 profile 的插件列表已变化：${detail}` }
+}
+
+/** Only derive rows whose package ownership is proved by its own inserts.
+ * A neighbouring package's configuration must never become a switch row. */
+function presetSwitchRows(profileDir: string, name: string): Map<string, string> | null {
+  const dir = join(profileDir, 'node_modules', name)
+  if (foreignRowIds(profileDir, name).length > 0 && carrierRowIds(profileDir, name).length === 0) return null
+  const rows = new Map<string, string>()
+  const files = declaredBundlePatchFiles(dir)
+  const conventional = join(dir, 'cordis.patch.yml')
+  if (existsSync(conventional) && !files.includes(conventional)) files.push(conventional)
+  for (const file of files) {
+    const entries = parsePatchFile(file)
+    if (entries === null) return null
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== 'object') continue
+      const insert = (entry as { insert?: unknown }).insert
+      if (!Array.isArray(insert)) continue
+      for (const row of insert) {
+        if (row === null || typeof row !== 'object') return null
+        const { id, name: moduleName, group } = row as { id?: unknown; name?: unknown; group?: unknown }
+        // Complex groups or cross-package inserts must keep the ordinary
+        // live-switch path; their offline ownership cannot be inferred here.
+        if (group === true || typeof id !== 'string' || typeof moduleName !== 'string'
+          || (moduleName !== name && packageOfEntryName(moduleName) !== name)
+          || (rows.has(id) && rows.get(id) !== moduleName)) return null
+        rows.set(id, moduleName)
+      }
+    }
+  }
+  return rows
+}
+
+function planPreset(profileDir: string, preset: Preset, dshInstallDir?: string | null): PresetPlan {
+  const install = dshInstallDir === undefined ? findDshInstallDir() : dshInstallDir
+  const { bundles, community } = readBundleStack(profileDir, install)
+  const currentDisabled = readMarketState(profileDir).disabled
+  const disabled = sanitizeDisabled(preset.disabled)
+  const targetDisabled = new Set(disabled)
+  const target = new Set(preset.bundleOrder)
   const current = new Set(community)
-  const preset = new Set(bundleOrder)
-  const missing = community.filter(name => !preset.has(name))
-  const extra = bundleOrder.filter(name => !current.has(name))
-  return { missing, extra, stale: missing.length > 0 || extra.length > 0 }
+  const adding = preset.bundleOrder.filter(name => !current.has(name))
+  const removing = community.filter(name => !target.has(name))
+  // Only a saved OFF -> ON or ON -> OFF transition of an installed bundle
+  // can account for a set difference. Never bypass the stale install guard.
+  if (!preset.bundleOrder.every(name => typeof name === 'string') || new Set(preset.bundleOrder).size !== preset.bundleOrder.length) {
+    return { ok: false, error: 'duplicate bundle names in preset / 组合包含重复插件' }
+  }
+  const missing = removing.filter(name => !targetDisabled.has(name) || currentDisabled.has(name)
+    || !installedCommunityBundle(profileDir, name, install))
+  const extra = adding.filter(name => !currentDisabled.has(name) || targetDisabled.has(name)
+    || !installedCommunityBundle(profileDir, name, install))
+  // New saves also record the bundle inventory, so uninstalling a package
+  // while it is already disabled is detected (old presets have no such data).
+  if (Array.isArray(preset.bundleSet)) {
+    const inventory = new Set(installedBundleSet(profileDir, community, currentDisabled, install))
+    const saved = new Set(preset.bundleSet)
+    for (const name of inventory) if (!saved.has(name) && !missing.includes(name)) missing.push(name)
+    for (const name of saved) if (!inventory.has(name) && !extra.includes(name)) extra.push(name)
+  }
+  if (missing.length || extra.length) return stalePreset(missing, extra)
+  const switches = adding.length > 0 || removing.length > 0
+  const removed = new Set(removing)
+  const candidate = mergeOrder([...bundles.filter(name => !removed.has(name)), ...adding], preset.bundleOrder, install)
+  if (!candidate.ok) return candidate
+  let beforeManifest: string | null = null
+  let beforePatch: string | null = null
+  if (switches) {
+    // The snapshot restore path deliberately refuses symlinks and nonregular
+    // targets. Do not start a multi-file transaction that it cannot undo.
+    for (const path of ['package.json', 'cordis.patch.yml', '.dsh-market/state.json']) {
+      try {
+        const entry = lstatSync(join(profileDir, path), { throwIfNoEntry: false })
+        if (entry !== undefined && !entry.isFile()) return { ok: false, error: `not a regular profile file: ${path} / 配置文件类型不受支持` }
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    try {
+      beforeManifest = readFileSync(join(profileDir, 'package.json'), 'utf8')
+      const currentManifest = JSON.parse(beforeManifest)
+      if (JSON.stringify(currentManifest.dsh?.profile?.bundles) !== JSON.stringify(bundles)) {
+        return { ok: false, error: 'plugin list changed; retry / 插件列表已变化，请重试' }
+      }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+    try {
+      beforePatch = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return { ok: false, error: 'could not read user patch / 无法读取插件设置补丁' }
+      }
+    }
+  }
+  let patch = beforePatch
+  for (const [names, enabled] of [[removing, false], [adding, true]] as const) {
+    for (const name of names) {
+      const rows = presetSwitchRows(profileDir, name)
+      if (rows === null) return { ok: false, error: `switch ${name} in the Plugins page before applying / 请先在插件页切换 ${name}` }
+      const previous = patch ?? ''
+      const planned = planPresetSwitchPatch(previous, name, rows, enabled)
+      if (!planned.ok) return { ok: false, error: planned.reason }
+      if (planned.text !== previous) patch = planned.text
+    }
+  }
+  return { ok: true, bundles: candidate.bundles, community, disabled, beforeManifest, beforePatch, patch, switches }
 }
 
 /**
  * Preview what applying a preset would change, WITHOUT writing anything.
- * Report a bundle set mismatch or an invalid order before showing changes.
+ * A true installation mismatch or an invalid load order returns the same
+ * refusal as apply. A mere package switch is replayed using the saved order
+ * and proposed patch.
  */
 export function previewPreset(
   profileDir: string,
@@ -211,19 +343,11 @@ export function previewPreset(
   const preset = readPresets(profileDir).find(item => item.name === name)
   if (preset === undefined) return { ok: false, error: 'preset not found / 组合不存在' }
 
-  // Full composition replay only makes sense when the bundle SET matches;
-  // otherwise report the mismatch (and keep the apply path's hard refusal).
-  const mismatch = presetMismatch(profileDir, preset.bundleOrder, dshInstallDir)
-  if (mismatch.stale) {
-    const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
-    return {
-      ok: false,
-      mismatch,
-      error: `preset is out of date — current profile differs: ${detail} / 组合已过期——当前 profile 的插件列表已变化：${detail}`,
-    }
-  }
-
-  const trial = trialValidate(profileDir, preset.bundleOrder, dshInstallDir === undefined ? {} : { dshInstallDir })
+  const plan = planPreset(profileDir, preset, dshInstallDir)
+  if (!plan.ok) return plan
+  const trial = plan.switches
+    ? trialValidatePreset(profileDir, plan.bundles, plan.patch, dshInstallDir)
+    : trialValidate(profileDir, preset.bundleOrder, dshInstallDir === undefined ? {} : { dshInstallDir })
   if (!trial.ok) {
     const first = trial.errors[0]
     return {
@@ -232,52 +356,37 @@ export function previewPreset(
     }
   }
 
-  const preview = previewPresetOrder(profileDir, preset, dshInstallDir)
-  if (!preview.ok) return { ok: false, error: preview.error }
-  return preview
+  // Check declared before/after rules against the full candidate stack on
+  // both switch and reorder-only previews (#1509, #1507).
+  const conflicts = validateOrder(plan.bundles, readBundleRules(profileDir, dshInstallDir, plan.bundles))
+  if (conflicts.length > 0) {
+    return { ok: false, error: 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则' }
+  }
+  return { ok: true, changes: presetChanges(profileDir, preset, plan) }
 }
 
-// A plugin update can change before/after rules without changing the bundle
-// set. Check the full stack, including fixed host slots, on both paths.
-function previewPresetOrder(
-  profileDir: string,
-  preset: Preset,
-  dshInstallDir?: string | null,
-): { ok: true; changes: PresetChange } | { ok: false; error: string; detail: string } {
-  const { bundles, community } = readBundleStack(profileDir, dshInstallDir)
-  const merged = mergeOrder(bundles, preset.bundleOrder, dshInstallDir)
-  if (!merged.ok) return { ok: false, error: merged.error, detail: merged.error }
-  const conflicts = validateOrder(merged.bundles, readBundleRules(profileDir, dshInstallDir))
-  if (conflicts.length > 0) {
-    return {
-      ok: false,
-      error: 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则',
-      detail: conflicts.map(c => c.reason).join('; '),
-    }
-  }
-
-  const reordered = community.filter((name, index) => name !== preset.bundleOrder[index])
+function presetChanges(profileDir: string, preset: Preset, plan: Extract<PresetPlan, { ok: true }>): PresetChange {
+  const currentOrder = plan.community.filter(name => preset.bundleOrder.includes(name))
+  const targetOrder = preset.bundleOrder.filter(name => plan.community.includes(name))
+  const reordered = currentOrder.filter((name, index) => name !== targetOrder[index])
   const currentDisabled = readMarketState(profileDir).disabled
   // The market's own names are never applied (self-disable guard) — exclude
   // them from the diff too, so the preview matches what apply will actually do.
-  const presetDisabled = new Set(preset.disabled.filter(name => !MARKET_SELF_NAMES.has(name)))
+  const presetDisabled = new Set(plan.disabled)
   const enabled = [...currentDisabled].filter(name => !presetDisabled.has(name))
   const disabled = [...presetDisabled].filter(name => !currentDisabled.has(name))
   return {
-    ok: true,
-    changes: {
-      reordered,
-      enabled,
-      disabled,
-      noop: reordered.length === 0 && enabled.length === 0 && disabled.length === 0,
-    },
+    reordered,
+    enabled,
+    disabled,
+    noop: reordered.length === 0 && enabled.length === 0 && disabled.length === 0,
   }
 }
 
 /**
  * Apply a saved preset: trial-validate the candidate order first (refuse
  * without writing on any boot-breaking issue), auto-snapshot the profile,
- * then write the bundle order and the disable list. The response carries the
+ * then write the bundle order, switch rows and the disable list. The response carries the
  * change preview so the UI can report exactly what moved.
  */
 export function applyPreset(
@@ -291,19 +400,14 @@ export function applyPreset(
   const preset = readPresets(profileDir).find(item => item.name === name)
   if (preset === undefined) return { ok: false, error: 'preset not found / 组合不存在' }
 
-  // A stale preset (bundle set differs) cannot be applied as-is; say exactly
-  // what differs instead of the raw trial-merge error (issue #98 report).
-  const mismatch = presetMismatch(profileDir, preset.bundleOrder, dshInstallDir)
-  if (mismatch.stale) {
-    const detail = [...mismatch.missing.map(n => `+${n}`), ...mismatch.extra.map(n => `-${n}`)].join(' ')
-    logEvent('warn', 'preset', `apply "${name}" rejected: preset out of date — ${detail}`)
-    return {
-      ok: false,
-      error: `preset is out of date — current profile differs: ${detail} / 组合已过期——当前 profile 的插件列表已变化：${detail}`,
-    }
+  const plan = planPreset(profileDir, preset, dshInstallDir)
+  if (!plan.ok) {
+    logEvent('warn', 'preset', `apply "${name}" rejected: ${plan.error}`)
+    return plan
   }
-
-  const trial = trialValidate(profileDir, preset.bundleOrder, dshInstallDir === undefined ? {} : { dshInstallDir })
+  const trial = plan.switches
+    ? trialValidatePreset(profileDir, plan.bundles, plan.patch, dshInstallDir)
+    : trialValidate(profileDir, preset.bundleOrder, dshInstallDir === undefined ? {} : { dshInstallDir })
   if (!trial.ok) {
     const first = trial.errors[0]
     logEvent('warn', 'preset', `apply "${name}" rejected by trial validation: ${first?.message ?? 'unknown'}`)
@@ -313,33 +417,49 @@ export function applyPreset(
       trial: { errors: trial.errors, warnings: trial.warnings, diff: trial.diff },
     }
   }
-  const preview = previewPresetOrder(profileDir, preset, dshInstallDir)
-  if (!preview.ok) {
-    logEvent('warn', 'preset', `apply "${name}" rejected by order validation: ${preview.detail}`)
-    return { ok: false, error: preview.error }
+  // Before/after rules (review B5): the reorder endpoint refuses rule-violating
+  // stacks; the preset path must enforce the same gate before writing.
+  const conflicts = validateOrder(plan.bundles, readBundleRules(profileDir, dshInstallDir, plan.bundles))
+  if (conflicts.length > 0) {
+    logEvent('warn', 'preset', `apply "${name}" rejected by before/after rules: ${conflicts.map(c => c.reason).join('; ')}`)
+    return { ok: false, error: 'the preset order violates declared before/after rules / 组合顺序违反了插件声明的 before/after 规则' }
   }
+
+  const changes = presetChanges(profileDir, preset, plan)
   const captured = createProfileSnapshot(profileDir, maxSnapshots)
   if (!captured.ok) {
     logEvent('error', 'preset', `apply "${name}" refused: ${captured.error}`)
     return { ok: false, error: captured.error }
   }
   const snapshot = captured.snapshot
-  const ordered = applyBundleOrder(profileDir, preset.bundleOrder, dshInstallDir)
-  if (!ordered.ok) {
-    return { ok: false, error: ordered.error }
+  try {
+    if (plan.switches) {
+      // Apply the same complete stack and patch that passed the trial. Keep
+      // dependencies untouched; a preset is not an install or uninstall.
+      const path = join(profileDir, 'package.json')
+      const rawManifest = readFileSync(path, 'utf8')
+      if (rawManifest !== plan.beforeManifest) return { ok: false, error: 'plugin list changed; retry / 插件列表已变化，请重试' }
+      const manifest = JSON.parse(rawManifest)
+      if (plan.patch !== plan.beforePatch && plan.patch !== null) {
+        const written = publishPresetSwitchPatch(join(profileDir, 'cordis.patch.yml'), plan.beforePatch, plan.patch)
+        if (!written.ok) return { ok: false, error: written.reason ?? 'could not write user patch' }
+      }
+      manifest.dsh.profile.bundles = plan.bundles
+      writeFileAtomicSync(path, `${JSON.stringify(manifest, null, 2)}\n`)
+    } else {
+      const ordered = applyBundleOrder(profileDir, preset.bundleOrder, dshInstallDir)
+      if (!ordered.ok) return { ok: false, error: ordered.error }
+    }
+    const state = readMarketState(profileDir)
+    state.disabled = new Set(plan.disabled)
+    writeMarketState(profileDir, state)
+  } catch (error) {
+    const restored = restoreSnapshot(profileDir, snapshot.id)
+    const detail = error instanceof Error ? error.message : String(error)
+    return { ok: false, error: restored.ok ? detail : `${detail}; ${restored.error}` }
   }
-  const state = readMarketState(profileDir)
-  // Self-disable guard (issue #98 analysis): a preset (possibly imported)
-  // carrying the market's own name must never switch this page off — drop
-  // those names from the applied disabled list.
-  const filtered = preset.disabled.filter(name => !MARKET_SELF_NAMES.has(name))
-  if (filtered.length !== preset.disabled.length) {
-    logEvent('warn', 'preset', `apply "${name}": dropped market self-names from the disabled list`)
-  }
-  state.disabled = new Set(filtered)
-  writeMarketState(profileDir, state)
   logEvent('info', 'preset', `applied "${name}" (snapshot ${snapshot.id})`)
-  return { ok: true, snapshot: snapshot.id, changes: preview.changes }
+  return { ok: true, snapshot: snapshot.id, changes }
 }
 
 /*

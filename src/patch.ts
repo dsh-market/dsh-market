@@ -1120,6 +1120,69 @@ export function disableRow(
 }
 
 /**
+ * Plan only package-wide switches for a preset without writing the user patch.
+ * The bundle membership change is derived from the saved and current disable
+ * lists by presets.ts. Preserve component choices and unrelated configuration.
+ */
+export function planPresetSwitchPatch(
+  text: string,
+  packageName: string,
+  rows: ReadonlyMap<string, string>,
+  enabled: boolean,
+): { ok: true; text: string } | { ok: false; reason: string } {
+  if (rows.size === 0) return { ok: true, text }
+  const original = withoutPatchBom(text)
+  let resumed = original
+  for (const [id, name] of rows) {
+    if (!ROW_ID_RE.test(id) || !isNamedSwitchModule(name, packageName) || isProtectedModule(name)) {
+      return { ok: false, reason: 'unsupported package switch row / 不支持的插件开关条目' }
+    }
+    resumed = rewriteRowBlocks(resumed, id, 'true', () => '', name, packageName, true)
+  }
+  const choices = componentChoices(resumed, rows)
+  if (choices === null) return { ok: false, reason: 'invalid user patch / 用户补丁格式无效' }
+  // A package that is absent from the stack and recorded disabled may have
+  // been switched off by a version that wrote unmarked standalone flags.
+  // Remove those only when every owned row was off, and only if no explicit
+  // longer user entry still holds a row off (same legacy gate as live switch).
+  if (enabled && resumed === original && [...rows.keys()].every(id => choices!.get(id) === true)) {
+    let legacyCleared = resumed
+    for (const [id, name] of rows) {
+      legacyCleared = rewriteRowBlocks(legacyCleared, id, 'true', () => '', name, packageName)
+    }
+    const remaining = componentChoices(legacyCleared, rows)
+    if (remaining !== null && ![...remaining.values()].includes(true)) resumed = legacyCleared
+  }
+  if (enabled) {
+    const remaining = componentChoices(resumed, rows)
+    if (remaining === null || [...rows.keys()].every(id => remaining.get(id) === true)) {
+      return { ok: false, reason: 'all components are explicitly disabled; enable them on the Plugins page first / 所有组件已明确停用，请先在插件页启用' }
+    }
+    return { ok: true, text: resumed === original ? text : withPlaceholderRestored(resumed) }
+  }
+  const marker = MARKET_ROW_MARKER + ' package-switch ' + packageName
+  let planned = resumed
+  // Off is represented in both durable layers. The marker lets a subsequent
+  // preset restore the component's own flags without changing its defaults.
+  for (const [id, name] of rows) {
+    if (choices.get(id) === true) continue
+    const block = '- id: ' + id + '\n  disabled: true ' + marker + '\n' + moduleNameLine(name) + '\n'
+    const result = appendPatchEntry('', block, planned, (_path, contents) => {
+      planned = contents
+      return { ok: true, reason: null }
+    })
+    if (!result.ok) return { ok: false, reason: result.reason ?? 'invalid user patch' }
+  }
+  return { ok: true, text: planned === original ? text : withPlaceholderRestored(planned) }
+}
+
+/** Publish the exact offline plan, using the regular switch's checked,
+ * permission-preserving atomic writer. */
+export function publishPresetSwitchPatch(path: string, before: string | null, after: string): PatchWrite {
+  return replaceComponentPatch(path, before, after)
+}
+
+/**
  * Whether the user patch already carries an applicable entry for `rowId` whose
  * effective disabled state in this file is not `true` or an expression (#1370).
  *
