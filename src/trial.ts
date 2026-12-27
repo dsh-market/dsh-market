@@ -27,7 +27,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  buildBundleLayers, composeLayers, duplicateEntryIdsAreFatal, findDshInstallDir, parsePatchFile,
+  buildBundleLayers, composeLayers, duplicateEntryIdsAreFatal, findDshInstallDir, parsePatchFile, parsePatchText,
   type DuplicateId, type LayerInput, type OrphanRow, type OverrideRow,
 } from './check.ts'
 import { resolveDshHome } from './home-paths.ts'
@@ -83,8 +83,31 @@ export function trialValidate(
       diff: { overrides: [], orphans: [], duplicates: [] },
     }
   }
-  const candidate = merged.bundles
+  return replayTrial(profileDir, current.bundles, merged.bundles, dshInstall, options.homeDir)
+}
 
+/** Preset membership has already been checked against installed packages and
+ * the two disable lists. Replay the exact proposed stack and user patch. */
+export function trialValidatePreset(
+  profileDir: string,
+  candidate: string[],
+  userPatch: string | null,
+  dshInstallDir?: string | null,
+): TrialResult {
+  const install = dshInstallDir === undefined ? findDshInstallDir() : dshInstallDir
+  return replayTrial(profileDir, readBundleStack(profileDir, install).bundles, candidate, install, undefined, userPatch)
+}
+
+function replayTrial(
+  profileDir: string,
+  current: string[],
+  candidate: string[],
+  dshInstall: string | null,
+  homeDir?: string,
+  candidateUserPatch?: string | null,
+): TrialResult {
+  const errors: TrialIssue[] = []
+  const warnings: TrialIssue[] = []
   // Shared bundle-layer build — identical resolution to analyzeProfile
   // (dsh install anchor first, then Node module search from the profile).
   let specs: Record<string, string> = {}
@@ -104,7 +127,7 @@ export function trialValidate(
     patchLayers.push({ label: 'user-patch', kind: 'user', patches: patches ?? [], parseError: null })
     if (patches === null) errors.push({ layer: 'user-patch', message: 'cordis.patch.yml is not a valid entry list / cordis.patch.yml 不是合法的条目列表' })
   }
-  const home = resolveDshHome(options.homeDir)
+  const home = resolveDshHome(homeDir)
   const homePatchPath = join(home, 'cordis.patch.yml')
   if (existsSync(homePatchPath)) {
     const patches = parsePatchFile(homePatchPath)
@@ -113,13 +136,22 @@ export function trialValidate(
   }
 
   /** Compose the loader tree for one bundle order (current or candidate). */
-  const compose = (bundleOrder: string[]): { built: ReturnType<typeof buildBundleLayers>; composed: ReturnType<typeof composeLayers> } => {
+  const compose = (bundleOrder: string[], candidatePatch = false): { built: ReturnType<typeof buildBundleLayers>; composed: ReturnType<typeof composeLayers> } => {
     const built = buildBundleLayers(profileDir, bundleOrder, specs, dshInstall)
-    return { built, composed: composeLayers([...built.layers, ...patchLayers]) }
+    let layers = patchLayers
+    if (candidatePatch && candidateUserPatch !== undefined) {
+      layers = patchLayers.filter(layer => layer.kind !== 'user')
+      if (candidateUserPatch !== null) {
+        const parsed = parsePatchText(candidateUserPatch)
+        if (parsed === null) errors.push({ layer: 'user-patch', message: 'candidate cordis.patch.yml is not a valid entry list' })
+        layers = [{ label: 'user-patch', kind: 'user', patches: parsed ?? [], parseError: null }, ...layers]
+      }
+    }
+    return { built, composed: composeLayers([...built.layers, ...layers]) }
   }
 
-  const currentState = compose(current.bundles)
-  const candidateState = compose(candidate)
+  const currentState = compose(current)
+  const candidateState = compose(candidate, true)
   const composed = candidateState.composed
 
   for (const bundle of candidateState.built.bundles) {

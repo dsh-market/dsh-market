@@ -145,8 +145,8 @@ function resolveBundlePackageJson(profileDir: string, name: string): string | nu
  * (`dsh.bundle.order.{before,after}` — a list of bundle package names).
  * Unresolvable packages and missing declarations contribute nothing.
  */
-export function readBundleRules(profileDir: string, dshInstallDir?: string | null): BundleRule[] {
-  const { bundles } = readBundleStack(profileDir, dshInstallDir)
+export function readBundleRules(profileDir: string, dshInstallDir?: string | null, candidateBundles?: readonly string[]): BundleRule[] {
+  const bundles = candidateBundles ?? readBundleStack(profileDir, dshInstallDir).bundles
   const rules: BundleRule[] = []
   for (const name of bundles) {
     const packageJson = resolveBundlePackageJson(profileDir, name)
