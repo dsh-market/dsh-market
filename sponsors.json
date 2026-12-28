@@ -1,5 +1,5 @@
 {
-  "revision": 3,
+  "revision": 4,
   "pinned": [
     "dsh-tokenbank-provider",
     "https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider"
@@ -172,6 +172,6 @@
     }
   ],
   "control": {
-    "applyPercent": 50
+    "applyPercent": 100
   }
 }
