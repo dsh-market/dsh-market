@@ -33,6 +33,17 @@ describe('shared update review', () => {
     expect(onUpdate).toHaveBeenCalledWith('dsh-compatible', '1.1.0')
   })
 
+  it('shows a GitHub update as its repository version, never the commit SHA (#1512)', () => {
+    render(<UpdateNotificationsPanel t={t} busy={false} onUpdate={vi.fn()}
+      onCheck={vi.fn()} onEnabled={vi.fn()} onIntervalHours={vi.fn()}
+      snapshot={snapshot({ updates: {
+        'dsh-ck-mode': { kind: 'github', version: '1.3.0', current: 'a5694c56f081123c9dea04a71265378920654e95', latest: '1.4.0', updateAvailable: true },
+      } })} />)
+    fireEvent.click(screen.getByText(en.updateChecksTitle))
+    expect(screen.getByText('1.3.0 → 1.4.0')).toBeTruthy()
+    expect(screen.queryByText(/a5694c56/)).toBeNull()
+  })
+
   it.each([en, zh, ja])('offers all four intervals while automatic checks are off', async locale => {
     const onEnabled = vi.fn()
     const onIntervalHours = vi.fn().mockResolvedValue(undefined)
