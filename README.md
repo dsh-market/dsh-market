@@ -143,10 +143,12 @@ Plain-language guides, troubleshooting handbooks, and real-host data at [dshmark
 ## What you get
 
 - **AI search, `/find-plugin` and AI recommendations**: find plugins by describing what you want, or let AI guess from what you have, picked by your own model
+- **Model review of an update**: in a pending update's What changed dialog, ask the model you set in DSH to point out changes worth a look. Only a click sends the plugin name, versions and those notes; advice only, never an install or a safety guarantee
 - **Browse & search** 12,000+ community plugins, with screenshots and comments
 - **One-click install**: most plugins work after a page refresh, no restart
 - **Themes**: install and switch with one click
 - **Updates**: one click for one plugin or all of them; reminders are off unless you turn them on
+- **Ask a model to review an update** — inside the existing **What changed** dialog for a pending update with readable notes, an optional button asks the default model you configured in DSH to read the update notes and point out changes worth a look before you install. The line above it says the plugin name, installed and target versions, and that update's notes will be sent to that model and may use tokens; clicking is the one-time consent for that call and stores no new setting. Nothing is sent when you open the dialog, check for updates or leave the market in the background. The result is plain text beside the original notes and says it is based only on those notes: it is not a compatibility check or a safety guarantee, and never installs, updates or changes what may be installed. With no model set up it points to Settings → Models. A timeout (30 seconds), failure or malformed answer says what happened and can be retried by clicking again; there is no automatic retry
 - **Turn plugins on and off** without a restart
 - **Groups, favorites and notes** to keep a long list tidy
 - **Backup & restore**: export to a file, WebDAV or a private Gist
