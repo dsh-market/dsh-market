@@ -1245,8 +1245,8 @@ describe('installed row host requirements (#1406)', () => {
     const listed = await bed.dispatch('GET', '/dsh-market/installed')
     expect(listed.status).toBe(200)
     expect(listed.json.installedCompatibility).toMatchObject({
-      'cost-meter': { status: 'compatible', basis: 'manifest', requirement: '>=0.1.0-rc.1' },
-      'stale-meter': { status: 'incompatible', basis: 'manifest', requirement: '>=0.1.0-rc.20' },
+      'cost-meter': { version: '1.9.114', status: 'compatible', basis: 'manifest', requirement: '>=0.1.0-rc.1' },
+      'stale-meter': { version: '1.9.112', status: 'incompatible', basis: 'manifest', requirement: '>=0.1.0-rc.20' },
     })
     // Nothing on disk means no version to describe: that row keeps asking the
     // discovery scan instead of being told about a copy it does not have.

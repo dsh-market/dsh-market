@@ -7,7 +7,7 @@ import {
   type ActivationInfo,
   api,
   type GistExportResult,
-  type HostCompatibilityMap,
+  type InstalledCompatibilityMap,
   type InstalledMap,
   type InstalledRepoHints,
   type InstalledRepoIdentities,
@@ -72,7 +72,7 @@ let cachedLocalDescriptions: Record<string, string> = {}
  * it is cached with the installed list it belongs to — a remount that starts
  * from an empty map would flash every chip back to "reading".
  */
-let cachedInstalledCompatibility: HostCompatibilityMap = {}
+let cachedInstalledCompatibility: InstalledCompatibilityMap = {}
 let cachedRepoIdentities: InstalledRepoIdentities | null = null
 let cachedRepoHints: InstalledRepoHints | null = null
 interface UpdateCheckSnapshot {
@@ -292,10 +292,10 @@ const t = props.t
   const [installed, setInstalledState] = useState<InstalledMap>(cachedInstalled ?? {})
   const [localDescriptions, setLocalDescriptionsState] = useState<Record<string, string>>(() => cachedLocalDescriptions)
   const setLocalDescriptions = useCallback(cacheState(value => { cachedLocalDescriptions = value }, setLocalDescriptionsState), [])
-  const [installedCompatibility, setInstalledCompatibilityState] = useState<HostCompatibilityMap>(
+  const [installedCompatibility, setInstalledCompatibilityState] = useState<InstalledCompatibilityMap>(
     () => cachedInstalledCompatibility)
   const setInstalledCompatibility = useCallback(
-    cacheState((value: HostCompatibilityMap) => { cachedInstalledCompatibility = value }, setInstalledCompatibilityState),
+    cacheState((value: InstalledCompatibilityMap) => { cachedInstalledCompatibility = value }, setInstalledCompatibilityState),
     [],
   )
   const [repoIdentities, setRepoIdentitiesState] = useState<InstalledRepoIdentities>(cachedRepoIdentities ?? {})
@@ -1275,10 +1275,8 @@ const t = props.t
         // The chips on this list describe the versions this list shows, so
         // they arrive with it: the discovery scan can only answer for the
         // catalog's version, which lags the profile (#1406).
-        if (body.installedCompatibility !== null && typeof body.installedCompatibility === 'object'
-          && !Array.isArray(body.installedCompatibility)) {
-          setInstalledCompatibility(body.installedCompatibility as HostCompatibilityMap)
-        }
+        setInstalledCompatibility(body.installedCompatibility !== null && typeof body.installedCompatibility === 'object'
+          && !Array.isArray(body.installedCompatibility) ? body.installedCompatibility as InstalledCompatibilityMap : {})
         if (!listOnly && notification !== undefined) {
           cachedInstalledReady = true
           setInstalledReady(true)

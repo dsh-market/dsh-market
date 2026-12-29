@@ -196,6 +196,9 @@ export interface HostCompatibility {
 /** npm package name or GitHub catalog URL -> discovery-time host verdict. */
 export type HostCompatibilityMap = Record<string, HostCompatibility>
 
+/** Local manifest verdict and exact version read in the same snapshot. */
+export type InstalledCompatibilityMap = Record<string, HostCompatibility & { version?: string }>
+
 /**
  * The host requirement an installed row may show, and which version it
  * describes (#1406).
@@ -588,7 +591,7 @@ export interface InstalledPayload {
    * `node_modules`: a row with nothing on disk has no version to describe and
    * keeps asking the discovery scan.
    */
-  installedCompatibility?: HostCompatibilityMap
+  installedCompatibility?: InstalledCompatibilityMap
   /** Plugins the user switched off; persisted across restarts (#60). */
   disabled?: string[]
   /**

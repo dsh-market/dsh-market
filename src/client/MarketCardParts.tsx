@@ -436,9 +436,10 @@ export function ConfirmFold({ icon, title, meta, open, onToggle, children }: {
 }
 
 /** Catalog npm latest, omitted for github-only and not-yet-backfilled rows. */
-export function CatalogVersionMark({ version, tip, dot = true }: { version: string | null | undefined; tip: string; dot?: boolean }) {
+export function CatalogVersionMark({ version, tip, dot = true, labelTemplate }: { version: string | null | undefined; tip: string; dot?: boolean; labelTemplate?: string }) {
   if (typeof version !== 'string' || version.length === 0) return null
-  const label = /^v/i.test(version) ? version : `v${version}`
+  const versionLabel = /^v/i.test(version) ? version : `v${version}`
+  const label = labelTemplate?.replace('{0}', versionLabel) ?? versionLabel
   return (
     <CardTip label={tip} maxWidth={280}>
       <span className={css.star}>{dot ? `· ${label}` : label}</span>
@@ -836,14 +837,14 @@ export function SponsorMark({ lang, t, waitForCatalog = false }: { lang: 'zh' | 
  * stars. The dots sit only BETWEEN items that are present, so the line never
  * starts with one — which is what a single wrapping line used to do.
  */
-export function CardStats({ plugin, t, versionTip }: { plugin: RegistryPlugin; t: Translate; versionTip: string }) {
+export function CardStats({ plugin, t, versionTip, labelCatalogVersion = false }: { plugin: RegistryPlugin; t: Translate; versionTip: string; labelCatalogVersion?: boolean }) {
   const hasVersion = typeof plugin.version === 'string' && plugin.version.length > 0
   const hasDownloads = downloadStatsText(plugin, t) !== null && downloadStatistic(plugin) !== null
   const hasStars = starStatsText(plugin, t) !== null
   if (!hasVersion && !hasDownloads && !hasStars) return null
   return (
     <div className={css.cardStats}>
-      <CatalogVersionMark version={plugin.version} tip={versionTip} dot={false} />
+      <CatalogVersionMark version={plugin.version} tip={versionTip} dot={false} labelTemplate={labelCatalogVersion ? t('favoriteCatalogVersion') : undefined} />
       <DownloadCount plugin={plugin} t={t} dot={hasVersion} />
       <StarCount plugin={plugin} t={t} dot={hasVersion || hasDownloads} />
     </div>

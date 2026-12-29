@@ -6964,6 +6964,59 @@ describe('favorites (#414)', () => {
     expect(screen.queryByText(en.hostRequirementLoading)).toBeNull()
   })
 
+  it('distinguishes the installed version from the catalog on favorite cards (#1511)', async () => {
+    localStorage.setItem('dshm-host-filter', 'all')
+    const plugins = ['installed-fav', 'incompatible-fav', 'unknown-fav', 'not-installed-fav', 'theme-fav'].map((name, i) => ({
+      ...REGISTRY.plugins[0], name, npm: name, url: `https://github.com/fav/${name}`, version: '0.9.0',
+      ...(i === 4 ? { category: 'theme' } : {}),
+    }))
+    const local = (status: 'compatible' | 'incompatible', version: string) => ({
+      status, version, basis: 'manifest', requirement: '>=0.3.0',
+      declarations: [{ kind: 'engine', range: '>=0.3.0' }],
+    })
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'live', hostVersion: '0.4.0-rc.1',
+        registry: { ...REGISTRY, count: plugins.length, plugins },
+      },
+      '/dsh-market/installed': {
+        profile: 'web', installed: { 'installed-fav': '^0.9.2', 'unknown-fav': '^0.9.2', 'incompatible-fav': '0.9.2', 'theme-fav': '0.9.3' },
+        live: ['installed-fav', 'incompatible-fav', 'theme-fav'], disabled: [], groups: {}, groupOrder: [],
+        favorites: plugins.map(p => p.url),
+        installedCompatibility: {
+          'installed-fav': local('compatible', '0.9.2'),
+          'incompatible-fav': local('incompatible', '0.9.2'),
+          'theme-fav': local('compatible', '0.9.3'),
+        },
+      },
+      '/dsh-market/discovery-compatibility': (body: any) => ({
+        hostVersion: '0.4.0-rc.1',
+        plugins: Object.fromEntries(body.packages.map((name: string) => [name, {
+          status: name === 'incompatible-fav' ? 'compatible' : 'incompatible',
+          basis: 'manifest', requirement: '<0.4.0-0',
+          declarations: [{ kind: 'engine', range: '<0.4.0-0' }],
+        }])),
+      }),
+    })
+    render(<MarketSection {...props()} />)
+    const cardFor = (name: string) => screen.getByText(name).closest('[class*="card"], article') as HTMLElement
+    await screen.findByText('installed-fav')
+    await waitFor(() => expect(cardFor('installed-fav').querySelector('[data-status="incompatible"]')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: re(en.tabFavorites) }))
+    await waitFor(() => expect(within(cardFor('installed-fav')).getByText('Local v0.9.2 · Compatible with DSH')).toBeTruthy())
+    const good = within(cardFor('installed-fav'))
+    expect(good.getByText('Local v0.9.2 · Compatible with DSH').getAttribute('data-status')).toBe('compatible')
+    expect(good.getByText('Catalog v0.9.0')).toBeTruthy()
+    expect(good.queryByText('DSH <0.4.0-0')).toBeNull()
+    expect(within(cardFor('incompatible-fav')).getByText('Local v0.9.2 · Incompatible with DSH').getAttribute('data-status')).toBe('incompatible')
+    expect(within(cardFor('unknown-fav')).getByText('Local version unknown · Local compatibility unknown').getAttribute('data-status')).toBe('unknown')
+    expect(within(cardFor('not-installed-fav')).getByText('DSH <0.4.0-0').getAttribute('data-status')).toBe('incompatible')
+    expect(within(cardFor('not-installed-fav')).queryByText('Catalog v0.9.0')).toBeNull()
+    const theme = within(screen.getByText('theme-fav').closest('article')!)
+    expect(theme.getByText('Catalog v0.9.0')).toBeTruthy()
+    expect(theme.getByText('Local v0.9.3 · Compatible with DSH').getAttribute('data-status')).toBe('compatible')
+  })
+
   it('removing a favorite drops it from the favorites tab', async () => {
     const state = favoritesStub(['https://github.com/alice/dsh-loop'])
     render(<MarketSection {...props()} />)
