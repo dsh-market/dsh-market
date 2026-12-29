@@ -427,8 +427,12 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    market becomes the only settings destination and keeps the host's own
    close button in the content header. */
 @media (max-width:560px){
-  [role="dialog"]:has([data-dsh-market-root]) > nav{display:none}
-  [role="dialog"]:has([data-dsh-market-root]) > div{width:100%;min-width:0;flex:1 1 100%}
+  /* :has() sits on the child, not on the dialog: `dialog:has(root) > div`
+     ends in a bare tag, which makes Chromium restyle far beyond Settings on
+     every DOM change. The `~` arm covers the title and header rows, which
+     come before the one that holds the market. */
+  [role="dialog"] > nav:has(~ div [data-dsh-market-root]){display:none}
+  [role="dialog"] > div:has([data-dsh-market-root], ~ div [data-dsh-market-root]){width:100%;min-width:0;flex:1 1 100%}
 }
 /* The sidebar page (#846): the market fills the main column so its own
    scroller (.body) puts the scrollbar on the panel edge — a 960px-wide
