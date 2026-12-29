@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegistryPlugin } from '../../src/client/market-data.ts'
 import { orgPolicy, setOrgPolicy } from '../../src/client/org-policy.ts'
 import { sponsorOfPlugin, trackSponsoredCarouselClick, withSponsoredFirst } from '../../src/client/sponsored-plugins.ts'
 import { SPONSORS } from '../../src/client/sponsors.generated.ts'
+import { isSponsorActive } from '../../src/client/sponsors-store.ts'
 
 const sponsor = (over: Record<string, unknown> = {}) => ({
   id: 's', name: { zh: 'S', en: 'S', ja: 'S' }, scope: { zh: '', en: '', ja: '' }, url: 'https://s.example', pluginUrl: 'https://s.example/p',
@@ -66,62 +68,95 @@ describe('a sponsor\'s plugins at the front of Recently added', () => {
     expect(orgPolicy().submitUrl).toBeNull()
   })
 
-  it('pins ModelGo first, Cheso second, and TokenBank third in Recently added without altering sponsors', () => {
-    const modelgo = plugin('dsh-modelgo-provider', {
-      npm: '@model-go/dsh-modelgo-provider',
-      url: 'https://github.com/modelgo/dsh-modelgo-provider',
+  it('pins sponsored plugins in sponsor order, then data-driven pinned plugins, using explicit fixtures', () => {
+    const alpha = sponsor({
+      id: 'alpha',
+      plugins: ['@alpha/provider', 'https://github.com/alpha/provider'],
+      pluginUrl: 'https://alpha.example/plugin',
     })
-    const cheso = plugin('dsh-cheso-design#ppt-poster-video-image', {
-      npm: 'dsh-cheso-design',
-      url: 'https://github.com/cheso-ai-platform/dsh-cheso-design',
+    const beta = sponsor({
+      id: 'beta',
+      plugins: ['beta-design', 'https://github.com/beta/design'],
+      url: 'https://beta.example/market',
+      pluginUrl: 'https://beta.example/carousel',
     })
-    const tokenbank = plugin('skillpie/dsh-plugins#dsh-tokenbank-provider', {
-      npm: 'dsh-tokenbank-provider',
-      url: 'https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider',
+    const gamma = sponsor({ id: 'gamma', plugins: [] })
+    const fixtures = [alpha, beta, gamma]
+    const pinned = ['pinned-provider', 'https://github.com/pinned/plugins/tree/main/pinned-provider']
+
+    const alphaPlugin = plugin('alpha-provider', {
+      npm: '@alpha/provider',
+      url: 'https://github.com/alpha/provider',
     })
-    const qqbot = plugin('dsh-qqbot')
-    const tavern = plugin('dsh-tavern-v3')
-
-    const ordered = withSponsoredFirst([qqbot, tavern, tokenbank, cheso, modelgo], [qqbot, tavern, tokenbank])
-    expect(ordered.map(p => p.name)).toEqual([modelgo.name, cheso.name, tokenbank.name, 'dsh-qqbot', 'dsh-tavern-v3'])
-
-    // Also matches by repository URL alone when npm is omitted.
-    const tokenbankUrlOnly = plugin('skillpie/dsh-plugins#dsh-tokenbank-provider', {
-      url: 'https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider',
+    const betaPlugin = plugin('beta-design', {
+      npm: 'beta-design',
+      url: 'https://github.com/beta/design',
     })
-    expect(withSponsoredFirst([qqbot, tokenbankUrlOnly, cheso, modelgo], [qqbot]).map(p => p.name))
-      .toEqual([modelgo.name, cheso.name, tokenbankUrlOnly.name, 'dsh-qqbot'])
+    const pinnedPlugin = plugin('pinned/plugins#pinned-provider', {
+      npm: 'pinned-provider',
+      url: 'https://github.com/pinned/plugins/tree/main/pinned-provider',
+    })
+    const plainA = plugin('plain-a')
+    const plainB = plugin('plain-b')
 
-    // TokenBank is pinned in Recently added without being attached to ModelGo, Cheso, or any other sponsor.
-    expect(sponsorOfPlugin(tokenbank)).toBeUndefined()
-    expect(trackSponsoredCarouselClick(tokenbank)).toBe(false)
+    const ordered = withSponsoredFirst(
+      [plainA, plainB, pinnedPlugin, betaPlugin, alphaPlugin],
+      [plainA, plainB, pinnedPlugin],
+      () => true,
+      fixtures,
+      pinned,
+    )
+    expect(ordered.map(p => p.name)).toEqual([alphaPlugin.name, betaPlugin.name, pinnedPlugin.name, 'plain-a', 'plain-b'])
 
-    // Respects orgPolicy().sponsors = false and eligible() filter.
-    expect(withSponsoredFirst([qqbot, tokenbank, cheso, modelgo], [qqbot], p => p !== tokenbank).map(p => p.name))
-      .toEqual([modelgo.name, cheso.name, 'dsh-qqbot'])
+    const pinnedUrlOnly = plugin('pinned/plugins#pinned-provider', {
+      url: 'https://github.com/pinned/plugins/tree/main/pinned-provider',
+    })
+    expect(withSponsoredFirst([plainA, pinnedUrlOnly, betaPlugin, alphaPlugin], [plainA], () => true, fixtures, pinned).map(p => p.name))
+      .toEqual([alphaPlugin.name, betaPlugin.name, pinnedUrlOnly.name, 'plain-a'])
+
+    // A pinned plugin is ordered into Recently added without being attached to a sponsor.
+    expect(sponsorOfPlugin(pinnedPlugin, fixtures)).toBeUndefined()
+    expect(trackSponsoredCarouselClick(pinnedPlugin, fixtures)).toBe(false)
+
+    expect(withSponsoredFirst([plainA, pinnedPlugin, betaPlugin, alphaPlugin], [plainA], p => p !== pinnedPlugin, fixtures, pinned).map(p => p.name))
+      .toEqual([alphaPlugin.name, betaPlugin.name, 'plain-a'])
     setOrgPolicy({ sponsors: false })
-    expect(withSponsoredFirst([qqbot, tokenbank, cheso, modelgo], [qqbot]).map(p => p.name)).toEqual(['dsh-qqbot'])
+    expect(withSponsoredFirst([plainA, pinnedPlugin, betaPlugin, alphaPlugin], [plainA], () => true, fixtures, pinned).map(p => p.name)).toEqual(['plain-a'])
     setOrgPolicy(undefined)
 
-    const modelgoSponsor = sponsorOfPlugin(modelgo)
-    expect(modelgoSponsor?.id).toBe('modelgo')
-    expect(modelgoSponsor?.pluginUrl).toBe('https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=market_first_plugin&campaign_id=dsh-market&ad_group_id=market_first_plugin')
+    expect(sponsorOfPlugin(alphaPlugin, fixtures)?.id).toBe('alpha')
+    expect(sponsorOfPlugin(betaPlugin, fixtures)?.id).toBe('beta')
+    expect(sponsorOfPlugin(betaPlugin, fixtures)?.pluginUrl).toBe('https://beta.example/carousel')
+  })
 
-    const chesoSponsor = sponsorOfPlugin(cheso)
-    expect(chesoSponsor?.id).toBe('cheso')
-    expect(chesoSponsor?.url).toBe('https://cheso.ai/agent?channel=dsh-market&source=market')
-    expect(chesoSponsor?.pluginUrl).toBe('https://cheso.ai/agent?channel=dsh-market&source=carousel')
-    expect(chesoSponsor?.pluginLogo).toMatch(/^data:image\/png;base64,/)
+  it('keeps the generated client sponsor list aligned with active sponsors.json entries', () => {
+    const source = JSON.parse(readFileSync(new URL('../../sponsors.json', import.meta.url), 'utf8')) as {
+      sponsors: Array<{ id: string; until: string | null }>
+      pinned?: string[]
+    }
+    const expectedIds = source.sponsors.filter(entry => isSponsorActive(entry.until)).map(entry => entry.id)
+    expect(SPONSORS.map(s => s.id)).toEqual(expectedIds)
+    expect(new Set(expectedIds).size).toBe(expectedIds.length)
 
-    // SubRouter sits last in the sponsor bar/popover (after HuaLongAI) and does not enter Recently added.
-    expect(SPONSORS.map(s => s.id)).toEqual(['modelgo', 'qiniu', 'fenno', 'cheso', 'hualong', 'subrouter'])
-    const subrouter = SPONSORS[SPONSORS.length - 1]!
-    expect(subrouter.id).toBe('subrouter')
-    expect(subrouter.url).toBe('https://subrouter.ai/register?aff=DXAy&lang=zh')
-    expect(subrouter.scope.zh).toBe('Claude、GPT-6.3、Gemini 一键接入。')
-    expect(subrouter.scope.en).toBe('Claude, GPT-6.3 & Gemini, one-click integration.')
-    expect(subrouter.plugins).toEqual([])
-    expect(subrouter.logo).toMatch(/^data:image\/png;base64,/)
+    const subrouter = SPONSORS.find(s => s.id === 'subrouter')
+    if (subrouter) {
+      expect(subrouter.url).toBe('https://subrouter.ai/register?aff=DXAy&lang=zh')
+      expect(subrouter.scope.zh).toBe('Claude、GPT-6.3、Gemini 一键接入。')
+      expect(subrouter.scope.en).toBe('Claude, GPT-6.3 & Gemini, one-click integration.')
+      expect(subrouter.plugins).toEqual([])
+      expect(subrouter.logo).toMatch(/^data:image\/png;base64,/)
+    }
+
+    const modelgo = SPONSORS.find(s => s.id === 'modelgo')
+    if (modelgo) {
+      expect(modelgo.pluginUrl).toBe('https://modelgo.ai/?utm_source=dsh-market&utm_medium=sponsorship&utm_content=market_first_plugin&campaign_id=dsh-market&ad_group_id=market_first_plugin')
+    }
+    const cheso = SPONSORS.find(s => s.id === 'cheso')
+    if (cheso) {
+      expect(cheso.url).toBe('https://cheso.ai/agent?channel=dsh-market&source=market')
+      expect(cheso.pluginUrl).toBe('https://cheso.ai/agent?channel=dsh-market&source=carousel')
+      expect(cheso.pluginLogo).toMatch(/^data:image\/png;base64,/)
+    }
   })
 
   it('tracks carousel clicks in the background for sponsored plugins only, respecting orgPolicy and errors', () => {

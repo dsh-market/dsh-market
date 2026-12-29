@@ -86,18 +86,20 @@ jobs:
               --version "$SPONSORS_VERSION" \
               --retries 8
           else
+            # Ordinary pushes and the daily schedule must not publish a site
+            # that is missing the signed sponsors fallback. fetch-signed exits
+            # non-zero after its retries, which fails this step.
             node scripts/sponsors-rollout.mjs fetch-signed \
               --out-dir data \
               --version latest \
-              --retries 2 \
-              || echo "::warning::dsh-market-sponsors not yet available on npm — deploying site without sponsors-market.json fallback"
+              --retries 6
           fi
 
       - name: Build site
         # Auto Ads are intentionally disabled site-wide while AdSense review
         # preparation is underway; do not pass ADSENSE_CLIENT until scheduled.
         env:
-          SPONSORS_SIGNED_REQUIRED: ${{ inputs.sponsors_version != '' && '1' || '0' }}
+          SPONSORS_SIGNED_REQUIRED: '1'
         run: node scripts/build-site.mjs
 
       - uses: actions/upload-pages-artifact@v3

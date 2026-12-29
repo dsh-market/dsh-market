@@ -302,14 +302,18 @@ describe('sponsors local circuit breakers and /dsh-market/sponsors/fault (Spec Â
     }
   })
 
-  it('A1+A5: fault fallback preserves cached revision for open tabs and never misreports cached updatedAt on rev 5 or rev 1', async () => {
+  it('A1+A5: fault fallback preserves cached revision for open tabs and never misreports cached updatedAt on a newer cached revision or the builtin revision', async () => {
     const k1 = makeKeypair()
     const keyring = { k1: k1.pubPem }
     const baseNow = Date.parse('2026-12-25T10:00:00Z')
 
-    // Case 1: cached rev 5 -> fault -> open tab at rev 5 gets builtin@rev5 on /sponsors, diagnostics updatedAt is null.
+    // Case 1: cached remote revision above the builtin revision -> fault ->
+    // open tab keeps that cached revision on /sponsors, diagnostics updatedAt is null.
+    // Offset from BUILTIN_SPONSORS_REVISION so a future builtin bump cannot
+    // shadow the cached payload.
+    const cachedRevision = BUILTIN_SPONSORS_REVISION + 4
     const home5 = makeTemp('dshm-a1-rev5-')
-    const raw5 = Buffer.from(JSON.stringify(makePayload(5)), 'utf8')
+    const raw5 = Buffer.from(JSON.stringify(makePayload(cachedRevision)), 'utf8')
     const sig5 = signBytes(raw5, k1.privateKey, 'k1')
     const refreshed5 = await refreshRemoteSponsors({
       home: home5,
@@ -320,23 +324,23 @@ describe('sponsors local circuit breakers and /dsh-market/sponsors/fault (Spec Â
       policy: {},
       offlineOrPrivateOnly: false,
     })
-    expect(refreshed5).toEqual({ status: 'updated', source: 'origin', revision: 5 })
+    expect(refreshed5).toEqual({ status: 'updated', source: 'origin', revision: cachedRevision })
     const before5 = resolveLocalSponsors({ home: home5, now: baseNow, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })!
     expect(before5.variant).toBe('stable')
-    expect(before5.revision).toBe(5)
+    expect(before5.revision).toBe(cachedRevision)
     expect(getSponsorsDiagnosticsStatus({ home: home5, now: baseNow, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false }).updatedAt).not.toBeNull()
 
     recordSponsorClientFault({ home: home5, now: () => baseNow + 1000 })
     const after5 = resolveLocalSponsors({ home: home5, now: baseNow + 2000, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })!
     expect(after5.variant).toBe('builtin')
-    expect(after5.revision).toBe(5)
-    expect(after5.hash).toBe(builtinEffective(5).hash)
+    expect(after5.revision).toBe(cachedRevision)
+    expect(after5.hash).toBe(builtinEffective(cachedRevision).hash)
 
     const late5 = await waitForSponsorsUpdate({
       home: home5,
       now: () => baseNow + 2000,
       version: '1.89.0',
-      after: 5,
+      after: cachedRevision,
       have: before5.hash,
       env: {},
       keyring,
@@ -344,8 +348,8 @@ describe('sponsors local circuit breakers and /dsh-market/sponsors/fault (Spec Â
       offlineOrPrivateOnly: false,
     })
     expect(late5).not.toBeNull()
-    expect(late5?.revision).toBe(5)
-    expect(late5?.hash).toBe(builtinEffective(5).hash)
+    expect(late5?.revision).toBe(cachedRevision)
+    expect(late5?.hash).toBe(builtinEffective(cachedRevision).hash)
 
     const diag5 = getSponsorsDiagnosticsStatus({ home: home5, now: baseNow + 2000, version: '1.89.0', env: {}, keyring, policy: {}, offlineOrPrivateOnly: false })
     expect(diag5.pauseReason).toBe('fault')
