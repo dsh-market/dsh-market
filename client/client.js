@@ -621,6 +621,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			profileBlockedNote: "要等 {0} {1} 满安全等待期（约 {2}）后才能更新。到时再点更新即可。",
 			profileBlockedNoteUnknown: "无法确认 {0} {1} 的安全等待期结束时间。发布时间或等待时长无法确认，更新暂不可用。请导出日志反馈。",
 			profileBlockedSkipped: "已跳过：{0}",
+			batchMissingPlugin: "找不到插件 {0}。DSH 下次可能无法启动。已暂停 {1} 项更新。请重装缺失的插件，不再使用可选「移除声明」。处理后再点「全部更新」。",
 			restartFirstNote: "这一轮只能更新到这里。重启后再点「全部更新」继续。",
 			newerPrereleaseAvailable: "预发布版 {0} 已发布",
 			newerPrereleaseHint: "npm 上的 latest 没有更新；你在跟的这条预发布线发布了更新的版本。",
@@ -1741,6 +1742,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			profileBlockedNote: "Updates wait until {0} {1} has passed the safety wait (about {2}). Update again then.",
 			profileBlockedNoteUnknown: "Unable to verify when the safety wait for {0} {1} ends. Publication time or the safety-wait duration could not be verified. Updates remain blocked. Export the log for troubleshooting.",
 			profileBlockedSkipped: "Skipped: {0}",
+			batchMissingPlugin: "Could not find {0}. DSH may fail to start. Reinstall the missing plugins or choose “Remove declaration” for any you no longer use. Click Update all to continue ({1} pending).",
 			restartFirstNote: "This run can only go this far. Restart, then click Update all to continue.",
 			newerPrereleaseAvailable: "prerelease {0} published",
 			newerPrereleaseHint: "The package's latest tag has no update; the prerelease line you are on published a newer build.",
@@ -2861,6 +2863,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			profileBlockedNote: "{0} {1} が安全待機期間を過ぎる（約 {2}）まで更新できません。その頃にもう一度更新してください。",
 			profileBlockedNoteUnknown: "{0} {1} の安全待機期間の終了時刻を確認できません。公開日時または待機時間が不明なため、更新できません。ログをエクスポートして報告してください。",
 			profileBlockedSkipped: "スキップしました：{0}",
+			batchMissingPlugin: "プラグイン {0} が見つかりません。次回 DSH が起動しない可能性があります。{1} 件の更新を一時停止しました。再インストールするか、不要なら「宣言削除」を選んでから、「すべて更新」を押してください。",
 			restartFirstNote: "今回の更新はここまでです。再起動してから「すべて更新」をもう一度押してください。",
 			newerPrereleaseAvailable: "プレリリース版 {0} が公開されました",
 			newerPrereleaseHint: "npm の latest は更新されていません。あなたが追っているプレリリースの系列で、より新しいバージョンが公開されました。",
@@ -3979,6 +3982,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			profileBlockedNote: "Обновление станет доступно после того, как для {0} {1} истечёт безопасный период ожидания (около {2}). Затем снова нажмите «Обновить».",
 			profileBlockedNoteUnknown: "Не удаётся определить время окончания безопасного периода ожидания для {0} {1}. Время публикации или длительность ожидания подтвердить нельзя, обновление временно недоступно. Экспортируйте журнал и отправьте обратную связь.",
 			profileBlockedSkipped: "Пропущено: {0}",
+			batchMissingPlugin: "Не удалось найти {0}. DSH может не запуститься. Переустановите недостающие плагины или выберите «Удалить запись» для ненужных. Нажмите «Обновить все», чтобы продолжить (осталось {1}).",
 			restartFirstNote: "На этом прогресс обновления пока останавливается. Перезапуститесь, затем снова нажмите «Обновить все», чтобы продолжить.",
 			newerPrereleaseAvailable: "Опубликована предварительная версия {0}",
 			newerPrereleaseHint: "У latest в npm обновления нет; опубликована более новая сборка отслеживаемой вами предварительной линии.",
@@ -17269,14 +17273,14 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}));
 						return;
 					}
-					if (body.failureCode === "MISSING_OTHER_BUNDLE" && typeof body.error === "string") {
-						const reason = body.error;
+					if (body.failureCode === "MISSING_OTHER_BUNDLE") {
+						const reason = failureText(body, { fallback: t("updateFail") });
 						setRecords((list) => patch(list, updateRecordId, {
 							state: "failed",
 							reason
 						}));
 						setInstallError(reason);
-						return;
+						return { missingPlugins: Array.isArray(body.orphanBundles) ? body.orphanBundles.map(String) : [] };
 					}
 					if (status === 409 && body.staleTarget === true) {
 						setRecords((list) => patch(list, updateRecordId, {
@@ -17310,10 +17314,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						if (body.compatibility?.code === "soft-incompatible") setCompatibilityNotice(body.compatibility);
 						refreshInstalled();
 					} else {
-						if (body.unsupported === true) {
+						if (body.unsupported === true && !preferReject) {
 							setRecords((list) => drop(list, updateRecordId));
-							doUpdate(name, force, restore, compatVersion, confirmAgentsRunning, eligibleVersion, true, compatibleVersion ?? null);
-							return;
+							return doUpdate(name, force, restore, compatVersion, confirmAgentsRunning, eligibleVersion, true, compatibleVersion ?? null);
 						}
 						if (status === 409 && releaseBlocked === null) {
 							if (body.failureCode === "AGENT_BARRIER_LOST") {
@@ -18067,7 +18070,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			dataRef.current = data;
 			const doInstallRef = (0, react.useRef)(null);
 			doInstallRef.current = doInstall;
-			const doUpdateRef = (0, react.useRef)(null);
+			const doUpdateRef = (0, react.useRef)(doUpdate);
 			doUpdateRef.current = doUpdate;
 			const doUninstallRef = (0, react.useRef)(null);
 			doUninstallRef.current = doUninstall;
@@ -18484,7 +18487,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						refreshInstalled(true);
 						return;
 					}
-					doUpdate(item.name, false, false, void 0, false, item.eligibleVersion, false, item.compatibleVersion ?? null).then(next, next);
+					doUpdate(item.name, false, false, void 0, false, item.eligibleVersion, false, item.compatibleVersion ?? null).then((result) => {
+						if (result !== void 0) {
+							if (result.missingPlugins.length > 0) setInstallError(t("batchMissingPlugin").replace("{1}", String(names.length + 1)).replace("{0}", () => result.missingPlugins.join(", ")));
+							names.length = 0;
+						}
+						next();
+					}, next);
 				};
 				next();
 			}, [
@@ -18493,7 +18502,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				refreshInstalled,
 				updates,
 				t,
-				nextRecordId
+				nextRecordId,
+				setInstallError
 			]);
 			const finishRestore = (0, react.useCallback)((body) => {
 				const errors = Array.isArray(body.errors) ? body.errors : [];
