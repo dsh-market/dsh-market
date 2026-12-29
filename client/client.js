@@ -17498,7 +17498,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			exists while a user is actually looking at one plugin's notes, and
 			closing the dialog abandons the render — the server side caches the
 			payload, so reopening is cheap. */
-			const openNotes = (0, react.useCallback)((name, current, latest, target, repoUrl) => {
+			const openNotes = (0, react.useCallback)((name, current, latest, target, repoUrl, displayTarget = null) => {
 				notesRequest.current?.abort();
 				const request = new AbortController();
 				notesRequest.current = request;
@@ -17507,6 +17507,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					current,
 					latest,
 					target,
+					displayTarget,
 					repoUrl
 				});
 				setUpdateNotes(null);
@@ -26770,7 +26771,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 										}), updatable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 											type: "button",
 											className: Market_module_css_default.notesLink,
-											onClick: () => openNotes(name, status?.current ?? null, status?.latest ?? null, status === void 0 ? null : offeredUpdateVersion(status), repoUrl),
+											onClick: () => {
+												const offered = status === void 0 ? null : offeredUpdateVersion(status);
+												openNotes(name, status?.version ?? status?.current ?? null, status?.latest ?? null, status?.latestCommit ?? offered, repoUrl, offered);
+											},
 											children: `${t("notesLink")} ›`
 										})]
 									}),
@@ -28297,7 +28301,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 									className: Market_module_css_default.spec,
 									children: (() => {
-										const end = notesFor.target ?? notesFor.latest;
+										const end = notesFor.displayTarget ?? notesFor.target ?? notesFor.latest;
 										return end !== null && end.length === 40 ? end.slice(0, 7) : end;
 									})()
 								})

@@ -1556,7 +1556,7 @@ describe('checkUpdates — a floating git install follows the repository\'s vers
     const spec = 'git+https://github.com/zouyuxuan122/dsh-our-free-model.git'
     stubGitAndRaw(HEAD, '2.1.0')
     const result = await checkUpdates('web', true, profileWith(spec, OLD))
-    expect(result.themer).toMatchObject({ current: OLD, latest: '2.1.0', updateAvailable: true })
+    expect(result.themer).toMatchObject({ current: OLD, latest: '2.1.0', latestCommit: HEAD, updateAvailable: true })
     // A real release is an update; the unreleased-commits badge must not say
     // anything beside it.
     expect(result.themer.unreleasedCommit).toBeUndefined()
@@ -1578,7 +1578,7 @@ describe('checkUpdates — a floating git install follows the repository\'s vers
     // updateAvailable true; only the version rule turns it off.
     stubGitAndRaw(HEAD, '2.0.0')
     const result = await checkUpdates('web', true, profileWithCodeload('github:owner/themer', OLD))
-    expect(result.themer).toMatchObject({ kind: 'github', current: OLD, latest: '2.0.0', updateAvailable: false })
+    expect(result.themer).toMatchObject({ kind: 'github', current: OLD, latest: '2.0.0', latestCommit: HEAD, updateAvailable: false })
   })
 
   it('never consults the version of a #semver: range either (#446 shape)', async () => {
@@ -1690,7 +1690,7 @@ describe('checkUpdates — a GitHub update names the repository version, not its
     }))
     const result = await checkUpdates('web', true, profileWith())
     expect(result['dsh-ck-mode']).toMatchObject({
-      kind: 'github', version: '1.3.0', current: OLD, latest: '1.4.0', updateAvailable: true,
+      kind: 'github', version: '1.3.0', current: OLD, latest: '1.4.0', latestCommit: HEAD, updateAvailable: true,
     })
     expect(result['dsh-ck-mode']?.unreleasedCommit).toBeUndefined()
     expect(npmHits, 'a GitHub-only plugin must not be looked up in npm').toBe(0)

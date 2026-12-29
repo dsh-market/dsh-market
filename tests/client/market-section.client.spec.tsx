@@ -1530,6 +1530,34 @@ describe('api() base resolution (#345)', () => {
       expect(dialog.queryByText(en.notesLoadFail)).toBeNull()
       expect(fetchMock.mock.calls.some(([url]) => url === `/dsh-market/changelog?name=dsh-notify&target=${latestSha}`)).toBe(true)
     })
+
+    it('keeps the remote commit as the changelog boundary while showing GitHub versions (#1512)', async () => {
+      const GIT_HEAD = '5e792a45c05b80960df05c07d73e9fb2f36a8279'
+      const GIT_OLD = 'a5694c56f081123c9dea04a71265378920654e95'
+      const fetchMock = stubFetch({
+        '/dsh-market/installed': { profile: 'web', installed: { 'dsh-ck-mode': 'github:hjkl950217/dsh-ck-mode' }, live: [], notes: {} },
+        '/dsh-market/updates': { updates: { 'dsh-ck-mode': {
+          kind: 'github', version: '1.3.0', current: GIT_OLD, latest: '1.4.0', latestCommit: GIT_HEAD, updateAvailable: true,
+        } } },
+        '/dsh-market/changelog': { kind: 'commits', commits: { found: true, items: [
+          { sha: GIT_HEAD, message: 'Release 1.4.0', date: '2026-12-28T00:00:00Z' },
+        ] } },
+      })
+      render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+      fireEvent.click(await screen.findByRole('button', { name: re(en.notesLink) }))
+      const dialogElement = await screen.findByRole('dialog')
+      const dialog = within(dialogElement)
+      expect(await dialog.findByText('Release 1.4.0')).toBeTruthy()
+      expect(dialog.queryByText(en.notesCommitsRecent)).toBeNull()
+      const range = dialogElement.querySelector(`.${css.notesRange}`)?.textContent ?? ''
+      expect(range).toContain('1.3.0')
+      expect(range).toContain('1.4.0')
+      expect(range).not.toContain(GIT_OLD.slice(0, 7))
+      const changelogUrl = String(fetchMock.mock.calls.find(([url]) => String(url).includes('/dsh-market/changelog?'))?.[0])
+      const params = new URL(changelogUrl, 'http://localhost').searchParams
+      expect(params.get('name')).toBe('dsh-ck-mode')
+      expect(params.get('target')).toBe(GIT_HEAD)
+    })
   })
 
   it('leaves no root-absolute endpoint anywhere in the client source', () => {
