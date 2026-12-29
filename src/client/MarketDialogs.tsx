@@ -657,7 +657,7 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
                 : notesFor.current}</span>
               <span className={css.notesArrow}>→</span>
               <span className={css.spec}>{(() => {
-                const end = notesFor.target ?? notesFor.latest
+                const end = notesFor.displayTarget ?? notesFor.target ?? notesFor.latest
                 return end !== null && end.length === 40 ? end.slice(0, 7) : end
               })()}</span>
             </div>

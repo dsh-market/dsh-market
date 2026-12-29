@@ -649,11 +649,14 @@ export function useMarketOperations(c: MarketOperationsIn) {
       exists while a user is actually looking at one plugin's notes, and
       closing the dialog abandons the render — the server side caches the
       payload, so reopening is cheap. */
-  const openNotes = useCallback((name: string, current: string | null, latest: string | null, target: string | null, repoUrl: string | null) => {
+  const openNotes = useCallback((name: string, current: string | null, latest: string | null, target: string | null, repoUrl: string | null, displayTarget: string | null = null) => {
     notesRequest.current?.abort()
     const request = new AbortController()
     notesRequest.current = request
-    setNotesFor({ name, current, latest, target, repoUrl })
+    // `target` bounds the changelog request (a version, or the remote commit
+    // behind a GitHub version target — #1512); `displayTarget` is the version
+    // the dialog shows at the right of the range when those differ.
+    setNotesFor({ name, current, latest, target, displayTarget, repoUrl })
     setUpdateNotes(null)
     setNotesState('loading')
     // The Update button may install an older, mature version than the repo's

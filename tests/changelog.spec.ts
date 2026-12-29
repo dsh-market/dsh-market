@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invalidateUpdateNotes, loadUpdateNotes, sliceCommitsAt, sourceWebUrl, updateNotesFor } from '../src/changelog.ts'
+import { checkUpdates } from '../src/updates.ts'
 import { forgetCatalog } from '../src/registry.ts'
 import { flushServedWrites, setServedCacheRootForTests } from '../src/catalog-served-cache.ts'
 
@@ -313,6 +314,40 @@ describe('updateNotesFor', () => {
     await expect(updateNotesFor('web', dir, 'some-plugin', SHA_B)).resolves.toMatchObject({
       kind: 'commits', commits: { items: [{ sha: SHA_B, message: 'second' }], found: true },
     })
+  })
+
+  it('keeps a GitHub release range exact when the display target is a package.json version (#1512)', async () => {
+    const OLD = 'a5694c56f081123c9dea04a71265378920654e95'
+    const HEAD = '5e792a45c05b80960df05c07d73e9fb2f36a8279'
+    const AFTER = 'f'.repeat(40)
+    writeProfile(dir, { 'dsh-ck-mode': 'github:hjkl950217/dsh-ck-mode' }, [['hjkl950217/dsh-ck-mode', OLD]])
+    mkdirSync(join(dir, 'node_modules', 'dsh-ck-mode'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'dsh-ck-mode', 'package.json'), JSON.stringify({
+      name: 'dsh-ck-mode', version: '1.3.0', dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.endsWith('/dsh-plugin-updates/latest')) return new Response('no', { status: 404 })
+      if (url.endsWith('updates.json')) {
+        return new Response(JSON.stringify({ count: 1, updates: {
+          'https://github.com/hjkl950217/dsh-ck-mode': { commits: [
+            { sha: AFTER, message: 'after the target', date: '2026-12-29T00:00:00Z' },
+            { sha: HEAD, message: 'Release 1.4.0', date: '2026-12-28T00:00:00Z' },
+            { sha: OLD, message: 'Release 1.3.0', date: '2026-12-01T00:00:00Z' },
+          ] },
+        } }), { status: 200 })
+      }
+      if (url.includes('raw.githubusercontent.com')) return new Response(JSON.stringify({ version: '1.4.0' }), { status: 200 })
+      return new Response(`001e# service=git-upload-pack\n00000155${HEAD} HEAD\0multi_ack symref=HEAD:refs/heads/main\n`,
+        { status: 200, headers: { 'content-type': 'application/x-git-upload-pack-advertisement' } })
+    }))
+    const status = (await checkUpdates('web', true, dir))['dsh-ck-mode']
+    expect(status).toMatchObject({
+      kind: 'github', version: '1.3.0', current: OLD, latest: '1.4.0', latestCommit: HEAD, updateAvailable: true,
+    })
+    const notes = await updateNotesFor('web', dir, 'dsh-ck-mode', status!.latestCommit)
+    expect(notes.commits?.found).toBe(true)
+    expect(notes.commits?.items.map(commit => commit.sha)).toEqual([HEAD])
   })
 
   it('calls the notes unavailable, not missing, when nothing answers at all', async () => {

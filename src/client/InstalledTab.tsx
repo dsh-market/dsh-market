@@ -569,14 +569,22 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                             <button
                               type="button"
                               className={css.notesLink}
-                              onClick={() => openNotes(
-                                name,
-                                status?.current ?? null,
-                                status?.latest ?? null,
-                                // Prefer the mature install target (#1193); else latest.
-                                status === undefined ? null : offeredUpdateVersion(status),
-                                repoUrl,
-                              )}
+                              onClick={() => {
+                                const offered = status === undefined ? null : offeredUpdateVersion(status)
+                                openNotes(
+                                  name,
+                                  // The installed VERSION is what the reader recognizes;
+                                  // `current` is a commit for a GitHub install.
+                                  status?.version ?? status?.current ?? null,
+                                  status?.latest ?? null,
+                                  // A GitHub version target is displayed as a version but
+                                  // its notes still need the remote commit boundary (#1512);
+                                  // otherwise prefer the mature install target (#1193).
+                                  status?.latestCommit ?? offered,
+                                  repoUrl,
+                                  offered,
+                                )
+                              }}
                             >{`${t('notesLink')} ›`}</button>
                           )}
                         </div>

@@ -44,6 +44,12 @@ export interface UpdateStatus {
    */
   latest: string | null
   /**
+   * For a GitHub install whose `latest` is the repository's package.json
+   * version (#1512), the remote commit that version was read from. Update
+   * notes use this commit, not the displayed version, to bound the range.
+   */
+  latestCommit?: string
+  /**
    * A NEWER version exists. Forwards only, always — every caller reads it
    * as "there is an upgrade" and labels a button accordingly.
    */
@@ -1153,6 +1159,7 @@ export async function checkUpdates(
           updateAvailable: byVersion?.update ?? moved,
           ...(byVersion === null && (head === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
           ...(byVersion?.update === false && moved ? { unreleasedCommit: head } : {}),
+          ...(byVersion !== null && head !== null ? { latestCommit: head } : {}),
         }
       } else if (isGitHostedSpec(spec)) {
         // Private / self-hosted git (Gitea, GitLab, raw git+https). Never ask
@@ -1183,6 +1190,7 @@ export async function checkUpdates(
           updateAvailable: byVersion?.update ?? moved,
           ...(byVersion === null && (head === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
           ...(byVersion?.update === false && moved ? { unreleasedCommit: head } : {}),
+          ...(byVersion !== null && head !== null ? { latestCommit: head } : {}),
         }
       } else {
         // A URL install (release archive, self-hosted tarball) has no
