@@ -60,7 +60,7 @@ type MarketRenderIn = { props: MarketSectionProps }
     'cat' | 'catalogPreview' | 'catalogVersionTip' | 'catsOpen' | 'catsSentinel' | 'catsStuck' | 'catsWrapRef' |
     'clearingStale' | 'data' | 'doneUrls' | 'envReady' |
     'groupOrder' | 'groups' | 'hostBusyNames' | 'hostCompatibility' | 'hotNames' | 'hotUrls' | 'installTimes' |
-    'installed' | 'installedFiles' | 'installedMenuName' | 'installedSort' | 'installedView' |
+    'installed' | 'installedCompatibility' | 'installedFiles' | 'installedMenuName' | 'installedSort' | 'installedView' |
     'lang' | 'localDescriptions' | 'notes' | 'openInHost' | 'openLightbox' | 'openOperations' |
     'pendingBackup' | 'pendingDependencies' | 'pluginMenuUrl' | 'progressCurrent' | 'progressDone' |
     'progressLine' | 'progressPct' | 'progressPhase' | 'qInstalled' | 'records' | 'refreshNames' |
@@ -92,7 +92,7 @@ export function useMarketRender(c: MarketRenderIn) {
     doGroupAction, doRemoveDeclaration, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls,
     effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups,
     hostBusyNames, hostCompatibility, hotNames, hotUrls, ignoreUpdateNotices, ignoredUpdateSet, installTimes,
-    installed, installedFiles, installedMenuName, installedSort, installedView, lang,
+    installed, installedCompatibility, installedFiles, installedMenuName, installedSort, installedView, lang,
     localDescriptions, notes, openInHost, openLightbox, openOperations, pendingBackup,
     pendingDependencies, pluginMenuUrl, progressCurrent, progressDone, progressLine, progressPct,
     progressPhase, props, qInstalled, quietUpdateSet, records, refreshNames,
@@ -626,6 +626,34 @@ export function useMarketRender(c: MarketRenderIn) {
     )
   }
 
+  // Favorites brings two versions together: the listing's installable release
+  // and the version already on the machine. Never label a local copy with a
+  // catalog verdict, even if its manifest could not be read (#1511).
+  const favoriteLocalChip = (p: RegistryPlugin) => {
+    if (tab !== 'favorites') return null
+    const name = matchInstalledName(p, catalogInstalled, repoIdentities, data?.plugins, repoHints)
+    if (name === null && !doneUrls.includes(p.url) && !hotUrls.includes(p.url)) return null
+    const compatibility = name === null ? undefined : installedCompatibility[name]
+    const chip = hostRequirementChip(compatibility, null, t)
+    const version = compatibility?.version
+    const localVersion = typeof version === 'string' && version !== ''
+      ? t('favoriteLocalVersion').replace('{0}', /^v/i.test(version) ? version : `v${version}`)
+      : t('favoriteLocalVersionUnknown')
+    const status = t(chip.status === 'compatible' ? 'favoriteLocalCompatible'
+      : chip.status === 'incompatible' ? 'favoriteLocalIncompatible' : 'favoriteLocalUnknown')
+    const label = `${localVersion} · ${status}`
+    return { ...chip, label, title: `${label}\n${chip.title}` }
+  }
+  const renderHostChip = (chip: ReturnType<typeof hostRequirementChip>, local = false) => (
+    <CardTip label={chip.title} maxWidth={320}>
+      <span
+        className={`${css.hostRequirement}${chip.bad ? ' ' + css.hostRequirementBad : ''}${local ? ' ' + css.favoriteLocalRequirement : ''}`}
+        data-status={chip.status}
+        tabIndex={0}
+      >{chip.label}</span>
+    </CardTip>
+  )
+
   const pluginCard = (p: RegistryPlugin, menuKey = p.url) => {
     const desc = (p.description && (p.description[lang] || p.description.en)) || ''
     const busy = busyUrl === p.url
@@ -637,7 +665,8 @@ export function useMarketRender(c: MarketRenderIn) {
     const blocked = record !== null && (record.state === 'input' || record.state === 'failed')
     const compatibilityKey = hostCompatibilityKey(p)
     const compatibility = compatibilityKey === null ? undefined : hostCompatibility[compatibilityKey]
-    const hostChip = hostRequirementChip(compatibility, compatibilityKey, t)
+    const localChip = favoriteLocalChip(p)
+    const hostChip = localChip ?? hostRequirementChip(compatibility, compatibilityKey, t)
     return (
       <div key={p.url} className={blocked ? `${css.card} ${css.cardBlocked}` : css.card}>
         <div className={css.row1}>
@@ -659,7 +688,7 @@ export function useMarketRender(c: MarketRenderIn) {
               <OwnerAvatar name={p.name} owner={p.owner || ''} icon={p.icon ?? undefined} trusted={p.source !== undefined} />
               <span className={css.owner} title={p.owner}>{p.owner}</span>
             </div>
-            <CardStats plugin={p} t={t} versionTip={catalogVersionTip} />
+            <CardStats plugin={p} t={t} versionTip={catalogVersionTip} labelCatalogVersion={localChip !== null} />
           </div>
           {/* Top right, at its natural size: in the footer it needed a row of
               its own once the cards went two-up, which cost every card that
@@ -683,17 +712,10 @@ export function useMarketRender(c: MarketRenderIn) {
             </div>
           </div>
         )}
+        {localChip !== null && <div className={css.favoriteLocalLine}>{renderHostChip(localChip, true)}</div>}
         <div className={css.foot}>
           <div className={css.footTags}>
-            <CardTip label={hostChip.title} maxWidth={320}>
-              <span
-                className={hostChip.bad
-                  ? `${css.hostRequirement} ${css.hostRequirementBad}`
-                  : css.hostRequirement}
-                data-status={hostChip.status}
-                tabIndex={0}
-              >{hostChip.label}</span>
-            </CardTip>
+            {localChip === null && renderHostChip(hostChip)}
             <SourceTag plugin={p} lang={lang} />
             <PinnedNote plugin={p} t={t} />
             {pluginCategories(p).map(category => {
@@ -760,6 +782,7 @@ export function useMarketRender(c: MarketRenderIn) {
   // useful context here, but it must not outrank the theme itself.
   const themePluginCard = (p: RegistryPlugin) => {
     const instName = installedNameOf(p)
+    const localChip = favoriteLocalChip(p)
     const desc = (p.description && (p.description[lang] || p.description.en)) || ''
     const replacement = replacementOf(p)
     const done = doneUrls.includes(p.url) || hotUrls.includes(p.url)
@@ -787,7 +810,7 @@ export function useMarketRender(c: MarketRenderIn) {
                 <OwnerAvatar name={p.name} owner={p.owner || ''} icon={p.icon ?? undefined} trusted={p.source !== undefined} />
                 <span className={css.owner} title={p.owner}>{p.owner}</span>
               </div>
-              <CardStats plugin={p} t={t} versionTip={catalogVersionTip} />
+              <CardStats plugin={p} t={t} versionTip={catalogVersionTip} labelCatalogVersion={localChip !== null} />
             </div>
             {p.deprecated === true && <span className={css.depBadge}>{t('deprecatedBadge')}</span>}
             {mounted && <span className={css.themeStatus}>{t('themeActive')}</span>}
@@ -799,6 +822,7 @@ export function useMarketRender(c: MarketRenderIn) {
           </div>
 
           <p className={css.themeDescription} title={desc}>{desc}</p>
+          {localChip !== null && <div className={css.favoriteLocalLine}>{renderHostChip(localChip, true)}</div>}
 
           {p.deprecated === true && (
             <div className={css.deprecate}>

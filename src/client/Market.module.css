@@ -120,6 +120,10 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    "Compatible" means the declared range is satisfied, not that the plugin
    was tested on this host (RFC 2714 §4.4). */
 .hostRequirement{border:.5px solid var(--dsw-alias-border-l3,#d9dde3);color:var(--dsw-alias-label-secondary,#5c6570);border-radius:999px;min-width:0;max-width:18em;padding:1px 8px;font-size:11px;line-height:17px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The local verdict is versioned and must stay readable, even when favorite
+   actions consume almost the entire footer of a narrow card. */
+.favoriteLocalLine{display:flex;min-width:0}
+.favoriteLocalRequirement{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .hostRequirementBad{border-color:var(--dsw-alias-state-error-primary,#dc2626);color:var(--dsw-alias-state-error-primary,#dc2626);background:#dc262614}
 .hostFilterNote{margin-top:6px;color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:12px;line-height:18px}
 .okState{font-size:12px;font-weight:600;color:var(--dsw-alias-state-success-primary,#16a34a);white-space:nowrap}

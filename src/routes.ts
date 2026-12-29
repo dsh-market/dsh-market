@@ -5534,16 +5534,19 @@ export function mountMarketRoutes(
         // against a release the profile does not contain (#1406). The
         // manifests read above already carry the declarations, so this is pure
         // arithmetic on data in hand: no registry round trip, no second scan.
-        const installedCompatibility: Record<string, HostCompatibility> = {}
+        const installedCompatibility: Record<string, HostCompatibility & { version?: string }> = {}
         {
           const runtime = dshHostInfo()
           const hostVersion = runtime?.version ?? null
           const hostPackages = corePackageNames(runtime?.directory ?? null)
           for (const [packageName, manifest] of installedManifests) {
             if (manifest === null) continue
-            installedCompatibility[packageName] = deriveHostCompatibility(
-              manifestFacts(manifest), hostVersion, hostPackages,
-            )
+            const version = (manifest as { version?: unknown }).version
+            installedCompatibility[packageName] = {
+              ...deriveHostCompatibility(manifestFacts(manifest), hostVersion, hostPackages),
+              // Pair the version with the verdict from the same manifest read.
+              ...(typeof version === 'string' && version.trim() !== '' ? { version } : {}),
+            }
           }
         }
         // Display-only fallback for packages absent from the catalog (#1147).
