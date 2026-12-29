@@ -113,7 +113,10 @@ describe('sponsors JSON schema & strict validator (src/sponsors-verify.ts)', () 
     const res = validateSponsorsPayload(JSON.stringify(payload))
     expect(res.ok, res.ok ? '' : res.error).toBe(true)
     if (res.ok) {
-      expect(res.value.stable.sponsors.map(s => s.id)).toEqual(['modelgo', 'qiniu', 'fenno', 'cheso', 'hualong', 'subrouter'])
+      const ids = res.value.stable.sponsors.map(s => s.id)
+      expect(ids).toEqual(BUILTIN_SPONSORS.map(s => s.id))
+      expect(ids.length).toBeGreaterThan(0)
+      expect(new Set(ids).size).toBe(ids.length)
       expect(res.value.stable.pinned).toEqual(BUILTIN_SPONSORS_PINNED)
     }
   })
