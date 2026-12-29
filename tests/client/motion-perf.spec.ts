@@ -193,3 +193,18 @@ describe('motion tokens and compositor-only performance guardrails', () => {
     expect(cardEnter![1]).not.toMatch(/\b(?:both|forwards)\b/u)
   })
 })
+
+describe('selectors that make the host page restyle', () => {
+  // `dialog:has(root) > div` keeps applying while Settings is closed. Its
+  // subject is a bare tag, so Chromium cannot narrow what a DOM change
+  // affects; next to other plugins' :has() rules every streamed message row
+  // restyled hundreds of elements. Put :has() on the subject instead.
+  it('never puts :has() on an ancestor of a bare tag', () => {
+    const selectors = CSS
+      .split(/[{}]/u)
+      .map(part => part.trim())
+      .filter(part => part.includes(':has('))
+    expect(selectors.length).toBeGreaterThan(0)
+    expect(selectors.filter(selector => /:has\([^>]*\)\s*[>~ ]\s*[a-z]+$/u.test(selector))).toEqual([])
+  })
+})
