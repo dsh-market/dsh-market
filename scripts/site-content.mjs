@@ -137,6 +137,13 @@ export const GUIDES = [
     en: { title: 'Customizing DeepSeek Harness: themes, layouts, and sidebar plugins', desc: 'How mutually exclusive theme switching works in dsh-market, how to combine UI slot plugins without layout clashes, and how to recover from a broken client plugin.' },
     zh: { title: '定制 DeepSeek Harness 界面：主题、布局与侧边栏插件指南', desc: '说明主题互斥切换原理、界面槽位插件防冲突技巧、卸载后刷新机制，以及页面错位或白屏时的恢复方法。' },
   },
+  {
+    slug: 'multi-model-failover',
+    updated: '2026-12-29',
+    related: ['dsh-mcp-and-skills-plugins', 'choosing-plugins-by-workflow', 'fix-dsh-plugin-errors'],
+    en: { title: 'When your first model gets rate-limited: multi-model failover for sub-tasks', desc: 'How the dsh-submodel fallback chain works: the eight conditions that must all hold before a sub-task switches to the next model, what it deliberately will not do, the six-step setup, and the eight checks to run when it does not switch.' },
+    zh: { title: '首选模型被限流时，子任务怎么接着跑', desc: '讲清 dsh-submodel 的失败回退链：换模型前必须同时满足的八个条件、它明确不做的四件事、六步配置，以及没换成功时的八项排查。' },
+  },
 ]
 
 export const UI = {

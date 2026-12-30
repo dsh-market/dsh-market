@@ -1,0 +1,79 @@
+<div class="crumb"><a href="__GUIDES__">Guides</a></div>
+<h1>When your first model gets rate-limited: multi-model failover for sub-tasks</h1>
+<p class="lede">You already have two model channels wired into DeepSeek Harness. A sub-task starts on the cheap one, hits a rate limit, and dies. Can the next model just pick it up? With the <code>dsh-submodel</code> plugin the answer is "maybe" — only when a specific set of conditions all hold at once. This guide covers what that failover actually is, when it fires, how to set it up, and what to check when it does not switch.</p>
+
+<h2>It is a fallback chain, not a quota manager</h2>
+<p><code>dsh-submodel</code> routes sub-agent work to a model you place in a group. Its "switch to the next model after a failure" setting is a <b>degradation chain</b>: once the current model has used up the host's retries and still fails, and every other condition lines up, the task moves on to the next entry in the same group.</p>
+<p>It is <b>not</b> a plan-quota manager and <b>not</b> a general-purpose API gateway. Concretely, it will not:</p>
+<ul>
+  <li>read your plan balance, remaining quota, or reset time;</li>
+  <li>rotate on a schedule, or switch back to the original model once quota recovers;</li>
+  <li>change the model of your main session — it only affects sub-tasks it dispatched;</li>
+  <li>add channels or API keys for you.</li>
+</ul>
+<p>So even when you can see that your plan's 5-hour window is exhausted, it will <b>not</b> switch just because time passed. It only re-dispatches when a channel returned a retryable failure (a rate limit, for example) <i>and</i> the original model's retries were already spent.</p>
+
+<h2>The eight conditions that must all hold</h2>
+<p>If any one of these is missing, nothing switches:</p>
+<ol>
+  <li><b>The feature is on and a group is selected.</b> The usage-reminder mode is set to "switch to the next model after a failure", the group is ticked under "applies to", and "how many model switches at most" is greater than 0 (0, 1, or 2 — 0 means remind only, never switch).</li>
+  <li><b>It is a local sub-task dispatched by the plugin, in a selected group.</b> Not every conversation falls under this observation.</li>
+  <li><b>The original model has exhausted the host's finite retries.</b> By default that is five retries after the first failure; if fewer were used, no switch.</li>
+  <li><b>The failure type qualifies.</b> Retryable rate limits, timeouts, or service errors. A 5-hour quota that comes back as a retryable rate limit and then burns through the retries is the typical case.</li>
+  <li><b>No output was produced before the failure.</b> If the task already produced partial results, made tool calls, was stopped manually, or was continued in a later turn, it stays put.</li>
+  <li><b>Whole-task usage is known and below the reminder value.</b> Usage accumulates from what the model reports, and a single request can push past the reminder value (default 100000 tokens).</li>
+  <li><b>Usage data has no gaps and no zero reports.</b> Group totals need a verifiable sample on every request; if any request under-reports or reports zero, automatic switching stops even when later requests do report usage.</li>
+  <li><b>There is an available next entry after the selected position.</b> It never wraps around, and it does not skip unavailable or unauthorized entries — both the current settings and the session record must allow the next model.</li>
+</ol>
+
+<h2>What happens after a switch</h2>
+<ul>
+  <li>The next model runs at <b>its own</b> configured default effort level (or whatever the model decides if none is configured). It does <b>not</b> inherit the original model's level.</li>
+  <li>The next model can live behind a different channel: that channel receives the task and <b>may bill you for it</b>. Make sure you are willing to let the fallback channel take work before you turn this on.</li>
+  <li>"How many model switches at most" caps the total for a single task. Once the count is used up, it stops switching.</li>
+  <li>Previously configured fallbacks keep behaving under the old settings until you save a new group order. After saving, add any old fallbacks you want to keep back into the relevant group.</li>
+</ul>
+
+<h2>About the usage reminder</h2>
+<ul>
+  <li>The usage reminder is <b>off</b> by default and only observes local sub-tasks in the selected groups.</li>
+  <li>"Wait after reminding" is expressed in seconds on the page. When the time is up it only tells you to stop manually — it does <b>not</b> stop the task for you. You stop it yourself in the Sub-agents panel.</li>
+  <li><b>Turning the usage reminder off cancels any pending action.</b> Sub-tasks the host has already accepted still finish normally.</li>
+  <li>"Switch to the next model after a failure" also reminds sub-agents to wrap up once usage reaches the reminder value; set it to 0 to remind without switching.</li>
+</ul>
+
+<h2>Setup in six steps</h2>
+<ol>
+  <li>Connect your model channels in DSH and install the plugin. The plugin does not add channels or keys for you.</li>
+  <li>Open <b>Plugins → submodel自动选模型派活</b> and put your primary and fallback models into the <b>same group</b>, in the order they should take over (primary first, fallback after). Give each model a one-line note about what it is for.</li>
+  <li>Under <b>Usage reminder</b>, set the reminder mode to "switch to the next model after a failure".</li>
+  <li>Under "applies to", tick the group that should hand over, and adjust "remind when usage reaches (tokens)" if you want a different threshold.</li>
+  <li>Set "how many model switches at most" to 1 or 2 (anything greater than 0).</li>
+  <li>Save, then <b>start a new session</b>. Saving is the authorization; existing sessions keep the old behavior.</li>
+</ol>
+
+<h2>Why it did not switch: eight things to check</h2>
+<p>Work down this list in order — it usually lands on the cause:</p>
+<ul>
+  <li><b>The switch is not enabled.</b> Reminder mode is something other than "switch to the next model after a failure", the group is not ticked, or "how many model switches at most" is 0.</li>
+  <li><b>The change never took effect.</b> You did not start a new session after saving.</li>
+  <li><b>The task is out of scope.</b> It was not dispatched by the plugin, or it does not belong to a selected group.</li>
+  <li><b>The failure does not qualify.</b> It was not a retryable rate limit, timeout, or service error; or the original model's retries were not spent (five by default); or there were partial results, tool calls, a manual stop, or a continued turn before the failure.</li>
+  <li><b>Usage.</b> The task already reached the reminder value, or a missed or zero usage report made usage unknown, which stops automatic switching.</li>
+  <li><b>No available next model.</b> The next entry is unauthorized, currently unavailable, not allowed by the current settings or the session record, or you are already on the last entry in the group.</li>
+  <li><b>The switch count is used up.</b> This task has already spent its allowed switches.</li>
+  <li><b>The usage reminder was turned off.</b> That cancels a pending switch.</li>
+</ul>
+
+<h2>Six things it will not do</h2>
+<ul>
+  <li>It will not read plan balance or reset time and rotate on a schedule. It is not "swap accounts when quota runs out".</li>
+  <li>It will not switch back to the original model just because quota recovered.</li>
+  <li>It will not change your main session's model.</li>
+  <li>It will not abort a sub-task the host already accepted, and it will not stop tasks for you — a reminder time-out only asks you to stop manually.</li>
+  <li>It is not a general API gateway and does not manage channels or keys for you.</li>
+  <li>It is not unlimited retrying or unlimited switching: the switch count is capped, the fallback may sit behind another channel, and that can cost extra money.</li>
+</ul>
+
+<h2>Try it with a small, checkable task</h2>
+<p>If you are unsure whether your plan's rate limiting can even trigger a switch, first walk the checklist above — switch, group, usage-reminder settings — then run one small task you can verify and look at the sub-agent execution details to see which model actually did the work. For background on choosing between model and provider plugins, see <a href="__GUIDE_choosing-plugins-by-workflow__">choosing plugins by workflow</a>; if a sub-task fails for reasons unrelated to rate limits, see <a href="__GUIDE_fix-dsh-plugin-errors__">fixing DSH plugin errors</a>.</p>
