@@ -7,15 +7,15 @@
 
 export const HOST_COMPAT_MATRIX = [
   {
-    line: '0.4.0-rc.1 (next) / 0.4.0-alpha',
-    status: { en: 'Tested (Ubuntu CI + live host)', zh: '已实测通过（CI + 真实宿主）' },
+    line: '0.4.0-rc.2 (latest) / 0.4.0-rc.1 / 0.4.0-alpha',
+    status: { en: 'Tested (Ubuntu + Windows + live host)', zh: '已实测通过（Linux + Windows + 真实宿主）' },
     pluginsTab: { en: 'Yes (plugins.tab + sidebar)', zh: '支持（插件页签 + 侧边栏）' },
     inPlace: { en: 'Yes (Desktop updateBundle)', zh: '支持（桌面端原地更新）' },
-    minMarket: '1.88.10+',
+    minMarket: '1.89.2+',
   },
   {
-    line: '0.3.0-rc.5 (latest) / 0.3.0-rc.4 / 0.3.0-rc.1–3 / 0.3.0-alpha.1',
-    status: { en: 'Tested (Ubuntu + Windows)', zh: '已实测通过（Linux + Windows）' },
+    line: '0.3.0-rc.5 / 0.3.0-rc.4 / 0.3.0-rc.1–3 / 0.3.0-alpha.1',
+    status: { en: 'Tested (Ubuntu CI)', zh: '已实测通过（CI 全绿）' },
     pluginsTab: { en: 'Yes (plugins.tab)', zh: '支持（插件 → 插件市场）' },
     inPlace: { en: 'Yes (Desktop updateBundle)', zh: '支持（桌面端原地更新）' },
     minMarket: '1.88.1+',

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { satisfiesRange } from '../src/check.ts'
+import { INBOX_BUNDLES as ORDER_INBOX_BUNDLES } from '../src/order.ts'
+import { INBOX_BUNDLES as PROFILE_INBOX_BUNDLES } from '../src/profile.ts'
 import {
   classifyPeer,
   crossesImplicitCeiling,
@@ -168,7 +170,7 @@ describe('introducedDuplicateNames (#230)', () => {
 })
 
 describe('manifest host compatibility matrix', () => {
-  it('admits every DSH host version tested in CI, including 0.3.0-rc.5 and 0.4.0-rc.1 (#1481)', () => {
+  it('admits every DSH host version tested in CI, including 0.3.0-rc.5, 0.4.0-rc.1 and 0.4.0-rc.2 (#1481)', () => {
     const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       engines?: Record<string, string>
       peerDependencies?: Record<string, string>
@@ -183,6 +185,7 @@ describe('manifest host compatibility matrix', () => {
     expect(versions).toContain('0.3.0-rc.3')
     expect(versions).toContain('0.3.0-rc.5')
     expect(versions).toContain('0.4.0-rc.1')
+    expect(versions).toContain('0.4.0-rc.2')
     for (const version of versions) {
       expect(satisfiesRange(version, range, { includePrerelease: true }), `${version} vs ${range}`).toBe(true)
       expect(satisfiesRange(version, enginesRange, { includePrerelease: true }), `${version} vs engines.dsh ${enginesRange}`).toBe(true)
@@ -190,5 +193,21 @@ describe('manifest host compatibility matrix', () => {
     expect(satisfiesRange('0.4.0', range, { includePrerelease: true })).toBe(true)
     expect(satisfiesRange('0.4.0', enginesRange, { includePrerelease: true })).toBe(true)
     expect(satisfiesRange('0.5.0-alpha.1', enginesRange, { includePrerelease: true })).toBe(true)
+  })
+
+  it('keeps profile and order INBOX_BUNDLES aligned with DSH 0.4.0-rc.2 template bundles', () => {
+    expect([...PROFILE_INBOX_BUNDLES].sort()).toEqual([...ORDER_INBOX_BUNDLES].sort())
+    for (const bundle of [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-headless',
+      '@deepseek-ai/dsh-acp-app',
+      '@deepseek-ai/dsh-sdk-app',
+      '@deepseek-ai/dsh-sdk-preset',
+      '@deepseek-ai/dsh-sdk-minimal',
+      '@deepseek-ai/dsh-cua-mcp',
+    ]) {
+      expect(PROFILE_INBOX_BUNDLES.has(bundle), bundle).toBe(true)
+    }
   })
 })

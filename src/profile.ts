@@ -55,6 +55,9 @@ export const INBOX_BUNDLES = new Set([
   '@deepseek-ai/dsh-headless',
   '@deepseek-ai/dsh-acp-app',
   '@deepseek-ai/dsh-sdk-app',
+  '@deepseek-ai/dsh-sdk-preset',
+  '@deepseek-ai/dsh-sdk-minimal',
+  '@deepseek-ai/dsh-cua-mcp',
 ])
 
 /**
