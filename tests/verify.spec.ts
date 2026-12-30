@@ -564,6 +564,103 @@ describe('verifyActivation (P0-2)', () => {
     expect(verifyActivation('web', 'loaded-library', new Set(), undefined, true, undefined, true)).toMatchObject({ state: 'disabled', hot: false })
   })
 
+  describe('dsh-free-search extensions (#1526)', () => {
+    it.each([
+      ['freeSearch', { freeSearch: './lib/kimi.js' }],
+      ['freeResearch', { freeResearch: './lib/provider.js' }],
+    ])('reads a package that only declares dsh.%s as an extension, not an inactive plugin', (_marker, dsh) => {
+      profile([])
+      pkg('free-search-extension', {
+        name: 'free-search-extension', version: '0.1.0', main: './lib/entry.js', dsh,
+      }, { 'lib/entry.js': 'export {}\n' })
+
+      const result = verifyActivation('web', 'free-search-extension', new Set())
+
+      expect(result).toMatchObject({
+        state: 'inert',
+        library: true,
+        extensionOf: 'dsh-free-search',
+        bundle: false,
+        hot: false,
+      })
+      const text = result.reasons.join(' ')
+      expect(text).toContain('dsh-free-search')
+      expect(text).not.toContain('未声明 dsh.bundle')
+    })
+
+    it('keeps metadata-only dsh fields alongside the marker in the extension verdict', () => {
+      profile([])
+      pkg('free-search-with-metadata', {
+        name: 'free-search-with-metadata',
+        version: '0.1.0',
+        main: './lib/entry.js',
+        dsh: {
+          freeSearch: './lib/entry.js',
+          engines: { dsh: '>=0.4.0' },
+          compatibility: { dshReleases: { '0.4.0': 'compatible' } },
+        },
+      }, { 'lib/entry.js': 'export {}\n' })
+
+      expect(verifyActivation('web', 'free-search-with-metadata', new Set())).toMatchObject({
+        state: 'inert', library: true, extensionOf: 'dsh-free-search',
+      })
+    })
+
+    it('keeps a package with a real bundle plugin surface as a plugin', () => {
+      profile(['free-search-bundle'])
+      pkg('free-search-bundle', {
+        name: 'free-search-bundle',
+        version: '0.1.0',
+        main: 'index.js',
+        dsh: {
+          freeSearch: './lib/engine.js',
+          bundle: { patch: 'cordis.patch.yml' },
+        },
+      }, { 'index.js': '', 'lib/engine.js': '', 'cordis.patch.yml': SIMPLE_PATCH })
+
+      const result = verifyActivation('web', 'free-search-bundle', new Set())
+
+      expect(result).toMatchObject({ state: 'restart', bundle: true })
+      expect(result.library).toBeUndefined()
+      expect(result.extensionOf).toBeUndefined()
+    })
+
+    it('keeps a client-only plugin surface as a client-only plugin', () => {
+      profile([])
+      pkg('free-search-client', {
+        name: 'free-search-client',
+        version: '0.1.0',
+        main: 'index.js',
+        dsh: {
+          freeResearch: './lib/provider.js',
+          client: { platform: 'web' },
+        },
+      }, { 'index.js': '', 'lib/provider.js': '' })
+
+      const result = verifyActivation('web', 'free-search-client', new Set())
+
+      expect(result).toMatchObject({ state: 'inert', bundle: false })
+      expect(result.library).toBeUndefined()
+      expect(result.extensionOf).toBeUndefined()
+      expect(result.reasons.join(' ')).toContain('纯客户端')
+    })
+
+    it('leaves libraries and plain dependencies exactly as they were', () => {
+      profile([])
+      pkg('dsh-shared', { name: 'dsh-shared', dsh: { kind: 'library' }, main: 'lib/index.js' })
+      pkg('plain-dep', { name: 'plain-dep', main: 'index.js' }, { 'index.js': '' })
+
+      const shared = verifyActivation('web', 'dsh-shared', new Set())
+      expect(shared).toMatchObject({ state: 'inert', library: true })
+      expect(shared.extensionOf).toBeUndefined()
+
+      const plain = verifyActivation('web', 'plain-dep', new Set())
+      expect(plain).toMatchObject({ state: 'inert', bundle: false })
+      expect(plain.library).toBeUndefined()
+      expect(plain.extensionOf).toBeUndefined()
+    })
+  })
+
   it('names the installable plugins a collection repository carries (#892)', () => {
     // The root of a monorepo says nothing about itself: no dsh field, no
     // entry. Installed whole it lands on the list as "installed, not in

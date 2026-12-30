@@ -119,7 +119,7 @@ import {
 import { currentActionCardBridge, setActionCardBridge, type ActionCardBridge } from './action-cards.ts'
 import { detectedDebugger, detectedSupervisor, restartAllowed, scheduleRestart, servingPort, trustedRestartRequest, trustedDownloadRequest, trustedLocalFolderRequest, trustedSelfUninstallRequest, selfUninstallReachableFrom, type RecoveryHandoffConfig, restartReachableFrom } from './restart.ts'
 import type { RecoveryPlugin } from './recovery.ts'
-import { activationAfterReplace, brokenClientBundles, bundlePatchIsEmpty, checkClientBundle, defaultHostRuntimeFacts, findUnservedConfigNamespaces, hasHostHalf, hostPeerGate, isDeclaredLibraryDsh, newlyBrokenBundles, peerGateRemedy, verifyActivation } from './verify.ts'
+import { activationAfterReplace, brokenClientBundles, bundlePatchIsEmpty, checkClientBundle, defaultHostRuntimeFacts, findUnservedConfigNamespaces, hasHostHalf, hostPeerGate, isDeclaredLibraryDsh, isFreeSearchExtensionDsh, newlyBrokenBundles, peerGateRemedy, verifyActivation } from './verify.ts'
 import {
   carrierRowIds, commitComponentSwitchPatch, composedRowName, disableRow, enableRow, findUserPatchPath, foreignRowIds, isProtectedModule, loaderEntryId, packagePatchFlags, rowFlagApplies,
   readComponentSwitchPatch, readUserPatchState, removeRowBlocks, rollbackComponentSwitchPatch, rowIdsForPackage,
@@ -5560,8 +5560,12 @@ export function mountMarketRoutes(
         }
         const declaresDshSurface = (packageName: string): boolean => {
           const manifest = installedManifests.get(packageName)
-          return typeof manifest === 'object' && manifest !== null
-            && (manifest as { dsh?: unknown }).dsh !== undefined
+          if (typeof manifest !== 'object' || manifest === null) return false
+          const dsh = (manifest as { dsh?: unknown }).dsh
+          // dsh.freeSearch / dsh.freeResearch are discovery markers for
+          // dsh-free-search, not a DSH plugin surface (#1526): the extension is
+          // imported by that tool from node_modules and never sees the loader.
+          return dsh !== undefined && !isFreeSearchExtensionDsh(dsh)
         }
         // A package that declares a bundle but is not in dsh.profile.bundles
         // is not composed at boot: DSH's own plugin page turns a package off
