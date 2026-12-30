@@ -375,12 +375,20 @@ const t = props.t
   const recoveredInstall = useRef<{ id: string; url: string; name?: string } | null>(null)
   /** The local task tracking dshm-updating, either awaiting its reply or recovering it. */
   const pendingUpdate = useRef<{ recordId: string; recovering: boolean } | null>(null)
+  /**
+   * Local update rows whose reply was lost in this mount (#1532). A batch
+   * update advances to the next package and overwrites `pendingUpdate`, so
+   * earlier lost-reply rows stay tracked here until two idle polls retire them.
+   */
+  const recoveringUpdateIds = useRef<Set<string>>(new Set())
+  const [recoveringUpdateCount, setRecoveringUpdateCount] = useState(0)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       pendingUpdate.current = null
+      recoveringUpdateIds.current.clear()
     }
   }, [])
   /**
@@ -1457,7 +1465,7 @@ const t = props.t
     pendingUpdate, pluginMenuUrl, pluginsYRef, presetOpen, profileBlockRef, profileBlocked,
     profileName, progressCurrent, progressDone, progressLine, progressPct, progressPhase, q,
     qFavorites, qInstalled, qThemes, reconnectRound, reconnecting, records, recoveredInstall,
-    recovery, recoveryBusy, recoveryKeep, recoveryOpen, refreshInstalled, refreshNames,
+    recoveringUpdateCount, recoveringUpdateIds, recovery, recoveryBusy, recoveryKeep, recoveryOpen, refreshInstalled, refreshNames,
     refreshRequest, rememberPassword, removeConfirm, removedCount, removingName, renamingGroup,
     renamingValue, repairStatusRequest, replacing, repoHints, repoIdentities, resetDiscoverSearch,
     hostCaps, resetThemeSearch, restartEnabled, restartHold, restartHoldRef, restartNames,
@@ -1481,7 +1489,7 @@ const t = props.t
     setNotingName, setOperationsOpen, setPendingBackup, setPendingDependencies, setPluginMenuUrl,
     setPresetOpen, setProgressCurrent, setProgressDone, setProgressLine, setProgressPct,
     setProgressPhase, setQ, setQFavorites, setQInstalled, setQThemes, setReconnectRound,
-    setReconnecting, setRecords, setRecovery, setRecoveryBusy, setRecoveryKeep, setRecoveryOpen,
+    setReconnecting, setRecords, setRecoveringUpdateCount, setRecovery, setRecoveryBusy, setRecoveryKeep, setRecoveryOpen,
     setRefreshNames, setRememberPassword, setRemoveConfirm, setRemovedCount, setRemovingName,
     setRenamingGroup, setRenamingValue, setReplacing, setHostCaps, setRestartEnabled, setRestartHold,
     setRestartNames, setRestartNoticeDismissed, setRestartReachable, setRestarting,

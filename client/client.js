@@ -13206,12 +13206,20 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const recoveredInstall = (0, react.useRef)(null);
 			/** The local task tracking dshm-updating, either awaiting its reply or recovering it. */
 			const pendingUpdate = (0, react.useRef)(null);
+			/**
+			* Local update rows whose reply was lost in this mount (#1532). A batch
+			* update advances to the next package and overwrites `pendingUpdate`, so
+			* earlier lost-reply rows stay tracked here until two idle polls retire them.
+			*/
+			const recoveringUpdateIds = (0, react.useRef)(/* @__PURE__ */ new Set());
+			const [recoveringUpdateCount, setRecoveringUpdateCount] = (0, react.useState)(0);
 			const mountedRef = (0, react.useRef)(true);
 			(0, react.useEffect)(() => {
 				mountedRef.current = true;
 				return () => {
 					mountedRef.current = false;
 					pendingUpdate.current = null;
+					recoveringUpdateIds.current.clear();
 				};
 			}, []);
 			/**
@@ -14357,6 +14365,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				reconnecting,
 				records,
 				recoveredInstall,
+				recoveringUpdateCount,
+				recoveringUpdateIds,
 				recovery,
 				recoveryBusy,
 				recoveryKeep,
@@ -14492,6 +14502,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setReconnectRound,
 				setReconnecting,
 				setRecords,
+				setRecoveringUpdateCount,
 				setRecovery,
 				setRecoveryBusy,
 				setRecoveryKeep,
@@ -14834,7 +14845,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		/** drain/repair status, catalog loading, compatibility checks, sticky layout effects. */
 		function useMarketSync(c) {
-			const { blockedNames, bodyRef, bootId, busyUrl, cat, source, catsFloorRef, checkoutRecovery, compatibility, compatibleWithHost, data, disabledNames, doneUrls, favSortDir, favSortField, favTimeRange, favoriteUrls, headFloorRef, headRef, idleStrikes, installed, installedBundles, installedView, lang, lightbox, marketGone, mounted, mountedRef, patchDisabledNames, pendingUpdate, pluginsYRef, q, qFavorites, qInstalled, qThemes, reconnectRound, recoveredInstall, refreshInstalled, refreshRequest, removedCount, removingName, repairStatusRequest, repoHints, repoIdentities, restartNames, restoringStickRef, rootRef, setAssignFor, setBootId, setBusyUrl, setCancelling, setCheckingUpdates, setCheckoutRecovery, setDebuggerLatch, setDoneUrls, setEnvFailed, setEnvFixing, setEnvReady, setGroupMenuFor, setHostBusy, setIgnoredUpdateNames, setInstallError, setInstalledMenuName, setLoadError, setMarketGone, setOperationsOpen, setPluginMenuUrl, setProgressCurrent, setProgressDone, setProgressLine, setProgressPct, setProgressPhase, setReconnecting, setRecords, setRemovedCount, setRemovingName, setRestartEnabled, setRestartNames, setRestartNoticeDismissed, setRestartReachable, setShowTop, setStartupRepair, setSupervisor, setThemesFullscreen, setToggleRestart, setUpdatedNames, setUpdatingName, setHostCaps, setVersion, settledHostRef, sortDir, sortField, startupRepair, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, themesFullscreen, timeRange, toggleRestart, unbundledNames, updateExemptNames, updateIdleStrikes, updatedNames, updatingName } = c;
+			const { blockedNames, bodyRef, bootId, busyUrl, cat, source, catsFloorRef, checkoutRecovery, compatibility, compatibleWithHost, data, disabledNames, doneUrls, favSortDir, favSortField, favTimeRange, favoriteUrls, headFloorRef, headRef, idleStrikes, installed, installedBundles, installedView, lang, lightbox, marketGone, mounted, mountedRef, patchDisabledNames, pendingUpdate, pluginsYRef, q, qFavorites, qInstalled, qThemes, reconnectRound, recoveredInstall, recoveringUpdateCount, recoveringUpdateIds, refreshInstalled, refreshRequest, removedCount, removingName, repairStatusRequest, repoHints, repoIdentities, restartNames, restoringStickRef, rootRef, setAssignFor, setBootId, setBusyUrl, setCancelling, setCheckingUpdates, setCheckoutRecovery, setDebuggerLatch, setDoneUrls, setEnvFailed, setEnvFixing, setEnvReady, setGroupMenuFor, setHostBusy, setIgnoredUpdateNames, setInstallError, setInstalledMenuName, setLoadError, setMarketGone, setOperationsOpen, setPluginMenuUrl, setProgressCurrent, setProgressDone, setProgressLine, setProgressPct, setProgressPhase, setReconnecting, setRecords, setRecoveringUpdateCount, setRemovedCount, setRemovingName, setRestartEnabled, setRestartNames, setRestartNoticeDismissed, setRestartReachable, setShowTop, setStartupRepair, setSupervisor, setThemesFullscreen, setToggleRestart, setUpdatedNames, setUpdatingName, setHostCaps, setVersion, settledHostRef, sortDir, sortField, startupRepair, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, themesFullscreen, timeRange, toggleRestart, unbundledNames, updateExemptNames, updateIdleStrikes, updatedNames, updatingName } = c;
 			const knownHostIdsRef = (0, react.useRef)(/* @__PURE__ */ new Set());
 			/**
 			* Host operations the user cleared; a status poll must not add them back —
@@ -15107,6 +15118,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setBusyUrl(null);
 				setUpdatingName(null);
 				pendingUpdate.current = null;
+				recoveringUpdateIds.current.clear();
+				setRecoveringUpdateCount(0);
 				setRemovingName(null);
 				setRecords((list) => list.map((record) => record.state === "running" || record.state === "queued" ? {
 					...record,
@@ -15425,7 +15438,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				}));
 			}, [data]);
 			(0, react.useEffect)(() => {
-				if (busyUrl === null && updatingName === null && removingName === null) {
+				if (busyUrl === null && updatingName === null && removingName === null && recoveringUpdateCount === 0) {
 					setHostBusy(false);
 					statusRef.current = {
 						...statusRef.current,
@@ -15440,7 +15453,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				}
 				const timer = setInterval(() => {
 					const polledUpdate = pendingUpdate.current;
-					const repairRequest = polledUpdate === null ? void 0 : ++repairStatusRequest.current;
+					const repairRequest = polledUpdate === null && recoveringUpdateIds.current.size === 0 ? void 0 : ++repairStatusRequest.current;
 					fetch(api("/dsh-market/status"), { cache: "no-store" }).then((res) => readMarketStatus(res, repairRequest)).then((status) => {
 						if (status === null) return;
 						if (repairRequest !== void 0 && typeof status.boot === "string") applyRepairStatus(status, repairRequest);
@@ -15519,16 +15532,21 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								}
 							}
 							if (pendingUpdate.current !== polledUpdate) return;
-							if (updatingName === null || status.busy === true || polledUpdate?.recovering === false) {
+							const hasRecoveringUpdate = recoveringUpdateIds.current.size > 0;
+							if (updatingName === null && !hasRecoveringUpdate || status.busy === true || polledUpdate?.recovering === false) {
 								updateIdleStrikes.current = 0;
 								return;
 							}
 							if (++updateIdleStrikes.current < 2) return;
 							updateIdleStrikes.current = 0;
-							if (polledUpdate !== null) {
+							const retireIds = new Set(recoveringUpdateIds.current);
+							if (polledUpdate !== null) retireIds.add(polledUpdate.recordId);
+							if (retireIds.size > 0) {
 								sessionStorage.removeItem("dshm-updating");
 								pendingUpdate.current = null;
-								setRecords((list) => list.filter((record) => record.id !== polledUpdate.recordId || record.state !== "running" || record.hostOperationId !== void 0));
+								recoveringUpdateIds.current.clear();
+								setRecoveringUpdateCount(0);
+								setRecords((list) => list.filter((record) => !retireIds.has(record.id) || record.state !== "running" || record.hostOperationId !== void 0));
 							}
 							setUpdatingName(null);
 							refreshInstalled();
@@ -15542,6 +15560,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				busyUrl,
 				updatingName,
 				removingName,
+				recoveringUpdateCount,
 				data,
 				installed,
 				repoIdentities,
@@ -16989,7 +17008,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		/** restart, cancel, source migration, notes, block and dismiss flows. */
 		function useMarketOperations(c) {
-			const { blockOpGen, blockedNameSet, blockedNames, bootId, bootIdRef, brokenPlugins, data, dismissBrokenGen, doReplace, favoriteOpGen, favoriteStale, favoriteUrlSet, favoriteUrls, hotNames, installed, installedReadGen, lang, mounted, nextRecordId, notesRequest, pendingUpdate, profileBlockRef, recovery, recoveryBusy, recoveryKeep, refreshInstalled, refreshNames, refreshRepairStatus, rememberDrainMarker, repoHints, repoIdentities, restartHoldRef, restarting, setActivationWarnings, setActivations, setAgentsConfirm, setBlockError, setBlockNotice, setBlockedNames, setBrokenPlugins, setBuildsSkipped, setClearingStale, setCompatibilityNotice, setDismissBrokenError, setDismissingBroken, setFavoriteError, setFavoriteUrls, setHostIncompatible, setHotNames, setInstallError, setMigrationConfirm, setNotes, setNotesFor, setNotesState, setNotingName, setOperationsOpen, setRecords, setRecovery, setRecoveryBusy, setRecoveryKeep, setRecoveryOpen, setRefreshNames, setRemoveConfirm, setRemovedCount, setRemovingName, setRestartHold, setRestartNames, setRestarting, setRestoreBlocked, setRestoreConfirm, setStaleUpdate, setUpdateExemptError, setUpdateExemptNames, setUpdateExemptNotice, setUpdateNotes, setUpdatedNames, setUpdatingName, statusRef, t, updateExemptNames, updateExemptOpGen, updateExemptSet, updateIdleStrikes, updates } = c;
+			const { blockOpGen, blockedNameSet, blockedNames, bootId, bootIdRef, brokenPlugins, data, dismissBrokenGen, doReplace, favoriteOpGen, favoriteStale, favoriteUrlSet, favoriteUrls, hotNames, installed, installedReadGen, lang, mounted, nextRecordId, notesRequest, pendingUpdate, profileBlockRef, recoveringUpdateIds, recovery, recoveryBusy, recoveryKeep, refreshInstalled, refreshNames, refreshRepairStatus, rememberDrainMarker, repoHints, repoIdentities, restartHoldRef, restarting, setActivationWarnings, setActivations, setAgentsConfirm, setBlockError, setBlockNotice, setBlockedNames, setBrokenPlugins, setBuildsSkipped, setClearingStale, setCompatibilityNotice, setDismissBrokenError, setDismissingBroken, setFavoriteError, setFavoriteUrls, setHostIncompatible, setHotNames, setInstallError, setMigrationConfirm, setNotes, setNotesFor, setNotesState, setNotingName, setOperationsOpen, setRecords, setRecoveringUpdateCount, setRecovery, setRecoveryBusy, setRecoveryKeep, setRecoveryOpen, setRefreshNames, setRemoveConfirm, setRemovedCount, setRemovingName, setRestartHold, setRestartNames, setRestarting, setRestoreBlocked, setRestoreConfirm, setStaleUpdate, setUpdateExemptError, setUpdateExemptNames, setUpdateExemptNotice, setUpdateNotes, setUpdatedNames, setUpdatingName, statusRef, t, updateExemptNames, updateExemptOpGen, updateExemptSet, updateIdleStrikes, updates } = c;
 			/**
 			* Answer a clash. `keep` is not a no-op to skip: it is the user declining
 			* the install, so the record retires rather than lingering as unanswered.
@@ -17399,10 +17418,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						setInstallError((restore ? t("restoreFail") : t("updateFail")) + ": " + name + " — " + localizeBilingual(clipped, lang));
 					}
 				}).catch(() => {
+					if (!mounted.current) return;
 					if (pendingUpdate.current === attempt) pendingUpdate.current = {
 						...attempt,
 						recovering: true
 					};
+					recoveringUpdateIds.current.add(updateRecordId);
+					setRecoveringUpdateCount(recoveringUpdateIds.current.size);
 				}).finally(() => {
 					if (restore && mounted.current) refreshRepairStatus();
 				});

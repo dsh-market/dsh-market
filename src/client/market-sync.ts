@@ -40,6 +40,7 @@ type MarketSyncIn = { props: MarketSectionProps }
     'installed' | 'installedBundles' | 'installedView' | 'lang' | 'lightbox' | 'marketGone' |
     'mounted' | 'mountedRef' | 'patchDisabledNames' | 'pendingUpdate' | 'pluginsYRef' | 'q' |
     'qFavorites' | 'qInstalled' | 'qThemes' | 'reconnectRound' | 'recoveredInstall' |
+    'recoveringUpdateCount' | 'recoveringUpdateIds' |
     'refreshInstalled' | 'refreshRequest' | 'removedCount' | 'removingName' | 'repairStatusRequest' |
     'repoHints' | 'repoIdentities' | 'restartNames' | 'restoringStickRef' | 'rootRef' |
     'setAssignFor' | 'setBootId' | 'setBusyUrl' | 'setCancelling' | 'setCheckingUpdates' |
@@ -47,7 +48,7 @@ type MarketSyncIn = { props: MarketSectionProps }
     'setEnvReady' | 'setGroupMenuFor' | 'setHostBusy' | 'setIgnoredUpdateNames' | 'setInstallError' |
     'setInstalledMenuName' | 'setLoadError' | 'setMarketGone' | 'setOperationsOpen' |
     'setPluginMenuUrl' | 'setProgressCurrent' | 'setProgressDone' | 'setProgressLine' |
-    'setProgressPct' | 'setProgressPhase' | 'setReconnecting' | 'setRecords' | 'setRemovedCount' |
+    'setProgressPct' | 'setProgressPhase' | 'setReconnecting' | 'setRecords' | 'setRecoveringUpdateCount' | 'setRemovedCount' |
     'setRemovingName' | 'setRestartEnabled' | 'setRestartNames' | 'setRestartNoticeDismissed' |
     'setRestartReachable' | 'setShowTop' | 'setStartupRepair' | 'setSupervisor' |
     'setThemesFullscreen' | 'setToggleRestart' | 'setUpdatedNames' | 'setUpdatingName' |
@@ -63,14 +64,15 @@ export function useMarketSync(c: MarketSyncIn) {
     compatibleWithHost, data, disabledNames, doneUrls, favSortDir, favSortField, favTimeRange,
     favoriteUrls, headFloorRef, headRef, idleStrikes, installed, installedBundles, installedView,
     lang, lightbox, marketGone, mounted, mountedRef, patchDisabledNames, pendingUpdate, pluginsYRef,
-    q, qFavorites, qInstalled, qThemes, reconnectRound, recoveredInstall, refreshInstalled,
+    q, qFavorites, qInstalled, qThemes, reconnectRound, recoveredInstall, recoveringUpdateCount,
+    recoveringUpdateIds, refreshInstalled,
     refreshRequest, removedCount, removingName, repairStatusRequest, repoHints, repoIdentities,
     restartNames, restoringStickRef, rootRef, setAssignFor, setBootId, setBusyUrl, setCancelling,
     setCheckingUpdates, setCheckoutRecovery, setDebuggerLatch, setDoneUrls, setEnvFailed,
     setEnvFixing, setEnvReady, setGroupMenuFor, setHostBusy, setIgnoredUpdateNames, setInstallError,
     setInstalledMenuName, setLoadError, setMarketGone, setOperationsOpen, setPluginMenuUrl,
     setProgressCurrent, setProgressDone, setProgressLine, setProgressPct, setProgressPhase,
-    setReconnecting, setRecords, setRemovedCount, setRemovingName, setRestartEnabled,
+    setReconnecting, setRecords, setRecoveringUpdateCount, setRemovedCount, setRemovingName, setRestartEnabled,
     setRestartNames, setRestartNoticeDismissed, setRestartReachable, setShowTop, setStartupRepair,
     setSupervisor, setThemesFullscreen, setToggleRestart, setUpdatedNames, setUpdatingName,
     setHostCaps, setVersion, settledHostRef, sortDir, sortField, startupRepair, statusRef, surface, t, tab,
@@ -372,6 +374,8 @@ const knownHostIdsRef = useRef(new Set<string>())
     setBusyUrl(null)
     setUpdatingName(null)
     pendingUpdate.current = null
+    recoveringUpdateIds.current.clear()
+    setRecoveringUpdateCount(0)
     setRemovingName(null)
     setRecords(list => list.map(record =>
       record.state === 'running' || record.state === 'queued'
@@ -688,7 +692,7 @@ const knownHostIdsRef = useRef(new Set<string>())
     // nothing asked the host how the operation was going, so a market the host
     // unloaded mid-uninstall never reached the 404 that says so, and the row
     // read "uninstalling" until a restart (#1056).
-    if (busyUrl === null && updatingName === null && removingName === null) {
+    if (busyUrl === null && updatingName === null && removingName === null && recoveringUpdateCount === 0) {
       // `hostBusy` is sampled by the progress poll. A normal update response
       // can settle the local operation before the next poll observes the
       // route lock released, leaving the restart button disabled until this
@@ -711,7 +715,9 @@ const knownHostIdsRef = useRef(new Set<string>())
     }
     const timer = setInterval(() => {
       const polledUpdate = pendingUpdate.current
-      const repairRequest = polledUpdate === null ? undefined : ++repairStatusRequest.current
+      const repairRequest = polledUpdate === null && recoveringUpdateIds.current.size === 0
+        ? undefined
+        : ++repairStatusRequest.current
       fetch(api('/dsh-market/status'), { cache: 'no-store' })
         .then(res => readMarketStatus(res, repairRequest))
         .then(status => {
@@ -823,17 +829,22 @@ const knownHostIdsRef = useRef(new Set<string>())
             // An idle sample can precede a POST reaching the host. Only a
             // lost reply or a remount makes this task eligible for recovery.
             if (pendingUpdate.current !== polledUpdate) return
-            if (updatingName === null || status.busy === true || polledUpdate?.recovering === false) {
+            const hasRecoveringUpdate = recoveringUpdateIds.current.size > 0
+            if ((updatingName === null && !hasRecoveringUpdate) || status.busy === true || polledUpdate?.recovering === false) {
               updateIdleStrikes.current = 0
               return
             }
             // Two idle polls allow the host time to begin the command.
             if (++updateIdleStrikes.current < 2) return
             updateIdleStrikes.current = 0
-            if (polledUpdate !== null) {
+            const retireIds = new Set(recoveringUpdateIds.current)
+            if (polledUpdate !== null) retireIds.add(polledUpdate.recordId)
+            if (retireIds.size > 0) {
               sessionStorage.removeItem('dshm-updating')
               pendingUpdate.current = null
-              setRecords(list => list.filter(record => record.id !== polledUpdate.recordId
+              recoveringUpdateIds.current.clear()
+              setRecoveringUpdateCount(0)
+              setRecords(list => list.filter(record => !retireIds.has(record.id)
                 || record.state !== 'running' || record.hostOperationId !== undefined))
             }
             setUpdatingName(null)
@@ -843,7 +854,7 @@ const knownHostIdsRef = useRef(new Set<string>())
         .catch(() => {})
     }, 2000)
     return () => clearInterval(timer)
-  }, [applyDrainStatus, applyRepairStatus, busyUrl, updatingName, removingName, data, installed, repoIdentities, repoHints, refreshInstalled, lang, restoreDrainMarkers, t])
+  }, [applyDrainStatus, applyRepairStatus, busyUrl, updatingName, removingName, recoveringUpdateCount, data, installed, repoIdentities, repoHints, refreshInstalled, lang, restoreDrainMarkers, t])
 
   const scrollToTop = () => {
     const el = listScroller(surface, rootRef.current, bodyRef.current, themesFullscreen)

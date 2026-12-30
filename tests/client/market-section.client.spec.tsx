@@ -507,6 +507,62 @@ describe('Update all with a missing plugin (#1523)', () => {
   })
 })
 
+describe('Update all with a lost non-final reply (#1532)', () => {
+  async function runLostReplyBatch(loseFor: (name: string) => 'throw' | '502' | null) {
+    vi.useFakeTimers()
+    try {
+      const names = ['dsh-a', 'dsh-b', 'dsh-c']
+      const done = new Set<string>()
+      const installed = () => Object.fromEntries(names.map(n => [n, done.has(n) ? '1.2.0' : '1.0.0']))
+      localStorage.setItem('dshm-queue-v1', JSON.stringify([
+        { kind: 'install', name: 'dsh-notify', url: 'https://github.com/bob/dsh-notify' },
+      ]))
+      let installs = 0
+      const base = stubFetch({
+        '/dsh-market/status': () => ({ active: false, busy: !done.size, pnpm: true, boot: 'boot-1', installed: installed() }),
+        '/dsh-market/installed': () => ({ profile: 'web', installed: installed(), live: [] }),
+        '/dsh-market/updates': () => ({ updates: Object.fromEntries(names.map(n => [n, {
+          kind: 'npm', current: installed()[n], latest: '1.2.0', updateAvailable: !done.has(n),
+        }])) }),
+        '/dsh-market/install': { ok: true, hot: false },
+      })
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (String(url).split('?')[0] === '/dsh-market/update' && init?.method === 'POST') {
+          const { name } = JSON.parse(String(init.body)) as { name: string }
+          done.add(name)
+          const fault = loseFor(name)
+          if (fault === 'throw') throw new TypeError('connection closed')
+          if (fault === '502') return new Response('<html>Bad Gateway</html>', { status: 502 })
+          return Response.json({ ok: true, changed: [name] })
+        }
+        if (String(url).split('?')[0] === '/dsh-market/install' && init?.method === 'POST') installs += 1
+        return base(url, init)
+      })
+      render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+      const button = await vi.waitFor(() => screen.getByRole('button', { name: en.updateAll + ' (3)' }))
+      fireEvent.click(button)
+      for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+      expect(installs).toBe(1)
+      expect(sessionStorage.getItem('dshm-updating')).toBeNull()
+      // Open Tasks and verify no stale "In progress" update row remains.
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(en.opTitle) }))
+      expect(screen.queryByText(en.opRunning)).toBeNull()
+    } finally { vi.useRealTimers() }
+  }
+
+  it('retires the first lost update after the batch and lets the next install run', async () => {
+    await runLostReplyBatch(name => name === 'dsh-a' ? 'throw' : null)
+  })
+
+  it('retires a middle non-JSON 502 update after the batch and lets the next install run', async () => {
+    await runLostReplyBatch(name => name === 'dsh-b' ? '502' : null)
+  })
+
+  it('retires multiple lost updates in one batch without stranding the queue', async () => {
+    await runLostReplyBatch(name => name === 'dsh-a' || name === 'dsh-b' ? 'throw' : null)
+  })
+})
+
 describe('an update that drops rows it never targeted (#1384)', () => {
   it('names the plugins that lost their start-up row instead of reporting a plain success', async () => {
     // The host's in-place update rewrote dsh.profile.bundles and left 17

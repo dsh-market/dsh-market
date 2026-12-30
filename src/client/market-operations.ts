@@ -26,14 +26,14 @@ type MarketOperationsIn = { props: MarketSectionProps }
     'blockOpGen' | 'blockedNames' | 'bootId' | 'bootIdRef' | 'brokenPlugins' | 'data' |
     'dismissBrokenGen' | 'favoriteOpGen' | 'favoriteUrls' | 'hotNames' | 'installed' |
     'installedReadGen' | 'lang' | 'mounted' | 'nextRecordId' | 'notesRequest' | 'pendingUpdate' |
-    'profileBlockRef' | 'recovery' | 'recoveryBusy' | 'recoveryKeep' | 'refreshInstalled' |
+    'profileBlockRef' | 'recoveringUpdateIds' | 'recovery' | 'recoveryBusy' | 'recoveryKeep' | 'refreshInstalled' |
     'refreshNames' | 'repoHints' | 'repoIdentities' | 'restartHoldRef' | 'restarting' |
     'setActivationWarnings' | 'setActivations' | 'setAgentsConfirm' | 'setBlockError' |
     'setBlockNotice' | 'setBlockedNames' | 'setBrokenPlugins' | 'setBuildsSkipped' |
     'setClearingStale' | 'setCompatibilityNotice' | 'setDismissBrokenError' | 'setDismissingBroken' |
     'setFavoriteError' | 'setFavoriteUrls' | 'setHostIncompatible' | 'setHotNames' |
     'setInstallError' | 'setMigrationConfirm' | 'setNotes' | 'setNotesFor' | 'setNotesState' |
-    'setNotingName' | 'setOperationsOpen' | 'setRecords' | 'setRecovery' | 'setRecoveryBusy' |
+    'setNotingName' | 'setOperationsOpen' | 'setRecords' | 'setRecoveringUpdateCount' | 'setRecovery' | 'setRecoveryBusy' |
     'setRecoveryKeep' | 'setRecoveryOpen' | 'setRefreshNames' | 'setRemoveConfirm' |
     'setRemovedCount' | 'setRemovingName' | 'setRestartHold' | 'setRestartNames' | 'setRestarting' |
     'setRestoreBlocked' | 'setRestoreConfirm' | 'setStaleUpdate' | 'setUpdateExemptError' |
@@ -51,13 +51,13 @@ export function useMarketOperations(c: MarketOperationsIn) {
     blockOpGen, blockedNameSet, blockedNames, bootId, bootIdRef, brokenPlugins, data,
     dismissBrokenGen, doReplace, favoriteOpGen, favoriteStale, favoriteUrlSet, favoriteUrls,
     hotNames, installed, installedReadGen, lang, mounted, nextRecordId, notesRequest, pendingUpdate,
-    profileBlockRef, recovery, recoveryBusy, recoveryKeep, refreshInstalled, refreshNames,
+    profileBlockRef, recoveringUpdateIds, recovery, recoveryBusy, recoveryKeep, refreshInstalled, refreshNames,
     refreshRepairStatus, rememberDrainMarker, repoHints, repoIdentities, restartHoldRef, restarting,
     setActivationWarnings, setActivations, setAgentsConfirm, setBlockError, setBlockNotice,
     setBlockedNames, setBrokenPlugins, setBuildsSkipped, setClearingStale, setCompatibilityNotice,
     setDismissBrokenError, setDismissingBroken, setFavoriteError, setFavoriteUrls,
     setHostIncompatible, setHotNames, setInstallError, setMigrationConfirm, setNotes, setNotesFor,
-    setNotesState, setNotingName, setOperationsOpen, setRecords, setRecovery, setRecoveryBusy,
+    setNotesState, setNotingName, setOperationsOpen, setRecords, setRecoveringUpdateCount, setRecovery, setRecoveryBusy,
     setRecoveryKeep, setRecoveryOpen, setRefreshNames, setRemoveConfirm, setRemovedCount,
     setRemovingName, setRestartHold, setRestartNames, setRestarting, setRestoreBlocked,
     setRestoreConfirm, setStaleUpdate, setUpdateExemptError, setUpdateExemptNames,
@@ -539,7 +539,10 @@ export function useMarketOperations(c: MarketOperationsIn) {
       .catch(() => {
         // The host may still be writing. Keep the row until the status poll
         // confirms idle, and leave this attempt alone if the page was closed.
+        if (!mounted.current) return
         if (pendingUpdate.current === attempt) pendingUpdate.current = { ...attempt, recovering: true }
+        recoveringUpdateIds.current.add(updateRecordId)
+        setRecoveringUpdateCount(recoveringUpdateIds.current.size)
       })
       .finally(() => {
         // A linked source switch can start its own recovery as the update ends.
