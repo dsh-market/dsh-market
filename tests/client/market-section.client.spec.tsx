@@ -7668,6 +7668,29 @@ describe('#60 groups view', () => {
     expect(within(row).queryByText(en.groupStateInert)).toBeNull()
   })
 
+  it('labels a dsh-free-search extension as loaded there, not as inactive (#1526)', async () => {
+    stubFetch({
+      '/dsh-market/installed': {
+        profile: 'web', installed: { 'dsh-free-search-engine-kimi': '0.1.0' }, live: [], disabled: [],
+        groups: {}, groupOrder: [],
+        activation: {
+          'dsh-free-search-engine-kimi': {
+            state: 'inert', library: true, extensionOf: 'dsh-free-search',
+            reasons: ['loaded by dsh-free-search'], bundle: false, hot: false,
+          },
+        },
+      },
+    })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Installed/ }))
+    fireEvent.click(screen.getByRole('button', { name: en.tabGroups }))
+
+    const row = (await screen.findByText('dsh-free-search-engine-kimi')).closest('[class*="ungroupedRow"]') as HTMLElement
+    expect(within(row).getByText(en.stateFreeSearchExtension)).toBeTruthy()
+    expect(within(row).queryByText(en.groupStateInert)).toBeNull()
+    expect(within(row).queryByText(en.stateInert)).toBeNull()
+  })
+
   it('keeps a plugin\'s description beside its name once it is in a group (#1006)', async () => {
     // Moving a plugin into a group used to drop everything but its name; it
     // came back only when the plugin was taken out again. The user's own note

@@ -340,7 +340,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                           const { entry, note, shown } = installedBlurb(name)
                           const act = activations[name]
                           const off = act?.library !== true && effectiveDisabledSet.has(name)
-                          const meta = !off && act !== undefined ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library) : null
+                          const meta = !off && act !== undefined ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library, act.extensionOf) : null
                           const stateLabel = act?.library === true
                             ? meta?.label
                             : off
@@ -452,7 +452,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                 const generation = status?.kind === 'generation' || isGenerationSpec(String(spec))
                 const localDev = isLocalDev(String(spec), status)
                 const act = activations[name]
-                const meta = act !== undefined ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library) : null
+                const meta = act !== undefined ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library, act.extensionOf) : null
                 const version = status && status.version ? 'v' + status.version : ''
                 // When this market installed it (#1142), in the
                 // reader's own timezone. `updatedOn` never

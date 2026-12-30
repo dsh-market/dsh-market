@@ -28,4 +28,14 @@ describe('activationMeta', () => {
     expect(activationMeta('failed', t)).toEqual({ label: 'stateFailed', dot: 'error' })
     expect(activationMeta('disabled', t)).toEqual({ label: 'stateDisabled', dot: 'warning' })
   })
+
+  it('names a dsh-free-search extension as loaded there, without an inactive warning (#1526)', () => {
+    // The API keeps `state: 'inert'` and marks it as a library so every
+    // no-toggle treatment applies; the label has to come from the extension
+    // field instead of falling through to stateLibrary or stateInert.
+    expect(activationMeta('inert', t, undefined, undefined, true, 'dsh-free-search'))
+      .toEqual({ label: 'stateFreeSearchExtension', dot: 'done' })
+    expect(activationMeta('inert', t, undefined, undefined, true))
+      .toEqual({ label: 'stateLibrary', dot: 'done' })
+  })
 })

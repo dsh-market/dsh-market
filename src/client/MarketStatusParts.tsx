@@ -96,7 +96,13 @@ export function activationMeta(
   dependencyOf?: string,
   loadedByProfile?: true,
   library?: true,
+  extensionOf?: 'dsh-free-search',
 ): { label: string; dot: 'done' | 'warning' | 'error' } {
+  // An optional dsh-free-search extension is loaded by that tool itself
+  // (#1526): the same quiet treatment as a library, naming where it comes from.
+  if (state === 'inert' && extensionOf === 'dsh-free-search') {
+    return { label: t('stateFreeSearchExtension'), dot: 'done' }
+  }
   if (library === true) return { label: t('stateLibrary'), dot: 'done' }
   // Loaded by the user's own setup, out of the market's sight (#813): a fact
   // about where it comes from, not a warning.

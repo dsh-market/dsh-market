@@ -2429,6 +2429,40 @@ describe('install flow', () => {
     expect(listed.json.activation['stray-package'].dependencyOf).toBeUndefined()
   })
 
+  it('recognizes dsh-free-search extensions as loaded by that tool, not inactive plugins (#1526)', async () => {
+    const extensions = [
+      ['dsh-free-search-engine-kimi', { freeSearch: './lib/kimi.js' }],
+      ['dsh-free-search-research-deepresearch', { freeResearch: './lib/provider.js' }],
+    ] as const
+    for (const [name, dsh] of extensions) {
+      const dir = join(fake.profileDir, 'node_modules', name)
+      mkdirSync(join(dir, 'lib'), { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        name, version: '0.1.0', main: './lib/entry.js', dsh,
+      }))
+      writeFileSync(join(dir, 'lib', 'entry.js'), 'export {}\n')
+      writeFileSync(join(dir, 'lib', 'kimi.js'), 'export {}\n')
+      writeFileSync(join(dir, 'lib', 'provider.js'), 'export {}\n')
+    }
+    const manifestPath = join(fake.profileDir, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.dependencies = {
+      ...(manifest.dependencies ?? {}),
+      ...Object.fromEntries(extensions.map(([name]) => [name, '0.1.0'])),
+    }
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+
+    const listed = await bed.dispatch('GET', '/dsh-market/installed')
+
+    expect(listed.status).toBe(200)
+    for (const [name] of extensions) {
+      expect(listed.json.activation[name]).toMatchObject({
+        state: 'inert', library: true, extensionOf: 'dsh-free-search', bundle: false,
+      })
+      expect(listed.json.activation[name].dependencyOf).toBeUndefined()
+    }
+  })
+
   it('asks the host to activate instead of creating a second loader entry (#551)', async () => {
     bed.dispose()
     fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
@@ -15083,4 +15117,3 @@ describe('post-read admission and internal replay safeguards (#1345)', () => {
     }
   })
 })
-

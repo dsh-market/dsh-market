@@ -63,6 +63,13 @@ export interface ActivationResult {
   loadedByProfile?: true
   /** The package explicitly declares itself a library, without a plugin surface. */
   library?: true
+  /**
+   * A non-plugin package another tool owns (#1526): set for the optional
+   * dsh-free-search extensions, which dsh-free-search discovers by scanning
+   * node_modules. Always paired with `library` so the UI keeps its no-toggle
+   * treatment and only changes the label.
+   */
+  extensionOf?: 'dsh-free-search'
 }
 
 /**
@@ -136,6 +143,28 @@ interface PkgDsh {
 /** Manifest-only library declaration; observed loader activity can override its status. */
 export function isDeclaredLibraryDsh(dsh: PkgDsh | null | undefined): boolean {
   return dsh?.kind === 'library' && dsh.bundle === undefined && dsh.client === undefined
+}
+
+/**
+ * Whether a manifest's `dsh` block marks an optional dsh-free-search extension
+ * rather than a DSH/Cordis plugin (#1526).
+ *
+ * dsh-free-search discovers these packages by scanning the profile's
+ * node_modules for `dsh.freeSearch` / `dsh.freeResearch` and imports the
+ * declared entry itself. They never enter `dsh.profile.bundles` or the Cordis
+ * loader, so judging them by plugin rules calls a working extension "installed,
+ * not active".
+ *
+ * A real plugin surface still wins: a package that also declares `dsh.bundle`
+ * or `dsh.client` keeps its ordinary verdict. Metadata-only dsh fields
+ * (`engines`, `compatibility`, ...) do not make a plugin surface.
+ */
+export function isFreeSearchExtensionDsh(dsh: unknown): boolean {
+  if (dsh === null || typeof dsh !== 'object' || Array.isArray(dsh)) return false
+  const block = dsh as Record<string, unknown>
+  const declaresEntry = (value: unknown): boolean => typeof value === 'string' && value.trim() !== ''
+  if (!declaresEntry(block.freeSearch) && !declaresEntry(block.freeResearch)) return false
+  return block.bundle === undefined && block.client === undefined
 }
 
 /**
@@ -510,6 +539,7 @@ export function verifyActivation(
     return { state: 'missing', reasons: ['未安装 / not installed'], bundle: inBundles, hot: false }
   }
   const declaredLibrary = isDeclaredLibraryDsh(dsh)
+  const freeSearchExtension = isFreeSearchExtensionDsh(dsh)
   // A loader entry can remain after its fiber is switched off. Retain that
   // evidence so an observed library can be re-enabled after disabling it.
   const loaderLive = liveIncludes(live, name) || carriedRowLive(live, activeProfileDir, name)
@@ -517,7 +547,7 @@ export function verifyActivation(
   // A user-disabled plugin reads as disabled, never as "restart to apply":
   // the switch state (market disable list or the user patch layer) is the
   // dominant fact, and the loader keeps it off on every boot.
-  if (isDisabled && (!declaredLibrary || loaderLive || loaderObserved)) {
+  if (isDisabled && (!(declaredLibrary || freeSearchExtension) || loaderLive || loaderObserved)) {
     return {
       state: 'disabled',
       reasons: ['已停用(市场开关或补丁层),重启后保持关闭 / disabled (market toggle or the patch layer) — stays off across restarts'],
@@ -609,6 +639,21 @@ export function verifyActivation(
       reasons: [
         '声明的入口产物缺失(源码检出或构建被拦),下次启动会失败 / the declared entry artifact is missing (source-only checkout or blocked build) — the next boot would fail',
       ],
+      bundle: inBundles,
+      hot: false,
+    }
+  }
+
+  // Optional dsh-free-search extensions (#1526) carry only the discovery
+  // marker dsh-free-search reads; it imports them itself and the Cordis loader
+  // never sees them. They are not plugins waiting to start, so they get the
+  // library treatment (no toggle, no warning) while naming their actual owner.
+  if (!loaderLive && !loaderObserved && freeSearchExtension) {
+    return {
+      state: 'inert',
+      library: true,
+      extensionOf: 'dsh-free-search',
+      reasons: ['dsh-free-search 的可选扩展，由 dsh-free-search 自动加载，无需启用 / optional dsh-free-search extension — dsh-free-search loads it automatically; no need to enable it'],
       bundle: inBundles,
       hot: false,
     }

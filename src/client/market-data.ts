@@ -529,6 +529,8 @@ export interface ActivationInfo {
   loadedByProfile?: true
   /** Explicit dsh.kind library, without a plugin surface. */
   library?: true
+  /** Set for an optional dsh-free-search extension (#1526), with `library` for the no-toggle treatment. */
+  extensionOf?: 'dsh-free-search'
 }
 
 /**

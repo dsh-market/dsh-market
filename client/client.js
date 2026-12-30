@@ -1024,6 +1024,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			stateIncompatible: "已安装，与当前 dsh 不兼容",
 			stateInert: "已安装，未生效",
 			stateLibrary: "依赖库",
+			stateFreeSearchExtension: "dsh-free-search 扩展",
 			libraryUseHint: "供其他插件使用，无需启用。",
 			stateDependencyLibrary: "{0} 的依赖库",
 			stateLoadedByProfile: "由你的配置加载",
@@ -2138,6 +2139,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			stateIncompatible: "Installed — incompatible with this dsh",
 			stateInert: "Installed, not active",
 			stateLibrary: "Library",
+			stateFreeSearchExtension: "dsh-free-search extension",
 			libraryUseHint: "Shared code for other plugins. No need to enable it.",
 			stateDependencyLibrary: "Library for {0}",
 			stateLoadedByProfile: "Loaded by your setup",
@@ -3251,6 +3253,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			stateIncompatible: "インストール済み。現在の dsh と互換性がありません",
 			stateInert: "インストール済み。未有効",
 			stateLibrary: "依存ライブラリ",
+			stateFreeSearchExtension: "dsh-free-search 拡張",
 			libraryUseHint: "他のプラグインが使う共有コードです。有効化する必要はありません。",
 			stateDependencyLibrary: "{0} の依存ライブラリ",
 			stateLoadedByProfile: "あなたの設定によって読み込まれています",
@@ -4363,6 +4366,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			stateIncompatible: "Установлено; несовместимо с текущим dsh",
 			stateInert: "Установлено, не активно",
 			stateLibrary: "Библиотека",
+			stateFreeSearchExtension: "Расширение dsh-free-search",
 			libraryUseHint: "Общий код для других плагинов. Включать не нужно.",
 			stateDependencyLibrary: "Библиотека для {0}",
 			stateLoadedByProfile: "Загружено вашей конфигурацией",
@@ -12830,7 +12834,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			});
 		}
 		/** The state label + dot for one activation result (P0-2). */
-		function activationMeta(state, t, dependencyOf, loadedByProfile, library) {
+		function activationMeta(state, t, dependencyOf, loadedByProfile, library, extensionOf) {
+			if (state === "inert" && extensionOf === "dsh-free-search") return {
+				label: t("stateFreeSearchExtension"),
+				dot: "done"
+			};
 			if (library === true) return {
 				label: t("stateLibrary"),
 				dot: "done"
@@ -23530,7 +23538,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							children: activationWarnings.map(({ name, info }) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("b", { children: name }),
 								" — ",
-								activationMeta(info.state, t, info.dependencyOf, info.loadedByProfile, info.library).label,
+								activationMeta(info.state, t, info.dependencyOf, info.loadedByProfile, info.library, info.extensionOf).label,
 								info.reasons.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 									className: Market_module_css_default.spec,
 									children: [
@@ -26589,7 +26597,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								const { entry, note, shown } = installedBlurb(name);
 								const act = activations[name];
 								const off = act?.library !== true && effectiveDisabledSet.has(name);
-								const meta = !off && act !== void 0 ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library) : null;
+								const meta = !off && act !== void 0 ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library, act.extensionOf) : null;
 								const stateLabel = act?.library === true ? meta?.label : off ? t("disabledState") : act?.state === "inert" && act.dependencyOf === void 0 && act.loadedByProfile !== true ? t("groupStateInert") : act?.state === "restart" ? t("groupStateRestart") : act?.state === "broken" ? t("groupStateBroken") : meta?.label;
 								const stateDot = off ? "warning" : meta?.dot === "error" ? "error" : meta?.dot === "warning" ? "warning" : "done";
 								const stateClass = stateDot === "error" ? Market_module_css_default.actBroken : stateDot === "warning" ? Market_module_css_default.actWarn : Market_module_css_default.actLive;
@@ -26701,7 +26709,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						const generation = status?.kind === "generation" || isGenerationSpec(String(spec));
 						const localDev = isLocalDev(String(spec), status);
 						const act = activations[name];
-						const meta = act !== void 0 ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library) : null;
+						const meta = act !== void 0 ? activationMeta(act.state, t, act.dependencyOf, act.loadedByProfile, act.library, act.extensionOf) : null;
 						const version = status && status.version ? "v" + status.version : "";
 						const stamp = installTimes[name];
 						const installedOn = installedDateText(stamp?.installedAt);
