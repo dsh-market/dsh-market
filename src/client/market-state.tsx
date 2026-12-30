@@ -374,11 +374,11 @@ const t = props.t
   /** The synthetic install task rebuilt from dshm-pending after a remount. */
   const recoveredInstall = useRef<{ id: string; url: string; name?: string } | null>(null)
   /** The local task tracking dshm-updating, either awaiting its reply or recovering it. */
-  const pendingUpdate = useRef<{ recordId: string; recovering: boolean } | null>(null)
+  const pendingUpdate = useRef<{ recordId: string; recovering: boolean; onSettled?: () => void } | null>(null)
   /**
-   * Local update rows whose reply was lost in this mount (#1532). A batch
-   * update advances to the next package and overwrites `pendingUpdate`, so
-   * earlier lost-reply rows stay tracked here until two idle polls retire them.
+   * Local update rows whose reply was lost in this mount (#1532). Kept as
+   * defense-in-depth alongside batch pause (`onSettled`) so an overlapping
+   * update can never orphan a lost-reply row until two idle polls retire it.
    */
   const recoveringUpdateIds = useRef<Set<string>>(new Set())
   const [recoveringUpdateCount, setRecoveringUpdateCount] = useState(0)

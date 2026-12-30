@@ -849,6 +849,9 @@ const knownHostIdsRef = useRef(new Set<string>())
             }
             setUpdatingName(null)
             refreshInstalled()
+            // A batch that paused on this lost reply starts its next item now
+            // that the row is retired and the tracking slot is free (#1532).
+            polledUpdate?.onSettled?.()
           }
         })
         .catch(() => {})

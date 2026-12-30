@@ -13207,9 +13207,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			/** The local task tracking dshm-updating, either awaiting its reply or recovering it. */
 			const pendingUpdate = (0, react.useRef)(null);
 			/**
-			* Local update rows whose reply was lost in this mount (#1532). A batch
-			* update advances to the next package and overwrites `pendingUpdate`, so
-			* earlier lost-reply rows stay tracked here until two idle polls retire them.
+			* Local update rows whose reply was lost in this mount (#1532). Kept as
+			* defense-in-depth alongside batch pause (`onSettled`) so an overlapping
+			* update can never orphan a lost-reply row until two idle polls retire it.
 			*/
 			const recoveringUpdateIds = (0, react.useRef)(/* @__PURE__ */ new Set());
 			const [recoveringUpdateCount, setRecoveringUpdateCount] = (0, react.useState)(0);
@@ -15550,6 +15550,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							}
 							setUpdatingName(null);
 							refreshInstalled();
+							polledUpdate?.onSettled?.();
 						}
 					}).catch(() => {});
 				}, 2e3);
@@ -17419,12 +17420,22 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					}
 				}).catch(() => {
 					if (!mounted.current) return;
-					if (pendingUpdate.current === attempt) pendingUpdate.current = {
-						...attempt,
-						recovering: true
-					};
 					recoveringUpdateIds.current.add(updateRecordId);
 					setRecoveringUpdateCount(recoveringUpdateIds.current.size);
+					if (pendingUpdate.current !== attempt) return;
+					let settled;
+					const settling = new Promise((resolve) => {
+						settled = resolve;
+					});
+					pendingUpdate.current = {
+						...attempt,
+						recovering: true,
+						onSettled: settled
+					};
+					return {
+						missingPlugins: [],
+						settling
+					};
 				}).finally(() => {
 					if (restore && mounted.current) refreshRepairStatus();
 				});
@@ -18518,6 +18529,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						return;
 					}
 					doUpdate(item.name, false, false, void 0, false, item.eligibleVersion, false, item.compatibleVersion ?? null).then((result) => {
+						if (result !== void 0 && result.settling !== void 0) {
+							result.settling.then(next);
+							return;
+						}
 						if (result !== void 0) {
 							if (result.missingPlugins.length > 0) setInstallError(t("batchMissingPlugin").replace("{1}", String(names.length + 1)).replace("{0}", () => result.missingPlugins.join(", ")));
 							names.length = 0;

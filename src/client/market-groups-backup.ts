@@ -551,6 +551,14 @@ export function useMarketGroupsBackup(c: MarketGroupsBackupIn) {
         return
       }
       doUpdate(item.name, false, false, undefined, false, item.eligibleVersion, false, item.compatibleVersion ?? null).then(result => {
+        // A lost reply leaves its row to the idle poll. Starting the next
+        // item before that poll retires it overwrote the one recovery slot
+        // and left the row running, blocking the rest of the batch and the
+        // install queue (#1532). Pause until the row is retired, then go on.
+        if (result !== undefined && result.settling !== undefined) {
+          void result.settling.then(next)
+          return
+        }
         // Only this batch stops (#1523). The missing plugin itself can still
         // be repaired, and the next click starts from the refreshed offers.
         if (result !== undefined) {
