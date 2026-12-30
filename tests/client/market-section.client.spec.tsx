@@ -9245,6 +9245,52 @@ describe('local-dev restore', () => {
     }
   })
 
+  it.each(['dsh-a', 'dsh-c'])('retires a lost update (%s) after the batch and lets the next install run (#1532)', async lost => {
+    vi.useFakeTimers()
+    try {
+      const names = ['dsh-a', 'dsh-b', 'dsh-c']
+      const done = new Set<string>()
+      const installed = () => Object.fromEntries(names.map(n => [n, done.has(n) ? '1.2.0' : '1.0.0']))
+      localStorage.setItem('dshm-queue-v1', JSON.stringify([
+        { kind: 'install', name: 'dsh-notify', url: 'https://github.com/bob/dsh-notify' },
+      ]))
+      const asked: string[] = []
+      let installs = 0
+      const base = stubFetch({
+        '/dsh-market/status': () => ({ active: false, busy: !done.size, pnpm: true, boot: 'boot-1', installed: installed() }),
+        '/dsh-market/installed': () => ({ profile: 'web', installed: installed(), live: [] }),
+        '/dsh-market/updates': () => ({ updates: Object.fromEntries(names.map(n => [n, {
+          kind: 'npm', current: installed()[n], latest: '1.2.0', updateAvailable: !done.has(n),
+        }])) }),
+        '/dsh-market/install': { ok: true, hot: false },
+      })
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (String(url).split('?')[0] === '/dsh-market/update' && init?.method === 'POST') {
+          const { name } = JSON.parse(String(init.body))
+          asked.push(name)
+          done.add(name)
+          // The host applied the update; only the reply is lost for the picked item.
+          if (name === lost) throw new TypeError('connection closed')
+          return Response.json({ ok: true, changed: [name] })
+        }
+        if (String(url).split('?')[0] === '/dsh-market/install' && init?.method === 'POST') installs++
+        return base(url, init)
+      })
+      render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+      const button = await vi.waitFor(() => screen.getByRole('button', { name: `${en.updateAll} (3)` }))
+      fireEvent.click(button)
+      for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+      // The lost reply is retired by the idle poll, never re-sent, and the
+      // rest of the batch plus the queued install continue after it.
+      expect(asked.filter(name => name === 'dsh-a')).toHaveLength(1)
+      expect(asked).toContain('dsh-b')
+      expect(asked).toContain('dsh-c')
+      expect(installs).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('confirms before switching a catalog-matched local package to its online source', async () => {
     stubFetch({
       '/dsh-market/registry': {

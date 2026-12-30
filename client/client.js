@@ -15524,6 +15524,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							}
 							setUpdatingName(null);
 							refreshInstalled();
+							polledUpdate?.onSettled?.();
 						}
 					}).catch(() => {});
 				}, 2e3);
@@ -17391,9 +17392,19 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						setInstallError((restore ? t("restoreFail") : t("updateFail")) + ": " + name + " — " + localizeBilingual(clipped, lang));
 					}
 				}).catch(() => {
-					if (pendingUpdate.current === attempt) pendingUpdate.current = {
+					if (pendingUpdate.current !== attempt) return;
+					let settled;
+					const settling = new Promise((resolve) => {
+						settled = resolve;
+					});
+					pendingUpdate.current = {
 						...attempt,
-						recovering: true
+						recovering: true,
+						onSettled: settled
+					};
+					return {
+						missingPlugins: [],
+						settling
 					};
 				}).finally(() => {
 					if (restore && mounted.current) refreshRepairStatus();
@@ -18488,6 +18499,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						return;
 					}
 					doUpdate(item.name, false, false, void 0, false, item.eligibleVersion, false, item.compatibleVersion ?? null).then((result) => {
+						if (result !== void 0 && result.settling !== void 0) {
+							result.settling.then(next);
+							return;
+						}
 						if (result !== void 0) {
 							if (result.missingPlugins.length > 0) setInstallError(t("batchMissingPlugin").replace("{1}", String(names.length + 1)).replace("{0}", () => result.missingPlugins.join(", ")));
 							names.length = 0;

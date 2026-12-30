@@ -231,7 +231,7 @@ export function useMarketOperations(c: MarketOperationsIn) {
       .catch(() => {})
   }, [])
 
-  const doUpdate = useCallback((name: string, force = false, restore = false, compatVersion?: string, confirmAgentsRunning = false, eligibleVersion?: string, preferReject = false, selectedCompatibleVersion?: string | null): Promise<{ missingPlugins: string[] } | void> => {
+  const doUpdate = useCallback((name: string, force = false, restore = false, compatVersion?: string, confirmAgentsRunning = false, eligibleVersion?: string, preferReject = false, selectedCompatibleVersion?: string | null): Promise<{ missingPlugins: string[]; settling?: Promise<void> } | void> => {
     const status = updates[name]
     const automatic = compatVersion === undefined && !force && !restore
     // Automatic offers use a distinct stored target from the manual dialog
@@ -539,7 +539,17 @@ export function useMarketOperations(c: MarketOperationsIn) {
       .catch(() => {
         // The host may still be writing. Keep the row until the status poll
         // confirms idle, and leave this attempt alone if the page was closed.
-        if (pendingUpdate.current === attempt) pendingUpdate.current = { ...attempt, recovering: true }
+        if (pendingUpdate.current !== attempt) return
+        // A "Update all" batch must not start its next item on top of this
+        // slot: the next attempt replaces `pendingUpdate.current`, and the
+        // idle poll can then no longer retire this row — it stayed running
+        // forever and held the install queue behind it (#1532). Hand the
+        // batch a promise the poll resolves once it retires the row: the
+        // update is not re-sent, and idle alone is never read as success.
+        let settled!: () => void
+        const settling = new Promise<void>(resolve => { settled = resolve })
+        pendingUpdate.current = { ...attempt, recovering: true, onSettled: settled }
+        return { missingPlugins: [], settling }
       })
       .finally(() => {
         // A linked source switch can start its own recovery as the update ends.

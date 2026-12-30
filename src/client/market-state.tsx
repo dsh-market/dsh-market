@@ -374,7 +374,7 @@ const t = props.t
   /** The synthetic install task rebuilt from dshm-pending after a remount. */
   const recoveredInstall = useRef<{ id: string; url: string; name?: string } | null>(null)
   /** The local task tracking dshm-updating, either awaiting its reply or recovering it. */
-  const pendingUpdate = useRef<{ recordId: string; recovering: boolean } | null>(null)
+  const pendingUpdate = useRef<{ recordId: string; recovering: boolean; onSettled?: () => void } | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
