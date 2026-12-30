@@ -2113,7 +2113,7 @@ export function mountMarketRoutes(
 
   function isNonToggleableLibrary(name: string): boolean {
     const manifest = readInstalledManifest(config.profile, name, activeProfileDir) as { dsh?: { kind?: unknown; bundle?: unknown; client?: unknown } } | null
-    if (!isDeclaredLibraryDsh(manifest?.dsh)) return false
+    if (!isDeclaredLibraryDsh(manifest?.dsh) && !isFreeSearchExtensionDsh(manifest?.dsh)) return false
     return verifyActivation(config.profile, name, liveNames(), activeProfileDir, disabled.has(name), undefined,
       loaderEntryObserved(name)).library === true
   }
@@ -5606,7 +5606,7 @@ export function mountMarketRoutes(
             verifyActivation(config.profile, name, live, activeProfileDir,
               disabled.has(name) || patchFlags.disabled.includes(name) || unbundled.includes(name),
               undefined,
-              isDeclaredLibraryDsh(manifest?.dsh) && loaderEntryObserved(name),
+              (isDeclaredLibraryDsh(manifest?.dsh) || isFreeSearchExtensionDsh(manifest?.dsh)) && loaderEntryObserved(name),
               loaderNeverStarted(name)),
             replacedWhileLive.has(name),
           )

@@ -2460,6 +2460,8 @@ describe('install flow', () => {
         state: 'inert', library: true, extensionOf: 'dsh-free-search', bundle: false,
       })
       expect(listed.json.activation[name].dependencyOf).toBeUndefined()
+      const toggled = await bed.dispatch('POST', '/dsh-market/toggle', { name, enabled: false })
+      expect(toggled.status).toBe(400)
     }
   })
 
