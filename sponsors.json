@@ -1,5 +1,5 @@
 {
-  "revision": 4,
+  "revision": 5,
   "pinned": [
     "dsh-tokenbank-provider",
     "https://github.com/skillpie/dsh-plugins/tree/main/dsh-tokenbank-provider"
@@ -139,7 +139,9 @@
       },
       "url": "https://dsh-market.hualong-ai.com/",
       "logo": "assets/partners/hualong.png",
+      "logoDark": "assets/partners/hualong-dark.png",
       "mark": "assets/partners/hualong-mark.png",
+      "markWidth": 64,
       "site": "site/assets/hualong.png",
       "readme": {
         "zh": "感谢 <strong>华龙算力（HuaLongAI）</strong> 赞助本项目！<br>HuaLongAI（华龙算力） 是一家稳定、高效的 API 中转服务商，主营 Codex 、Deepseek与 Claude 系列模型，100% 官方源直供、不掺假、高可用，平均SLA高于99.2%；计费透明，Token 级账单可逐笔核验，支持企业合同与发票，<a href=\"{url}\">点击此处注册赠送2$专属使用额度</a>",
