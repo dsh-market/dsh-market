@@ -3689,10 +3689,15 @@ export function mountMarketRoutes(
       for (const [name, spec] of Object.entries(installed)) {
         const source = onlineSourceOf(registry.plugins, name, spec)
         if (source !== null) onlineSourceFor.set(name, source)
-        const releases = registry.plugins.map(plugin => catalogReleaseSourceOf(spec, plugin)).filter((value): value is CatalogReleaseSource => value !== null)
-        // A shared asset must not select one of several monorepo manifests.
-        const unique = new Map(releases.map(value => [JSON.stringify(value), value]))
-        if (unique.size === 1) releaseSources.set(name, [...unique.values()][0]!)
+        // Only an installed GitHub release-tarball URL can match a catalog
+        // release archive; npm ranges and local links would otherwise scan the
+        // whole catalog entry by entry on every update check (#1535).
+        if (isGitHubReleaseTarballSpec(spec)) {
+          const releases = registry.plugins.map(plugin => catalogReleaseSourceOf(spec, plugin)).filter((value): value is CatalogReleaseSource => value !== null)
+          // A shared asset must not select one of several monorepo manifests.
+          const unique = new Map(releases.map(value => [JSON.stringify(value), value]))
+          if (unique.size === 1) releaseSources.set(name, [...unique.values()][0]!)
+        }
         // Keep migration hints in the shared result: a background refresh
         // must not erase the action the Installed page already displayed.
         const migration = findGitToNpmMigration(registry.plugins, spec)
