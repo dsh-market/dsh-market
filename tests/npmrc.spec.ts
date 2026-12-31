@@ -81,6 +81,46 @@ describe('parseNpmrc', () => {
     expect(authorizationIn(config, 'https://gitlab.acme.example/api/v4/projects/42/packages/npm/@acme%2fplugin')).toBe('Bearer glpat-x')
   })
 
+  it('reads the fallback forms pnpm reads, in values and keys', () => {
+    const env = { SET: 'val', EMPTY: '' }
+    const token = (value: string) => parseNpmrc(`//h/:_authToken=${value}`, env)
+    const header = (value: string) => token(value).credentials.get('//h/')?.header
+    expect(header('${NOT_SET:-text}')).toBe('Bearer text')
+    expect(header('${EMPTY:-text}')).toBe('Bearer text')
+    expect(header('${SET:-text}')).toBe('Bearer val')
+    expect(header('${NOT_SET-a-b}')).toBe('Bearer a-b')
+    expect(header('x${EMPTY-text}')).toBe('Bearer x')
+    expect(header('${SET-text}')).toBe('Bearer val')
+    expect(header('x${NOT_SET:-}')).toBe('Bearer x')
+    expect(header('x${NOT_SET?}')).toBe('Bearer x')
+    expect(header('${SET?}')).toBe('Bearer val')
+    expect(header('${NOT_SET:-a}${SET}')).toBe('Bearer aval')
+    expect(token('${NOT_SET:-text}').missingEnv).toEqual([])
+
+    const config = parseNpmrc([
+      '@acme:registry=${ACME_REGISTRY:-https://npm.acme.internal/}',
+      '//${ACME_HOST:-npm.acme.internal}/:_authToken=tok',
+    ].join('\n'), {})
+    expect(registryIn(config, '@acme/plugin', 'https://registry.npmjs.org')).toBe('https://npm.acme.internal')
+    expect(authorizationIn(config, 'https://npm.acme.internal/@acme%2fplugin')).toBe('Bearer tok')
+  })
+
+  it('still sends no credential when a fallback leaves it empty, or a plain variable beside one is not set', () => {
+    expect(parseNpmrc('//h/:_authToken=${NOT_SET:-}\n//i/:_authToken=${NOT_SET?}', {}).credentials.size).toBe(0)
+    expect(parseNpmrc('//h/:username=${NOT_SET:-}\n//h/:_password=${NOT_SET:-}', {}).credentials.size).toBe(0)
+    expect(parseNpmrc('//h/:username=bob\n//h/:_password=${NOT_SET?}', {}).credentials.size).toBe(0)
+    const config = parseNpmrc('//h/:_authToken=${NOT_SET:-a}${ALSO_NOT_SET}', {})
+    expect(config.credentials.size).toBe(0)
+    expect(config.missingEnv).toEqual(['ALSO_NOT_SET'])
+  })
+
+  it('never lets a key whose host came out empty match a registry', () => {
+    for (const host of ['${NOT_SET?}', '${NOT_SET:-}', '${NOT_SET-}/']) {
+      const config = parseNpmrc(`@acme:registry=https://npm.acme.internal/\n//${host}:_authToken=tok`, {})
+      expect(authorizationIn(config, 'https://npm.acme.internal/@acme%2fplugin')).toBeNull()
+    }
+  })
+
   it('ignores a registry that is not an http(s) URL', () => {
     expect(parseNpmrc('@x:registry=file:///tmp/r\n@y:registry=nonsense').scopes.size).toBe(0)
   })
