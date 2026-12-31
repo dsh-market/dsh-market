@@ -16,7 +16,7 @@
  * for the in-tree precedent).
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -868,9 +868,39 @@ export function buildEnvFromUnknown(value: unknown): Record<string, string> | un
  * grow without limit from a paste. */
 export const MAX_NOTE = 200
 
-export function readMarketState(profileDir: string): MarketState {
+function emptyMarketState(): MarketState {
+  return { disabled: new Set(), groups: {}, groupOrder: [], notes: {}, favorites: [], blocked: [], updateExempt: [] }
+}
+
+/** Boot can continue with defaults, but a writer must never persist that fallback. */
+export function readMarketState(profileDir: string, onUnavailable?: 'throw' | (() => void)): MarketState {
+  const state = tryReadMarketState(profileDir)
+  if (state !== undefined) return state
+  if (onUnavailable === 'throw') {
+    throw new Error('无法读取 state.json。请检查文件权限或占用情况后重试。 / Could not read state.json. Check file access and retry.')
+  }
+  onUnavailable?.()
+  return emptyMarketState()
+}
+
+/** Missing and malformed files still mean empty (#418). An I/O failure means unknown. */
+function tryReadMarketState(profileDir: string): MarketState | undefined {
+  const file = stateFile(profileDir)
+  let source: string
   try {
-    const state = JSON.parse(readFileSync(stateFile(profileDir), 'utf8')) as {
+    source = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      // A dangling link or an entry that reappeared is not a new profile.
+      try {
+        if (lstatSync(file, { throwIfNoEntry: false }) === undefined) return emptyMarketState()
+      } catch { /* could not confirm absence */ }
+    }
+    logEvent('warn', 'state', `market state could not be read (${error instanceof Error ? error.message : String(error)})`)
+    return undefined
+  }
+  try {
+    const state = JSON.parse(source) as {
       disabled?: unknown
       disabledSkins?: unknown
       groups?: unknown
@@ -956,10 +986,8 @@ export function readMarketState(profileDir: string): MarketState {
     // themselves on", with nothing anywhere connecting the two (#582's
     // narrowest surviving point). Writing it back afterwards replaces the
     // damaged file, so the log is the only trace there will be.
-    if (!(error !== null && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'ENOENT')) {
-      logEvent('warn', 'state', `market state could not be read (${error instanceof Error ? error.message : String(error)}) — starting from an empty state`)
-    }
-    return { disabled: new Set(), groups: {}, groupOrder: [], notes: {}, favorites: [], blocked: [], updateExempt: [] }
+    logEvent('warn', 'state', `market state could not be read (${error instanceof Error ? error.message : String(error)}) — starting from an empty state`)
+    return emptyMarketState()
   }
 }
 
@@ -1030,7 +1058,9 @@ export function writeMarketState(profileDir: string, state: MarketState): void {
  */
 function writeState(profileDir: string, state: MarketState, ownStamps: boolean): void {
   mkdirSync(join(profileDir, HOT_DIR), { recursive: true, mode: 0o700 })
-  const onDisk = readMarketState(profileDir)
+  // A failed timestamp update must not turn a completed install into a failure.
+  const onDisk = ownStamps ? tryReadMarketState(profileDir) : readMarketState(profileDir, 'throw')
+  if (onDisk === undefined) return
   // `?? {}` only for the type: MarketState declares notes optional, while
   // readMarketState always returns an object.
   const notes = state.notes ?? onDisk.notes ?? {}
@@ -1053,6 +1083,9 @@ function writeState(profileDir: string, state: MarketState, ownStamps: boolean):
   const githubProxy = Object.prototype.hasOwnProperty.call(state, 'githubProxy')
     ? state.githubProxy
     : onDisk.githubProxy
+  const buildEnv = Object.prototype.hasOwnProperty.call(state, 'buildEnv')
+    ? state.buildEnv
+    : onDisk.buildEnv
   const broken = Object.prototype.hasOwnProperty.call(state, 'brokenPlugins')
     ? state.brokenPlugins
     : onDisk.brokenPlugins
@@ -1109,7 +1142,7 @@ function writeState(profileDir: string, state: MarketState, ownStamps: boolean):
     ...(state.regionAuto === true ? { regionAuto: true } : {}),
     // Omitted while not saved, so a card that was never touched keeps
     // inheriting the composition's buildEnv on every boot.
-    ...(state.buildEnv === undefined ? {} : { buildEnv: state.buildEnv }),
+    ...(buildEnv === undefined ? {} : { buildEnv }),
   }))
 }
 
@@ -1120,7 +1153,7 @@ export function readDisabled(profileDir: string): Set<string> {
 
 /** Persist just the disable list, preserving groups and order. */
 export function writeDisabled(profileDir: string, disabled: Set<string>): void {
-  const state = readMarketState(profileDir)
+  const state = readMarketState(profileDir, 'throw')
   state.disabled = new Set(disabled)
   writeMarketState(profileDir, state)
 }
@@ -1141,7 +1174,8 @@ export function writeDisabledThemes(profileDir: string, disabled: Set<string>): 
  */
 export function recordInstalled(profileDir: string, names: readonly string[], at = new Date()): void {
   const stamp = at.toISOString()
-  const state = readMarketState(profileDir)
+  const state = tryReadMarketState(profileDir)
+  if (state === undefined) return
   const map: Record<string, InstallTimes> = { ...state.installTimes }
   for (const name of names) {
     if (name === '') continue
@@ -1160,7 +1194,8 @@ export function recordInstalled(profileDir: string, names: readonly string[], at
  */
 export function recordUpdated(profileDir: string, names: readonly string[], at = new Date()): void {
   const stamp = at.toISOString()
-  const state = readMarketState(profileDir)
+  const state = tryReadMarketState(profileDir)
+  if (state === undefined) return
   const map: Record<string, InstallTimes> = { ...state.installTimes }
   for (const name of names) {
     if (name === '') continue
@@ -1172,8 +1207,8 @@ export function recordUpdated(profileDir: string, names: readonly string[], at =
 
 /** The package is gone: its stamps must not outlive it. */
 export function forgetInstalled(profileDir: string, name: string): void {
-  const state = readMarketState(profileDir)
-  if (state.installTimes === undefined || state.installTimes[name] === undefined) return
+  const state = tryReadMarketState(profileDir)
+  if (state?.installTimes === undefined || state.installTimes[name] === undefined) return
   const map = { ...state.installTimes }
   delete map[name]
   state.installTimes = trimInstallTimes(map)
