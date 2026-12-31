@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement as h } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -152,6 +154,13 @@ describe('MarketActionCardBody (dsh-client-ui-action-cards)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'actionCardDismiss' }))
     })
     expect(actFn).toHaveBeenCalledWith('dismiss')
+  })
+
+  it('keeps the card content inset from the host frame like the frame fallback body', () => {
+    const source = readFileSync(resolve(__dirname, '../../src/client/Market.module.css'), 'utf8')
+    const bodyRule = source.match(/\.actionCardBody\s*\{([^}]*)\}/)?.[1] ?? ''
+
+    expect(bodyRule).toMatch(/(?:^|;)\s*padding\s*:\s*12px 20px 20px\s*(?:;|$)/)
   })
 
   it('shows restart-required status when decision is installed with restartRequired', () => {
