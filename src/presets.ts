@@ -78,19 +78,35 @@ function presetsFile(profileDir: string): string {
   return join(profileDir, '.dsh-market', 'presets.json')
 }
 
-function readPresets(profileDir: string): Preset[] {
+// Listing, preview and apply can use the readable entries. Saving or deleting
+// replaces the whole file, so either must stop if any entry would be lost.
+function readPresetFile(profileDir: string): { presets: Preset[]; error?: string } {
+  const file = presetsFile(profileDir)
+  const invalid = 'Invalid data in presets.json. No presets changed. Check the file and retry. / presets.json 格式有误。组合未更改。请检查文件后重试。'
   try {
-    const value = JSON.parse(readFileSync(presetsFile(profileDir), 'utf8')) as { presets?: unknown }
-    if (!Array.isArray(value.presets)) return []
-    return value.presets.filter((preset): preset is Preset =>
+    const value = JSON.parse(readFileSync(file, 'utf8')) as { presets?: unknown } | null
+    if (!Array.isArray(value?.presets)) return { presets: [], error: invalid }
+    const presets = value.presets.filter((preset): preset is Preset =>
       preset !== null && typeof preset === 'object'
       && typeof (preset as Preset).name === 'string'
       && Array.isArray((preset as Preset).bundleOrder)
       && Array.isArray((preset as Preset).disabled),
     )
-  } catch {
-    return []
+    return presets.length === value.presets.length ? { presets } : { presets, error: invalid }
+  } catch (error) {
+    if (error instanceof SyntaxError) return { presets: [], error: invalid }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      // A dangling link also reads as ENOENT. Only initialize a missing file.
+      try {
+        if (lstatSync(file, { throwIfNoEntry: false }) === undefined) return { presets: [] }
+      } catch { /* absence could not be confirmed */ }
+    }
+    return { presets: [], error: 'Could not read presets.json. No presets changed. Check file access and retry. / 无法读取 presets.json。组合未更改。请检查文件权限或占用情况后重试。' }
   }
+}
+
+function readPresets(profileDir: string): Preset[] {
+  return readPresetFile(profileDir).presets
 }
 
 function writePresets(profileDir: string, presets: Preset[]): void {
@@ -131,7 +147,8 @@ export function savePreset(
     return { ok: false, error: 'bundle order must be a permutation of the current community bundles / bundle 顺序必须是当前社区 bundle 的排列' }
   }
   const normalizedDisabled = sanitizeDisabled(disabled)
-  const presets = readPresets(profileDir)
+  const { presets, error } = readPresetFile(profileDir)
+  if (error !== undefined) return { ok: false, error }
   if (presets.some(preset => preset.name === name)) {
     return { ok: false, error: 'a preset with this name already exists / 同名组合已存在' }
   }
@@ -155,7 +172,8 @@ export function savePreset(
 /** Delete a named preset. */
 export function deletePreset(profileDir: string, name: unknown): PresetResult {
   if (typeof name !== 'string') return { ok: false, error: 'invalid preset name / 组合名称无效' }
-  const presets = readPresets(profileDir)
+  const { presets, error } = readPresetFile(profileDir)
+  if (error !== undefined) return { ok: false, error }
   const next = presets.filter(preset => preset.name !== name)
   if (next.length === presets.length) return { ok: false, error: 'preset not found / 组合不存在' }
   writePresets(profileDir, next)

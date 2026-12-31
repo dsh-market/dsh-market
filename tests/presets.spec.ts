@@ -4,13 +4,29 @@
  * per-test tmpdir fixtures (same pattern as tests/check.spec.ts).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dump } from 'js-yaml'
 import { analyzeProfile } from '../src/check.ts'
 import { applyPreset, deletePreset, listPresets, previewPreset, savePreset } from '../src/presets.ts'
+
+// A Windows reader can block the read but release the file before the rename.
+const readFailure = vi.hoisted(() => ({ file: '', code: '' }))
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...fs,
+    readFileSync(...args: Parameters<typeof fs.readFileSync>) {
+      if (args[0] === readFailure.file) {
+        readFailure.file = ''
+        throw Object.assign(new Error('read failed'), { code: readFailure.code })
+      }
+      return fs.readFileSync(...args)
+    },
+  }
+})
 
 let tmp: string
 beforeEach(() => {
@@ -63,6 +79,24 @@ function writePresetFile(dir: string, presets: unknown[]): void {
 }
 
 describe('savePreset', () => {
+  it.each(['EBUSY', 'ENOENT'])('keeps existing presets after a failed read (%s) and allows a retry', (code) => {
+    const dir = pdir()
+    writeProfile(dir, ['alpha'])
+    const old = { name: 'home', bundleOrder: ['alpha'], disabled: [], createdAt: 1 }
+    writePresetFile(dir, [old])
+    const file = join(dir, '.dsh-market', 'presets.json')
+    const before = readFileSync(file, 'utf8')
+    readFailure.file = file
+    readFailure.code = code
+
+    const saved = savePreset(dir, 'work', ['alpha'], [], null)
+
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect(saved).toMatchObject({ ok: false, error: expect.stringContaining('retry') })
+    expect(savePreset(dir, 'work', ['alpha'], [], null)).toEqual({ ok: true })
+    expect(listPresets(dir)).toEqual([expect.objectContaining({ name: 'work' }), old])
+  })
+
   it('rejects invalid names', () => {
     const dir = pdir()
     writeProfile(dir, ['alpha'])
@@ -126,6 +160,20 @@ describe('savePreset', () => {
 })
 
 describe('listPresets', () => {
+  it('lists readable entries without dropping the others on save or delete', () => {
+    const dir = pdir()
+    writeProfile(dir, ['alpha'])
+    const old = { name: 'home', bundleOrder: ['alpha'], disabled: [], createdAt: 1 }
+    writePresetFile(dir, [old, { name: 'incomplete' }])
+    const file = join(dir, '.dsh-market', 'presets.json')
+    const before = readFileSync(file)
+
+    expect(listPresets(dir)).toEqual([old])
+    expect(deletePreset(dir, 'home').ok).toBe(false)
+    expect(savePreset(dir, 'work', ['alpha'], [], null).ok).toBe(false)
+    expect(readFileSync(file)).toEqual(before)
+  })
+
   it('returns presets newest first and skips malformed entries', () => {
     const dir = pdir()
     writePresetFile(dir, [
@@ -146,6 +194,17 @@ describe('listPresets', () => {
     mkdirSync(join(dir, '.dsh-market'), { recursive: true })
     writeFileSync(join(dir, '.dsh-market', 'presets.json'), '{ nope')
     expect(listPresets(dir)).toEqual([])
+  })
+
+  it.each(['{ nope', '{"presets":{}}'])('does not replace a malformed preset file (%s)', (contents) => {
+    const dir = pdir()
+    writeProfile(dir, ['alpha'])
+    const file = join(dir, '.dsh-market', 'presets.json')
+    mkdirSync(join(dir, '.dsh-market'))
+    writeFileSync(file, contents)
+
+    expect(savePreset(dir, 'work', ['alpha'], [], null).ok).toBe(false)
+    expect(readFileSync(file, 'utf8')).toBe(contents)
   })
 })
 
