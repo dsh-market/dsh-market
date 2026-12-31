@@ -1244,7 +1244,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .backupDirRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .backupDirRow > :first-child{flex:1 1 200px;min-width:0}
 .backupMeta{font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280);margin:0}
-.actionCardBody{display:flex;flex-direction:column;gap:8px}
+/* Custom card bodies replace the host frame's fallback .body, so they carry
+   the same inset themselves (host Card.module.css: 12px 20px 20px). */
+.actionCardBody{padding:12px 20px 20px;display:flex;flex-direction:column;gap:8px}
 .actionCardMeta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .actionCardPkg{font-size:12px;padding:2px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform,#f3f4f6);color:var(--dsw-alias-label-primary,inherit);overflow-wrap:anywhere}
 .actionCardReason{font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280);line-height:1.5}
