@@ -876,6 +876,7 @@ import { resetPolicyCache } from '../src/policy.ts'
 import { invalidateUpdates } from '../src/updates.ts'
 import { setRequestGateSource, setTrustedHostsSource } from '../src/http.ts'
 import * as hotModule from '../src/hot.ts'
+import * as releaseUpdatesApi from '../src/release-updates.ts'
 import type { AgentsServiceLike } from '../src/agents.ts'
 import { FakeAgent, agentsService } from './drain-agent.ts'
 
@@ -14425,6 +14426,27 @@ describe('catalog-owned floating release archives', () => {
     })
   })
   afterEach(() => { registryModule.loadRegistry.mockImplementation(() => Promise.resolve(REGISTRY)) })
+
+  it('does not scan catalog release sources for installed specs that are not release archives (#1535)', async () => {
+    const scan = vi.spyOn(releaseUpdatesApi, 'catalogReleaseSourceOf')
+    try {
+      const archive = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+      expect(archive.status, JSON.stringify(archive.json)).toBe(200)
+      expect(scan.mock.calls.length).toBeGreaterThan(0)
+      expect(scan.mock.calls.every(([spec]) => spec === original)).toBe(true)
+      scan.mockClear()
+
+      const checkout = join(fake.profileDir, '..', 'local-pack')
+      mkdirSync(checkout, { recursive: true })
+      writeFileSync(join(checkout, 'package.json'), JSON.stringify({ name: 'dsh-local', version: '1.0.0', main: 'index.js', dsh: {} }))
+      writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({ dependencies: { 'dsh-local': `link:${checkout}` } }))
+      mkdirSync(join(fake.profileDir, 'node_modules', 'dsh-local'), { recursive: true })
+      writeFileSync(join(fake.profileDir, 'node_modules', 'dsh-local', 'package.json'), JSON.stringify({ name: 'dsh-local', version: '1.0.0', main: 'index.js', dsh: {} }))
+      const local = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+      expect(local.status, JSON.stringify(local.json)).toBe(200)
+      expect(scan).not.toHaveBeenCalled()
+    } finally { scan.mockRestore() }
+  })
 
   it.each([
     original,
