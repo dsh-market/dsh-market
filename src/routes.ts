@@ -3291,8 +3291,8 @@ export function mountMarketRoutes(
         return { files: restored.files, errors: [], unportable, pinned: allPinned, ...(bootErrors.length > 0 ? { bootErrors } : {}) }
       }
 
-      // A bad dependency makes pnpm abort the whole install. Retry from an
-      // empty dependency list so one broken plugin cannot block the rest.
+      // A bad dependency makes pnpm abort the whole install. Retry the
+      // backed-up plugins individually so one failure cannot block the rest.
       // activeProfileDir, NOT profileDir(config.profile): in DSH Desktop the
       // profile directory is host-authoritative (#72) and the ambient
       // derivation would edit the WRONG profile's manifest.
@@ -3307,12 +3307,22 @@ export function mountMarketRoutes(
       // manifest this process is serving from drops it out of its own bundle
       // list mid-restore, and `pnpm add` of it writes this package's files
       // under the live module — the two ways a restore breaks the very plugin
-      // that is running it. It is the one dependency a restore never has to
-      // re-add: it is installed, and `selfPins` already kept its spec.
-      const selfDependencies = dependencies.filter(([name]) => SELF_NAMES.has(name))
-      const retryDependencies = dependencies.filter(([name]) => !SELF_NAMES.has(name))
+      // that is running it. It is installed, and `selfPins` kept its spec.
+      // The merged manifest also contains plugins installed after the backup.
+      // Keep them in place: a failed re-add of a local or private plugin would
+      // otherwise remove it from the profile on a partially successful restore.
+      const retryDependencies = dependencies.filter(([name]) => !SELF_NAMES.has(name) && Object.hasOwn(backupDeps, name))
+      // With no plugins to retry, a failed install must still roll back the
+      // configuration. Desktop only supports add/remove, so its refusal of
+      // bare install is expected even for a settings-only restore.
+      const unsupportedInstall = !marketFlags && result.exitCode === 127 && result.wroteNothing === true
+        && !result.busy && !result.runtimeDisposed && !result.cancelled && !result.timedOut
+      if (retryDependencies.length === 0 && !unsupportedInstall) {
+        logEvent('error', 'restore', `install failed — ${failureDetail(result)}`)
+        throw new Error('插件安装未完成，备份没有恢复。请查看市场日志后重试。 / Plugin installation did not finish, so the backup was not restored. Check the market log and try again.')
+      }
       const retryNames = new Set(retryDependencies.map(([name]) => name))
-      manifest.dependencies = Object.fromEntries(selfDependencies)
+      manifest.dependencies = Object.fromEntries(dependencies.filter(([name]) => !retryNames.has(name)))
       if (Array.isArray(manifest.dsh?.profile?.bundles)) {
         manifest.dsh.profile.bundles = desiredBundles.filter(bundle => !retryNames.has(bundle))
       }
