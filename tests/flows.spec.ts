@@ -1798,6 +1798,66 @@ describe('backup and restore (#55)', () => {
     expect(fake.calls.slice(-5).map(call => call[0])).toEqual(['install', 'store', 'add', 'store', 'add'])
   })
 
+  it('keeps plugins installed after the backup out of the per-plugin retry', async () => {
+    const dir = profileDir('web')
+    const manifestPath = join(dir, 'package.json')
+    writeFileSync(manifestPath, JSON.stringify({
+      dependencies: { 'dsh-loop': '^1.0.0', missing: '^1.0.0' },
+      dsh: { profile: { bundles: ['dsh-loop', 'missing'] } },
+    }))
+    const exported = await bed.dispatch('GET', '/dsh-market/backup')
+
+    // The target has since gained two plugins and a non-bundle dependency.
+    // None are available from the registry. The backed-up plugin still needs
+    // installing even though its spec is unchanged in the target manifest.
+    const local = { newer: 'link:../my checkout', helper: '1.0.0', private: '2.0.0' }
+    writeFileSync(manifestPath, JSON.stringify({
+      dependencies: { ...local, 'dsh-loop': '^1.0.0' },
+      dsh: { profile: { bundles: ['private', 'newer', 'dsh-loop'] } },
+    }))
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    fake.failInstallOnce = true
+    fake.captureBundlesOnNextAdd = true
+
+    const restored = await bed.dispatch('POST', '/dsh-market/restore', { backup: exported.json })
+
+    expect(restored.status).toBe(200)
+    expect(fake.bundlesBeforeFallbackAdd).toEqual(['private', 'newer'])
+    expect(fake.calls.filter(call => call[0] === 'add').map(call => call[1])).toEqual(['dsh-loop@^1.0.0', 'missing@^1.0.0'])
+    expect(restored.json.errors).toEqual([expect.objectContaining({ name: 'missing' })])
+    const final = readManifestAt(dir)
+    expect(final.dependencies).toEqual({ ...local, 'dsh-loop': '^1.0.0' })
+    expect(final.dsh?.profile?.bundles).toEqual(['private', 'newer', 'dsh-loop'])
+  })
+
+  it.each([
+    { reason: 'failed install', marketFlags: true, failure: { exitCode: 1 }, status: 400 },
+    { reason: 'unsupported Desktop install', marketFlags: false, failure: { exitCode: 127, wroteNothing: true }, status: 200 },
+    { reason: 'disposed Desktop runtime', marketFlags: false, failure: { exitCode: 127, wroteNothing: true, runtimeDisposed: true }, status: 400 },
+  ])('handles a config-only restore with no plugins to retry ($reason)', async ({ marketFlags, failure, status }) => {
+    const dir = profileDir('web')
+    const settings = join(dir, 'config.toml')
+    writeFileSync(settings, 'value = 1')
+    const exported = await bed.dispatch('GET', '/dsh-market/backup')
+    writeFileSync(settings, 'value = 2')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { local: 'file:../after-backup' } }))
+
+    bed.dispose()
+    bed = createTestbed({}, {
+      acceptsMarketPnpmFlags: marketFlags,
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+      runPlugin: async () => ({ stdout: '', stderr: 'internal detail', timedOut: false, cancelled: false, ...failure }),
+    })
+    const restored = await bed.dispatch('POST', '/dsh-market/restore', { backup: exported.json })
+
+    expect(restored.status).toBe(status)
+    expect(readFileSync(settings, 'utf8')).toBe(status === 200 ? 'value = 1' : 'value = 2')
+    expect(installedSpec('local')).toBe('file:../after-backup')
+    expect(JSON.stringify(restored.json)).not.toContain('internal detail')
+  })
+
   /** The market is the package RUNNING the restore. Reinstalling it from the
    * backup replaces its files under the live module, and the removal path
    * takes it out of its own manifest before the retry — both end the request
