@@ -2445,6 +2445,12 @@ describe('satisfiesRange', () => {
     expect(satisfiesRange('1.2.4', '1.2.3')).toBe(false)
   })
 
+  it('reads an operator followed by a space like node-semver', () => {
+    expect(satisfiesRange('1.5.0', '>= 1.0.0')).toBe(true)
+    expect(satisfiesRange('2.5.0', '>= 1.0.0 < 2.0.0')).toBe(false)
+    expect(satisfiesRange('1.5.0', '^ 1.0.0 || >= 3.0.0')).toBe(true)
+  })
+
   it('matches explicit equality comparators without widening exact pins', () => {
     expect(satisfiesRange('1.2.3', '=1.2.3')).toBe(true)
     expect(satisfiesRange('1.2.4', '=1.2.3')).toBe(false)

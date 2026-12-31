@@ -744,7 +744,8 @@ export function satisfiesRange(
 
   /** Evaluate ONE comparator set (a `||` alternative) as a conjunction. */
   const evaluateSet = (set: string): boolean | null => {
-    const parts = set.trim().split(/\s+/).filter(part => part !== '')
+    // node-semver reads `>= 1.0.0` as `>=1.0.0`, so join them before splitting.
+    const parts = set.replace(/(\^|~|>=|<=|>|<|=)\s+/g, '$1').trim().split(/\s+/).filter(part => part !== '')
       .flatMap(part => expandPartialComparator(part, options.includePrerelease === true))
     if (parts.length === 0) return true
     const parsed = parts.map(part => comparator(part))
