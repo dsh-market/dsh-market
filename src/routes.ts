@@ -916,7 +916,8 @@ export function mountMarketRoutes(
   // The user's persisted choices: the generic disable list (legacy
   // disabledSkins loads transparently) plus custom groups. Every toggle,
   // group, install and uninstall mutates this shared state and persists it.
-  const marketState = readMarketState(activeProfileDir)
+  let stateUnavailable = false
+  const marketState = readMarketState(activeProfileDir, () => { stateUnavailable = true })
   setCustomGithubProxy(marketState.githubProxy ?? null)
   setUserCatalogs(marketState.userCatalogs ?? [])
   // The profile's own .npmrc is the first place a private registry is named.
@@ -1023,20 +1024,18 @@ export function mountMarketRoutes(
   // profile has answered the question the probe exists to ask, and measuring
   // over the top of that answer would quietly override a deliberate choice a
   // few seconds after boot.
-  if (config.region === undefined) {
+  if (config.region === undefined && !stateUnavailable) {
     void resolveRegion(undefined).then(({ region: probed }) => {
       // A manual choice made while the probe was pending, or a replacement
       // mount created after this one was disposed, owns the region now.
       if (disposed || config.region !== undefined) return
-      applyRegion(probed)
-      regionAuto = true
       // Persisted as the decision, not re-probed each boot: a market that
       // silently changes routes between runs makes "it was fast yesterday"
       // impossible to investigate.
-      marketState.region = probed
-      marketState.regionAuto = true
+      persistMarketState({ region: probed, regionAuto: true })
+      applyRegion(probed)
+      regionAuto = true
       config.region = probed
-      persistMarketState()
       // The listing was fetched before the region was known.
       forgetCatalog()
       invalidateUpdates()
@@ -1044,11 +1043,18 @@ export function mountMarketRoutes(
   }
   const themes = createThemeManager(host, config.profile, disabled, activeProfileDir)
 
-  function persistMarketState(): void {
-    // Re-read brokenPlugins before a whole-object save so an out-of-band clear
-    // (e.g. startup repair #1417) is never resurrected by a stale boot snapshot.
-    marketState.brokenPlugins = readMarketState(activeProfileDir).brokenPlugins
-    writeMarketState(activeProfileDir, marketState)
+  function readStateForChange(): MarketState {
+    const fresh = readMarketState(activeProfileDir, 'throw')
+    if (stateUnavailable) refreshMarketState(fresh)
+    return fresh
+  }
+
+  function persistMarketState(changes: Partial<MarketState>, fresh = readStateForChange()): void {
+    // A boot-time fallback, or a setting whose write failed, must not leak
+    // into the next change. Only publish the new choice after it reached disk.
+    writeMarketState(activeProfileDir, { ...fresh, ...changes })
+    Object.assign(marketState, changes)
+    marketState.brokenPlugins = fresh.brokenPlugins
   }
 
   /**
@@ -1071,8 +1077,7 @@ export function mountMarketRoutes(
    * reload: the newly mounted fiber can read `state.json` before the disposed
    * fiber finishes post-uninstall cleanup on disk (#1491).
    */
-  function syncDisabledAndGroupsFromDisk(): ReturnType<typeof readMarketState> {
-    const fresh = readMarketState(activeProfileDir)
+  function syncDisabledAndGroupsFromDisk(fresh = readStateForChange()): MarketState {
     if (fresh.disabled !== disabled) {
       disabled.clear()
       for (const name of fresh.disabled) disabled.add(name)
@@ -1089,9 +1094,15 @@ export function mountMarketRoutes(
     return fresh
   }
 
-  function refreshMarketState(): void {
+  function refreshMarketState(fresh?: MarketState): void {
     invalidateNotificationLocalState()
-    const fresh = syncDisabledAndGroupsFromDisk()
+    // A follow-up read can fail after the write succeeded. Keep the last
+    // usable state and retry before relying on it for another mutation.
+    const recovering = stateUnavailable
+    stateUnavailable = false
+    fresh ??= readMarketState(activeProfileDir, () => { stateUnavailable = true })
+    if (stateUnavailable) return
+    syncDisabledAndGroupsFromDisk(fresh)
     // The three above are aliased objects other closures hold, so they are
     // mutated in place. These three are read off `marketState` itself and
     // were not being refreshed at all — which is #435: a note written
@@ -1121,6 +1132,7 @@ export function mountMarketRoutes(
     // here would put the old answer back on the next whole-state save (#435).
     marketState.settingsSection = fresh.settingsSection
     marketState.pluginsTab = fresh.pluginsTab
+    marketState.sidebarEntry = fresh.sidebarEntry
     // Refreshed like the rest: a declaration this route dropped (#663) must
     // survive another writer's read-back, which is the whole point of this
     // list (#435).
@@ -1130,6 +1142,20 @@ export function mountMarketRoutes(
     // on its next save (#435).
     marketState.buildEnv = fresh.buildEnv
     setCustomGithubProxy(fresh.githubProxy ?? null)
+    if (recovering) {
+      // Honour choices we missed at boot as soon as the file is available.
+      if (fresh.channel !== undefined) config.channel = fresh.channel
+      if (fresh.region !== undefined) {
+        config.region = fresh.region
+        applyRegion(fresh.region)
+        regionAuto = fresh.regionAuto === true
+      }
+      config.buildEnv = fresh.buildEnv ?? composedBuildEnv
+    }
+  }
+
+  function ensureMarketState(): void {
+    if (stateUnavailable) readStateForChange()
   }
 
   /**
@@ -4362,7 +4388,7 @@ export function mountMarketRoutes(
             return
           }
           if (typeof enabled === 'boolean' || isUpdateCheckIntervalHours(intervalHours)) {
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             if (typeof enabled === 'boolean') state.backgroundUpdateChecks = enabled
             if (isUpdateCheckIntervalHours(intervalHours)) state.backgroundUpdateIntervalHours = intervalHours
             // Validate the complete request, then persist both choices before
@@ -5646,7 +5672,13 @@ export function mountMarketRoutes(
         // and the owner map above misses it, leaving a card that reads
         // "installed, not active" for a library the host itself needs (#1367).
         // Same answer, second source: who declares it.
-        const freshState = syncDisabledAndGroupsFromDisk()
+        let freshState: MarketState
+        try {
+          freshState = syncDisabledAndGroupsFromDisk()
+        } catch (error) {
+          sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
         const hostBundleDependencies = bundleDeclaredDependencyOwners(activeProfileDir, hostBundles)
         for (const name of Object.keys(installed)) {
           const manifest = installedManifests.get(name) as { dsh?: { kind?: unknown; bundle?: unknown; client?: unknown } } | null | undefined
@@ -6402,7 +6434,7 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'name is required / 需要 name' })
               return
             }
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const notes = { ...state.notes }
             const text = typeof body?.text === 'string' ? body.text.trim().slice(0, MAX_NOTE) : ''
             // Empty clears rather than storing a blank: a row must not claim
@@ -6490,7 +6522,7 @@ export function mountMarketRoutes(
               sendJson(response, 403, { ok: false, code: 'local-only', error: 'local catalog files are limited to same-origin local requests / 本地目录文件仅限本机同源页面添加' })
               return
             }
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const saved = [...(state.userCatalogs ?? [])]
             const id = userCatalogId(parsed)
             if (saved.some(entry => entry.id === id) || catalogConfig().extras.some(source => source.id === id)) {
@@ -6518,7 +6550,7 @@ export function mountMarketRoutes(
               sendJson(response, 400, { ok: false, code: 'unreadable', source: probe.info.error, error: `could not read the catalog (${probe.info.error?.code ?? 'unknown'}) / 读不了这个目录` })
               return
             }
-            writeMarketState(activeProfileDir, { ...readMarketState(activeProfileDir), userCatalogs: [...saved, { id, ...parsed }] })
+            writeMarketState(activeProfileDir, { ...readStateForChange(), userCatalogs: [...saved, { id, ...parsed }] })
             refreshMarketState()
             forgetCatalog()
             invalidateUpdates()
@@ -6588,7 +6620,7 @@ export function mountMarketRoutes(
               sendJson(response, 400, { ok: false, code: 'unreadable', source: probe.info.error, error: 'the bundle has no readable catalog / 离线包里的目录读不了' })
               return
             }
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const id = userCatalogId(entry)
             // A newer pack of the same catalog replaces the older import. The id
             // follows the content, so without this the old copy keeps winning
@@ -6642,7 +6674,7 @@ export function mountMarketRoutes(
             if (!read.ok) return
             const body = read.value
             const id = typeof body?.id === 'string' ? body.id : ''
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const saved = state.userCatalogs ?? []
             // A catalog the organization set is not the user's to remove.
             if (!saved.some(entry => entry.id === id)) {
@@ -6690,7 +6722,7 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'url is required / 需要有效的 http(s) url' })
               return
             }
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const favorites = [...(state.favorites ?? [])]
             const favorited = body?.favorited === true
             if (favorited) {
@@ -6713,7 +6745,7 @@ export function mountMarketRoutes(
             }
             // Re-read immediately before write so a concurrent install cannot
             // leave us holding a stale disabled/groups snapshot (#414).
-            const fresh = readMarketState(activeProfileDir)
+            const fresh = readStateForChange()
             writeMarketState(activeProfileDir, { ...fresh, favorites })
             refreshMarketState()
             sendJson(response, 200, { ok: true, favorites })
@@ -6747,7 +6779,7 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'name is required / 需要 name' })
               return
             }
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const blocked = [...(state.blocked ?? [])]
             const wantBlocked = body?.blocked === true
             if (wantBlocked) {
@@ -6768,7 +6800,7 @@ export function mountMarketRoutes(
             }
             // Re-read immediately before write so a concurrent install cannot
             // leave us holding a stale disabled/groups snapshot (#414/#657).
-            const fresh = readMarketState(activeProfileDir)
+            const fresh = readStateForChange()
             writeMarketState(activeProfileDir, { ...fresh, blocked })
             refreshMarketState()
             sendJson(response, 200, { ok: true, blocked })
@@ -6802,7 +6834,7 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'name is required / 需要 name' })
               return
             }
-            const state = readMarketState(activeProfileDir)
+            const state = readStateForChange()
             const updateExempt = [...(state.updateExempt ?? [])]
             const wantExempt = body?.exempt === true
             if (wantExempt) {
@@ -6821,7 +6853,7 @@ export function mountMarketRoutes(
               const index = updateExempt.indexOf(name)
               if (index !== -1) updateExempt.splice(index, 1)
             }
-            const fresh = readMarketState(activeProfileDir)
+            const fresh = readStateForChange()
             writeMarketState(activeProfileDir, { ...fresh, updateExempt })
             refreshMarketState()
             sendJson(response, 200, { ok: true, updateExempt })
@@ -6865,7 +6897,7 @@ export function mountMarketRoutes(
             //
             // Re-read immediately before writing, so a concurrent install's
             // `clearBrokenPlugin` cannot be undone by a stale snapshot (#414/#657).
-            const fresh = readMarketState(activeProfileDir)
+            const fresh = readStateForChange()
             const current = fresh.brokenPlugins ?? {}
             // Nothing to remove: answer with what is there and stop. A second
             // click on the same row, or a client whose view was already out of
@@ -7310,6 +7342,7 @@ export function mountMarketRoutes(
           await withMutationLock(response, 'install', async () => {
             const read = await readAdmittedJsonBody<{ name?: unknown; kind?: unknown; to?: unknown; confirmAgentsRunning?: unknown }>(request, response)
             if (!read.ok) return
+            ensureMarketState()
             const body = read.value
             const name = typeof body.name === 'string' ? body.name : ''
             if (!NPM_NAME_RE.test(name) || INBOX_BUNDLES.has(name)) {
@@ -7620,7 +7653,10 @@ export function mountMarketRoutes(
 
             let stateWarning: string | null = null
             try {
-              persistMarketState()
+              persistMarketState({
+                disabled, groups, groupOrder,
+                notes: marketState.notes, blocked: marketState.blocked, updateExempt: marketState.updateExempt,
+              })
             } catch (error) {
               stateWarning = `市场状态未能持久化：${error instanceof Error ? error.message : String(error)} / Market state could not be persisted: ${error instanceof Error ? error.message : String(error)}`
               logEvent('warn', 'source-migration', `${name}: ${stateWarning}`)
@@ -7709,6 +7745,7 @@ export function mountMarketRoutes(
             return
           }
           await withMutationLock(response, 'install', async () => {
+            ensureMarketState()
             const force = body.force === true
             // A release the refusal dialog's own search confirmed compatible
             // (#581). Pinned below instead of resolving `latest` again —
@@ -8796,7 +8833,7 @@ export function mountMarketRoutes(
             const dropBrokenDeclaration = (reason: string, kind: BrokenReason = 'incomplete-build-locked'): void => {
               const spec = manifestBefore.dependencies[name] ?? ''
               const dropped = dropFromManifest(config.profile, name, activeProfileDir)
-              const fresh = readMarketState(activeProfileDir)
+              const fresh = readStateForChange()
               const brokenPlugins = {
                 ...(fresh.brokenPlugins ?? {}),
                 [name]: { spec, reason: kind, at: new Date().toISOString() },
@@ -9470,12 +9507,11 @@ export function mountMarketRoutes(
             sendJson(response, 400, { error: 'channel must be "stable", "beta" or "dev"' })
             return
           }
-          config.channel = wanted
           // Persisted with the market's own durable state, so the choice
           // survives a restart — a setting that forgets is a setting the
           // user has to make again every boot.
-          marketState.channel = wanted
-          persistMarketState()
+          persistMarketState({ channel: wanted })
+          config.channel = wanted
           // The cached listing was computed for the old channel, so the very
           // next check would answer for a setting that no longer applies.
           invalidateUpdates()
@@ -9517,14 +9553,12 @@ export function mountMarketRoutes(
             sendJson(response, 400, { error: 'region must be "global" or "china"' })
             return
           }
-          applyRegion(wanted)
-          config.region = wanted
-          marketState.region = wanted
           // A choice made by hand is no longer the probe's choice, so the
           // one-time explanation stops being offered.
-          marketState.regionAuto = undefined
+          persistMarketState({ region: wanted, regionAuto: undefined })
+          applyRegion(wanted)
+          config.region = wanted
           regionAuto = false
-          persistMarketState()
           // Both caches were filled from the other region's origins. The
           // catalog validator in particular is scoped to the URL that issued
           // it and would be meaningless against the new one.
@@ -9583,12 +9617,12 @@ export function mountMarketRoutes(
           // The row is one of three doors (#1015). Turning it off while both
           // page entries are already hidden would leave the market with no
           // way in at all, so the pair of preferences is answered together.
-          if (!body.enabled && closesEveryDoor({ ...entryDoors(), sidebarEntry: false })) {
+          const fresh = readStateForChange()
+          if (!body.enabled && closesEveryDoor({ ...entryDoors(fresh), sidebarEntry: false })) {
             sendJson(response, 409, { error: 'at least one market entry must stay visible / 至少保留一个市场入口' })
             return
           }
-          marketState.sidebarEntry = body.enabled
-          persistMarketState()
+          persistMarketState({ sidebarEntry: body.enabled }, fresh)
           logEvent('info', 'sidebar', `sidebar entry ${body.enabled ? 'on' : 'off'}`)
           sendJson(response, 200, { ok: true, enabled: body.enabled })
         } catch (error) {
@@ -9652,8 +9686,9 @@ export function mountMarketRoutes(
             sendJson(response, 400, { error: 'settingsSection and pluginsTab must be true or false' })
             return
           }
+          const fresh = readStateForChange()
           const next = {
-            ...entryDoors(),
+            ...entryDoors(fresh),
             ...(hasSection ? { settingsSection: body?.settingsSection as boolean } : {}),
             ...(hasTab ? { pluginsTab: body?.pluginsTab as boolean } : {}),
           }
@@ -9661,22 +9696,11 @@ export function mountMarketRoutes(
             sendJson(response, 409, { error: 'at least one market entry must stay visible / 至少保留一个市场入口' })
             return
           }
-          // Written through the long-lived object like the sidebar choice, so
-          // a later whole-state save cannot put the old answer back (#435).
-          // `true` is the default: the writer omits it, clearing any stored
-          // OFF rather than pinning today's default. The write happens BEFORE
-          // the in-memory copy changes, so a failed write cannot leave a GET
-          // reporting an answer that never reached disk.
-          const nextState = {
-            ...marketState,
-            brokenPlugins: readMarketState(activeProfileDir).brokenPlugins,
+          // Save against the same state that passed the last-door check.
+          persistMarketState({
             ...(hasSection ? { settingsSection: body?.settingsSection as boolean } : {}),
             ...(hasTab ? { pluginsTab: body?.pluginsTab as boolean } : {}),
-          }
-          writeMarketState(activeProfileDir, nextState)
-          marketState.brokenPlugins = nextState.brokenPlugins
-          marketState.settingsSection = nextState.settingsSection
-          marketState.pluginsTab = nextState.pluginsTab
+          }, fresh)
           logEvent('info', 'entries', `settings section ${next.settingsSection ? 'on' : 'off'}, plugins tab ${next.pluginsTab ? 'on' : 'off'}`)
           sendJson(response, 200, { ok: true, settingsSection: next.settingsSection, pluginsTab: next.pluginsTab })
         } catch (error) {
@@ -9718,9 +9742,8 @@ export function mountMarketRoutes(
             })
             return
           }
+          persistMarketState({ githubProxy: wanted ?? undefined })
           setCustomGithubProxy(wanted)
-          marketState.githubProxy = wanted ?? undefined
-          persistMarketState()
           invalidateUpdates()
           logEvent('info', 'region', wanted === null
             ? 'custom GitHub route cleared; automatic routing restored'
@@ -9769,9 +9792,8 @@ export function mountMarketRoutes(
           // Saving applies immediately to the LIVE config, so the next
           // install builds under it without a restart; an empty or cleared
           // map inherits the composition instead of freezing an old save.
-          marketState.buildEnv = next
+          persistMarketState({ buildEnv: next })
           config.buildEnv = next ?? composedBuildEnv
-          persistMarketState()
           logEvent('info', 'build-env', next === undefined
             ? 'build environment cleared (composition inherits)'
             : `build environment saved: ${Object.keys(next).join(', ')}`)
@@ -10252,6 +10274,7 @@ export function mountMarketRoutes(
             return
           }
           await withMutationLock(response, 'install', async () => {
+            ensureMarketState()
             // Only the INDETERMINATE patch case is forceable, below. A patch
             // that definitely names the package stays refused: there the user
             // has a concrete thing to go fix, so an override would only help
@@ -10635,10 +10658,10 @@ export function mountMarketRoutes(
               return
             }
 
+            const fresh = readStateForChange()
             const before = readProfileManifestSnapshot(config.profile, activeProfileDir)
             const dropped = dropFromManifest(config.profile, name, activeProfileDir)
             if (dropped) {
-              const fresh = readMarketState(activeProfileDir)
               const brokenPlugins = {
                 ...fresh.brokenPlugins,
                 [name]: { spec: spec ?? '', reason: 'declaration-removed' as const, at: new Date().toISOString() },
@@ -10783,6 +10806,7 @@ export function mountMarketRoutes(
             return
           }
           await withMutationLock(response, 'install', async () => {
+            ensureMarketState()
             const force = body.force === true
             const url = typeof body.url === 'string' ? body.url : ''
             // A release the user picked from the refusal dialog's own search

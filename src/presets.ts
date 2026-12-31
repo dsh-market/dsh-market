@@ -468,7 +468,7 @@ export function applyPreset(
       const ordered = applyBundleOrder(profileDir, preset.bundleOrder, dshInstallDir)
       if (!ordered.ok) return { ok: false, error: ordered.error }
     }
-    const state = readMarketState(profileDir)
+    const state = readMarketState(profileDir, 'throw')
     state.disabled = new Set(plan.disabled)
     writeMarketState(profileDir, state)
   } catch (error) {
