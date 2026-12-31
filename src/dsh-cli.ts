@@ -683,6 +683,23 @@ export interface PluginCommandRuntime {
   busy?(): boolean
   /** A managed package command can still write after its caller times out. */
   packageWritesSettled?(): boolean
+  /**
+   * Live bundle inventory reported by the host's in-process plugin manager,
+   * when present (#1539). Used to detect installation-provided bundles
+   * (`availability: 'installation'`) whose active version comes from the host
+   * app rather than a stale copy left in the profile's `node_modules`.
+   */
+  listHostBundles?(): Promise<readonly HostManagedBundle[]>
+}
+
+/** One bundle row reported by the host's in-process plugin manager (#1539). */
+export interface HostManagedBundle {
+  readonly name: string
+  readonly version?: string
+  readonly availability?: 'installation' | 'profile' | 'missing'
+  readonly removable?: boolean
+  readonly update?: 'registry' | 'git'
+  readonly updatable?: boolean
 }
 
 /** One running package operation, however it was started. */

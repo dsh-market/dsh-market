@@ -1152,4 +1152,35 @@ writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, version, dsh: { 
       await runtime.dispose()
     }
   })
+
+  it('exposes host pluginManager.listBundles() via listHostBundles and handles failures safely (#1539)', async () => {
+    const service = manager()
+    const rows = [
+      {
+        name: '@deepseek-ai/dsh-experimental-plugin-market-bundle',
+        availability: 'installation' as const,
+        version: '0.4.0-rc.2',
+        installed: true,
+        removable: false,
+      },
+      {
+        name: '@deepseek-ai/dsh-tencent-meeting',
+        availability: 'profile' as const,
+        version: '0.4.0-rc.1',
+        installed: true,
+        removable: true,
+        update: 'registry' as const,
+      },
+    ]
+    const listBundles = vi.fn().mockResolvedValueOnce(rows).mockRejectedValueOnce(new Error('ipc down'))
+    ;(service as Record<string, unknown>).listBundles = listBundles
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      await expect(runtime.listHostBundles?.()).resolves.toEqual(rows)
+      await expect(runtime.listHostBundles?.()).resolves.toEqual([])
+    } finally {
+      await runtime.dispose()
+    }
+    await expect(runtime.listHostBundles?.()).resolves.toEqual([])
+  })
 })

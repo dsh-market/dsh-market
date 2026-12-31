@@ -1544,6 +1544,99 @@ describe('host-provided profile and package-operation seams', () => {
     }
   })
 
+  it('uses host listBundles version for installation-provided bundles and refuses dead-end updates (#1539)', async () => {
+    bed.dispose()
+    const desktopDir = join(home, 'desktop-1539-profile')
+    const bundledPkg = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
+    const normalPkg = '@deepseek-ai/dsh-tencent-meeting'
+    mkdirSync(join(desktopDir, 'node_modules', ...bundledPkg.split('/')), { recursive: true })
+    mkdirSync(join(desktopDir, 'node_modules', ...normalPkg.split('/')), { recursive: true })
+    writeFileSync(join(desktopDir, 'package.json'), JSON.stringify({
+      dependencies: {
+        [bundledPkg]: '0.2.2-rc.3',
+        [normalPkg]: '0.4.0-rc.1',
+      },
+      dsh: { profile: { bundles: [bundledPkg, normalPkg] } },
+    }))
+    writeFileSync(join(desktopDir, 'node_modules', ...bundledPkg.split('/'), 'package.json'), JSON.stringify({
+      name: bundledPkg,
+      version: '0.2.2-rc.3',
+      engines: { dsh: '0.2.2-rc.3' },
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }))
+    writeFileSync(join(desktopDir, 'node_modules', ...normalPkg.split('/'), 'package.json'), JSON.stringify({
+      name: normalPkg,
+      version: '0.4.0-rc.1',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }))
+    fake.npm[bundledPkg] = {
+      latest: '0.4.0-rc.2',
+      versions: {
+        '0.4.0-rc.2': { manifest: { name: bundledPkg, version: '0.4.0-rc.2', dsh: { bundle: {} } } },
+      },
+    }
+    fake.npm[normalPkg] = {
+      latest: '0.4.0-rc.2',
+      versions: {
+        '0.4.0-rc.2': { manifest: { name: normalPkg, version: '0.4.0-rc.2', dsh: { bundle: {} } } },
+      },
+    }
+    const runPlugin = vi.fn(async () => ({ exitCode: 1, timedOut: false, stdout: '', stderr: 'not-removable', cancelled: false }))
+    bed = createTestbed({ profile: 'desktop', profileDirectory: desktopDir, allowRestart: false }, {
+      acceptsMarketPnpmFlags: false,
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+      runPlugin,
+      listHostBundles: async () => [
+        { name: bundledPkg, availability: 'installation', version: '0.4.0-rc.2', removable: false },
+        { name: normalPkg, availability: 'profile', version: '0.4.0-rc.1', removable: true, update: 'registry' },
+      ],
+    })
+
+    const updates = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+    expect(updates.status).toBe(200)
+    const map = updates.json.updates as Record<string, Record<string, unknown>>
+    expect(map[bundledPkg]).toMatchObject({
+      kind: 'generation',
+      version: '0.4.0-rc.2',
+      current: '0.4.0-rc.2',
+      latest: null,
+      updateAvailable: false,
+    })
+    expect(map[normalPkg]).toMatchObject({
+      kind: 'npm',
+      version: '0.4.0-rc.1',
+      latest: '0.4.0-rc.2',
+      updateAvailable: true,
+    })
+
+    const v1Summary = await bed.dispatch('GET', '/dsh-market/api/v1/updates/summary')
+    expect(v1Summary.status).toBe(200)
+    expect(v1Summary.json.updatable).toBe(1)
+    expect((v1Summary.json.packages as Array<{ name: string }>).map(p => p.name)).toEqual([normalPkg])
+
+    const v1Single = await bed.dispatch('GET', `/dsh-market/api/v1/updates?name=${encodeURIComponent(bundledPkg)}`)
+    expect(v1Single.status).toBe(200)
+    expect(v1Single.json.package).toMatchObject({
+      name: bundledPkg,
+      source: 'generation',
+      installedVersion: '0.4.0-rc.2',
+      latestVersion: null,
+      updateAvailable: false,
+    })
+
+    const installed = await bed.dispatch('GET', '/dsh-market/installed')
+    expect(installed.status).toBe(200)
+    expect((installed.json.installedCompatibility as Record<string, unknown>)[bundledPkg]).toBeUndefined()
+
+    const refused = await bed.dispatch('POST', '/dsh-market/update', { name: bundledPkg })
+    expect(refused.status).toBe(400)
+    expect(String(refused.json.error)).toContain('0.4.0-rc.2')
+    expect(String(refused.json.error)).toContain('bundled with the desktop app')
+    expect(runPlugin).not.toHaveBeenCalled()
+  })
+
   it('writes build approvals and git keys only in the host-authoritative Desktop profile', async () => {
     bed.dispose()
     const explicitDir = join(home, 'desktop-owned-profile')

@@ -967,6 +967,32 @@ export function mountMarketRoutes(
     for (const name of SELF_NAMES) if (bundled.has(name)) return true
     return false
   }
+  /**
+   * Bundles supplied directly by the host installation (`availability:
+   * 'installation'` from `pluginManager.listBundles()`, #1539). Even if an
+   * older copy remains in the profile's `package.json` / `node_modules`, the
+   * host runs its own copy and refuses removal (`not-removable`).
+   */
+  const hostProvidedBundles = async (): Promise<ReadonlyMap<string, { version: string | null }>> => {
+    const provided = new Map<string, { version: string | null }>()
+    if (typeof commandRuntime?.listHostBundles !== 'function') return provided
+    try {
+      const rows = await commandRuntime.listHostBundles()
+      for (const row of rows) {
+        if (row.availability !== 'installation') continue
+        if (row.update !== undefined || row.updatable === true) continue
+        const name = typeof row.name === 'string' ? row.name.trim() : ''
+        if (name === '') continue
+        const version = typeof row.version === 'string' && row.version.trim() !== ''
+          ? row.version.trim()
+          : SELF_NAMES.has(name) ? marketVersion() : null
+        provided.set(name, { version })
+      }
+    } catch {
+      // Best-effort host inventory read; fall back to profile state on failure.
+    }
+    return provided
+  }
   // The card-saved build environment (issue #336) outranks the composition,
   // the same way a hand-picked channel does. `composedBuildEnv` is kept so
   // clearing the card can inherit the composition again without a restart;
@@ -3937,9 +3963,11 @@ export function mountMarketRoutes(
       const { channelFor, onlineSourceFor, catalogNpmByRepo, releaseSources, sourceMigrationFor, lookupFailed } = await updateCheckInputs()
       const runtime = dshHostInfo()
       const selfBundled = selfBundledByHost()
+      const hostProvided = await hostProvidedBundles()
       const checked = await checkUpdates(config.profile, force, activeProfileDir, channelFor, onlineSourceFor, catalogNpmByRepo, {
         holdYoungReleases: config.desktopHost === true, releaseSources,
         ...(selfBundled ? { hostBundledSelf: { runningVersion: marketVersion() } } : {}),
+        ...(hostProvided.size > 0 ? { hostProvidedBundles: hostProvided } : {}),
         ...(runtime?.version == null ? {} : { hostCompatibility: {
           version: runtime.version,
           packages: corePackageNames(runtime.directory ?? null),
@@ -5550,12 +5578,17 @@ export function mountMarketRoutes(
         // manifests read above already carry the declarations, so this is pure
         // arithmetic on data in hand: no registry round trip, no second scan.
         const installedCompatibility: Record<string, HostCompatibility & { version?: string }> = {}
+        const hostProvided = await hostProvidedBundles()
         {
           const runtime = dshHostInfo()
           const hostVersion = runtime?.version ?? null
           const hostPackages = corePackageNames(runtime?.directory ?? null)
           for (const [packageName, manifest] of installedManifests) {
             if (manifest === null) continue
+            // A stale profile copy of an installation-provided bundle is not
+            // what the host runs (#1539), so its old manifest requirements
+            // must not flag the running app-bundled version as incompatible.
+            if (hostProvided.has(packageName)) continue
             const version = (manifest as { version?: unknown }).version
             installedCompatibility[packageName] = {
               ...deriveHostCompatibility(manifestFacts(manifest), hostVersion, hostPackages),
@@ -7714,6 +7747,16 @@ export function mountMarketRoutes(
               logEvent('info', 'update-rejected', `${name}: bundled in host installation (dsh.optionalBundles)`)
               sendJson(response, 400, {
                 error: '当前插件市场由桌面端安装包内置，升级桌面端时会一起更新；即使装进 profile 也会在下次启动时被移除，所以没有改动。 / This market is bundled with the desktop app and updates with it; a copy installed into the profile would be removed on next launch, so nothing was changed.',
+              })
+              return
+            }
+            const hostProvided = (await hostProvidedBundles()).get(name)
+            if (hostProvided !== undefined) {
+              const versionZh = hostProvided.version === null ? '' : `（当前 ${hostProvided.version}）`
+              const versionEn = hostProvided.version === null ? '' : ` (${hostProvided.version})`
+              logEvent('info', 'update-rejected', `${name}: provided by host installation (availability=installation${hostProvided.version === null ? '' : `, version=${hostProvided.version}`})`)
+              sendJson(response, 400, {
+                error: `这个插件由桌面端安装包内置${versionZh}，升级桌面端时会一起更新，市场不能单独更新或移除它；插件没有改动。 / This plugin is bundled with the desktop app${versionEn} and updates with it, so the market cannot update or remove it separately; nothing was changed.`,
               })
               return
             }

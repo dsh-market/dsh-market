@@ -136,12 +136,16 @@ export interface ManagedUpdateResult {
   restore?: ManagedResult & { stage?: string }
 }
 
-/** The part of one `listBundles` row the in-place update decision reads. */
+/** The part of one `listBundles` row the in-place update and host-bundle checks read. */
 export interface ManagedBundleRow {
   name: string
   installed?: boolean
+  /** Where the host actually reads this bundle from (`installation` = shipped inside the app, #1539). */
+  availability?: 'installation' | 'profile' | 'missing'
   version?: string
   source?: string
+  optional?: boolean
+  removable?: boolean
   /** How `updateBundle` can replace it; absent when it cannot. */
   update?: 'registry' | 'git'
   /**
@@ -1595,6 +1599,17 @@ export function createOfficialDesktopRuntime(
     repairPendingUpdates,
     busy,
     packageWritesSettled: () => pendingManagerWrites().size === 0,
+    listHostBundles: async () => {
+      if (disposed) return []
+      const manager = managerLookup()
+      if (manager === undefined || typeof manager.listBundles !== 'function') return []
+      try {
+        const rows = await manager.listBundles()
+        return Array.isArray(rows) ? rows : []
+      } catch {
+        return []
+      }
+    },
     probePnpm: async () => managerLookup() !== undefined,
     provisionPnpm: async () => ({ ok: managerLookup() !== undefined, hint: 'Use the official desktop plugin manager' }),
     cancelActive: () => {

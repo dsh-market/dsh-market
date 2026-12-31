@@ -743,6 +743,42 @@ describe('checkUpdates — github pins', () => {
     )
     expect(result.themer).toMatchObject({ kind: 'generation', current: '1.13.1', latest: '1.14.0-beta.1', updateAvailable: false })
   })
+
+  it('prefers host-provided installation bundle version over a stale profile copy and suppresses updates (#1539)', async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'dshm-host-bundle-')), 'profiles', 'desktop')
+    const bundle = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
+    mkdirSync(join(dir, 'node_modules', ...bundle.split('/')), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      dependencies: { [bundle]: '0.2.2-rc.3' },
+      dsh: { profile: { bundles: [bundle] } },
+    }))
+    writeFileSync(join(dir, 'node_modules', ...bundle.split('/'), 'package.json'), JSON.stringify({
+      name: bundle,
+      version: '0.2.2-rc.3',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }))
+
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ version: '0.4.0-rc.2' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const result = await checkUpdates('desktop', false, dir, new Map(), new Map(), new Map(), {
+      hostProvidedBundles: new Map([[bundle, { version: '0.4.0-rc.2' }]]),
+    })
+    expect(result[bundle]).toEqual({
+      kind: 'generation',
+      version: '0.4.0-rc.2',
+      current: '0.4.0-rc.2',
+      latest: null,
+      updateAvailable: false,
+    })
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    // Changing the host-reported version invalidates the cache without needing force=true.
+    const next = await checkUpdates('desktop', false, dir, new Map(), new Map(), new Map(), {
+      hostProvidedBundles: new Map([[bundle, { version: '0.4.0' }]]),
+    })
+    expect(next[bundle]).toMatchObject({ kind: 'generation', version: '0.4.0', current: '0.4.0', updateAvailable: false })
+  })
 })
 
 describe('checkUpdates — private git hosts (#525)', () => {
