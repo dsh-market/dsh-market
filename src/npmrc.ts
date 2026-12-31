@@ -74,11 +74,16 @@ function unquote(value: string): string {
   return text
 }
 
+/** `${NAME}`, `${NAME?}`, `${NAME-text}` and `${NAME:-text}`. */
+const ENV_REFERENCE_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(\?)|(:?-)([^${}]*))?\}/gu
+
 /**
  * Parse one `.npmrc`. Lines are `key=value`; `;` and `#` start a comment line.
  * `${NAME}` is expanded from `env` in keys and values, as npm does; a line that needs a variable
  * that is not set is dropped (and the name reported) rather than becoming an
- * empty, wrong credential.
+ * empty, wrong credential. pnpm's other forms do not need the variable:
+ * `${NAME-text}` falls back to `text` when it is unset, `${NAME:-text}` when it
+ * is unset or empty, and `${NAME?}` to nothing.
  */
 export function parseNpmrc(text: string, env: NodeJS.ProcessEnv = process.env): NpmrcConfig {
   const scopes = new Map<string, string>()
@@ -91,14 +96,15 @@ export function parseNpmrc(text: string, env: NodeJS.ProcessEnv = process.env): 
     const at = trimmed.indexOf('=')
     if (at <= 0) continue
     let dropped = false
-    const expand = (text: string): string => text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu, (_match, name: string) => {
+    const expand = (text: string): string => text.replace(ENV_REFERENCE_RE, (_match, name: string, optional?: string, dash?: string, fallback?: string) => {
       const found = env[name]
-      if (found === undefined || found === '') {
+      if (found !== undefined && found !== '') return found
+      if (fallback !== undefined && (found === undefined || dash === ':-')) return fallback
+      if (optional === undefined && dash === undefined) {
         dropped = true
         if (!missingEnv.includes(name)) missingEnv.push(name)
-        return ''
       }
-      return found
+      return ''
     })
     // npm expands variables in the key as well (`//${HOST}/:_authToken=…`).
     const key = expand(trimmed.slice(0, at).trim())
@@ -135,6 +141,8 @@ export function parseNpmrc(text: string, env: NodeJS.ProcessEnv = process.env): 
     const field = key.slice(colon + 1)
     if (!['_authToken', '_auth', 'username', '_password'].includes(field)) continue
     const base = key.slice(0, colon)
+    // An optional variable can leave the host empty, and `//` is a prefix of every registry.
+    if (!/^\/\/[^/]/u.test(base)) continue
     const entry = slot(base.endsWith('/') ? base : `${base}/`)
     if (field === '_authToken') entry.token = value
     else if (field === '_auth') entry.basic = value
@@ -145,7 +153,7 @@ export function parseNpmrc(text: string, env: NodeJS.ProcessEnv = process.env): 
   for (const [registry, entry] of authByRegistry) {
     if (entry.token !== undefined && entry.token !== '') credentials.set(registry, { header: `Bearer ${entry.token}` })
     else if (entry.basic !== undefined && entry.basic !== '') credentials.set(registry, { header: `Basic ${entry.basic}` })
-    else if (entry.user !== undefined && entry.password !== undefined) {
+    else if (entry.user !== undefined && entry.user !== '' && entry.password !== undefined && entry.password !== '') {
       // npm stores `_password` base64-encoded; Basic wants user:password.
       const password = Buffer.from(entry.password, 'base64').toString('utf8')
       credentials.set(registry, { header: `Basic ${Buffer.from(`${entry.user}:${password}`).toString('base64')}` })
