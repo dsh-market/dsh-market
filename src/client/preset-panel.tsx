@@ -63,6 +63,7 @@ const errorText = (status: number, body: JsonBody | null, fallback: string): str
 export function PresetPanel(props: PresetPanelProps) {
   const { t, open, bundleOrder, onRefresh } = props
   const [presets, setPresets] = useState<Preset[] | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -85,12 +86,12 @@ export function PresetPanel(props: PresetPanelProps) {
             disabled: Array.isArray(preset.disabled) ? preset.disabled.map(String) : [],
           }
         }))
-        setError(null)
+        setListError(null)
         // Mark loaded only on success so a transient failure retries on the
         // next expand (review M3).
         loaded.current = true
       })
-      .catch(() => setError(t('presetListFail') + 'network'))
+      .catch(() => setListError(t('presetListFail') + 'network'))
   }, [t])
 
   useEffect(() => {
@@ -109,17 +110,20 @@ export function PresetPanel(props: PresetPanelProps) {
     setBusy('save')
     setMsg(null)
     setError(null)
-    // Save the CURRENT disable list too — applying a preset restores it, so
-    // saving an empty list would silently re-enable every disabled plugin.
+    // An empty list is valid. A failed read must not turn into one, since
+    // applying the preset restores the disabled plugins too.
     fetch(api('/dsh-market/installed'), { cache: 'no-store' })
-      .then(res => res.json())
-      .then((installed: { disabled?: unknown }) => postJson(api('/dsh-market/presets'), {
-        action: 'save',
-        name: presetName,
-        bundleOrder,
-        disabled: Array.isArray(installed.disabled) ? installed.disabled.map(String) : [],
-      }))
-      .then(({ status, body }) => {
+      .then(res => res.ok ? res.json() : null)
+      .catch(() => null)
+      .then(async (installed: { disabled?: unknown } | null) => {
+        const disabled = installed?.disabled
+        if (!Array.isArray(disabled) || !disabled.every(name => typeof name === 'string' && name.trim() !== '')) {
+          setError(t('presetDisabledFail'))
+          return
+        }
+        const { status, body } = await postJson(api('/dsh-market/presets'), {
+          action: 'save', name: presetName, bundleOrder, disabled,
+        })
         if (status >= 200 && status < 300 && body?.ok === true) {
           setName('')
           setMsg(t('presetSaved'))
@@ -202,6 +206,8 @@ export function PresetPanel(props: PresetPanelProps) {
       .finally(() => setBusy(null))
   }, [busy, previewed, t])
 
+  // A late list response must not clear or replace a failed action's message.
+  const visibleError = error ?? listError
   return (
     <div className={css.orderPanel}>
       <p className={css.panelNote}>{t('presetHint')}</p>
@@ -219,7 +225,7 @@ export function PresetPanel(props: PresetPanelProps) {
         </Button>
       </div>
 
-      {error !== null && <div className={css.err}>{error}</div>}
+      {visibleError !== null && <div className={css.err}>{visibleError}</div>}
 
       {presets === null || presets.length === 0
         ? <div className={css.diagEmpty}>{t('presetEmpty')}</div>

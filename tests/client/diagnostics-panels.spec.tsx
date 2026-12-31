@@ -84,6 +84,7 @@ function stubApi(overrides: ApiOverrides = {}) {
     const url = String(input)
     const method = init?.method ?? 'GET'
     if (url === '/dsh-market/check') return Promise.resolve(json(overrides.check ?? CHECK_REPORT))
+    if (url === '/dsh-market/installed') return Promise.resolve(json({ disabled: [] }))
     if (url === '/dsh-market/bundle-order') {
       const resp = overrides.bundleOrder
       if (resp !== undefined) {
@@ -549,6 +550,50 @@ describe('Diagnostics panels (jsdom, #98 phase 2/3)', () => {
       disabled: [],
     })
     await waitFor(() => expect(within(section).getByText(t('presetSaved'))).toBeTruthy())
+  })
+
+  it.each([
+    { reason: 'HTTP error', read: async () => new Response('{"disabled":[]}', { status: 503 }) },
+    { reason: 'missing list', read: async () => json({}) },
+    { reason: 'non-array', read: async () => json({ disabled: 'alpha' }) },
+    { reason: 'non-string name', read: async () => json({ disabled: ['alpha', null] }) },
+    { reason: 'empty name', read: async () => json({ disabled: [''] }) },
+    { reason: 'blank name', read: async () => json({ disabled: ['  '] }) },
+    { reason: 'invalid JSON', read: async () => new Response('{') },
+    { reason: 'network failure', read: async () => { throw new TypeError('offline') } },
+  ])('keeps the draft when reading disabled plugins fails ($reason) and saves it on retry', async ({ read }) => {
+    const { mock, gets, posts } = await renderLoaded()
+    fireEvent.click(screen.getByText(t('orderSection')))
+    fireEvent.click(screen.getAllByRole('button', { name: t('orderDown') })[0]!)
+
+    // The initial list can arrive after the failed save. It must not clear the error.
+    let finishList!: (res: Response) => void
+    mock.mockReturnValueOnce(new Promise<Response>(resolve => { finishList = resolve }))
+    fireEvent.click(screen.getByText(t('presetSection')))
+    const panel = within(sectionOf(t('presetSection')))
+    const input = panel.getByPlaceholderText(t('presetName')) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'work' } })
+    mock.mockImplementationOnce(read)
+    fireEvent.click(panel.getByRole('button', { name: t('presetSave') }))
+
+    await panel.findByRole('button', { name: t('presetSave') })
+    expect(posts('/dsh-market/presets')).toHaveLength(0)
+    expect(input.value).toBe('work')
+    finishList(json({ presets: [{ name: 'home', bundleOrder: [], disabled: [] }] }))
+    await panel.findByText('home')
+    expect(panel.getByText(t('presetDisabledFail'))).toBeTruthy()
+    expect(panel.queryByText(t('presetSaved'))).toBeNull()
+
+    const disabled = ['@org/skin', 'notes']
+    mock.mockResolvedValueOnce(json({ disabled }))
+    fireEvent.click(panel.getByRole('button', { name: t('presetSave') }))
+    await panel.findByText(t('presetSaved'))
+    expect(gets('/dsh-market/installed')).toHaveLength(2)
+    expect(posts('/dsh-market/presets')).toHaveLength(1)
+    expect(JSON.parse(String(posts('/dsh-market/presets')[0]?.[1]?.body))).toEqual({
+      action: 'save', name: 'work', bundleOrder: ['beta', 'alpha'], disabled,
+    })
+    expect(panel.queryByText(t('presetDisabledFail'))).toBeNull()
   })
 })
 
