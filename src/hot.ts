@@ -1541,11 +1541,13 @@ export async function hotUnmount(packageName: string): Promise<boolean> {
  */
 export async function hotMount(
   ctx: HotContext, profileDir: string, packageName: string, keepOff?: ReadonlySet<string>,
+  disposed?: () => boolean,
 ): Promise<HotMountResult> {
   try {
     const previousFailure = hotMountFailure(packageName, profileDir)
     if (previousFailure !== null) return mountResult(previousFailure)
     const HotTree = await loadHotTreeClass()
+    if (disposed?.()) return { ok: false, reason: null }
     if (HotTree === null) {
       return {
         ok: false,
@@ -1628,6 +1630,7 @@ export async function hotMount(
       // tree down so the mount below installs a real one, instead of leaving
       // `hot=true` on a package nothing in the composition serves (#1317).
       await hotUnmount(packageName)
+      if (disposed?.()) return { ok: false, reason: null }
     }
     if (clientOnly) shimNames.add(packageName)
     const dir = join(profileDir, HOT_DIR)
@@ -1656,6 +1659,9 @@ export async function hotMount(
     }
     try {
       await raceActivationTimeout(handle.await())
+      // A replacement market can already own this name. Clean up only
+      // this attempt's handle and file, before it reaches the shared maps.
+      if (disposed?.()) throw new Error('market disposed during shim activation')
     } catch (error) {
       mountLog.stop()
       // A failed or wedged mount must leave NOTHING behind: the disposed
@@ -1695,6 +1701,7 @@ export async function hotMount(
     }
     return mountResult(failure)
   } catch (error) {
+    if (disposed?.()) return { ok: false, reason: null }
     const message = error instanceof Error ? error.message : String(error)
     ctx.logger?.warn(`[dsh-market] hot mount of ${packageName} failed, restart required: ${message}`)
     logEvent('warn', 'hot-mount', `${packageName}: fell back to restart — ${message}`)
@@ -1714,6 +1721,8 @@ export async function mountClientOnlyDeps(
   profileDir: string,
   /** The host's install directory; `undefined` finds it, `null` means "do not look". */
   hostDirectory?: string | null,
+  /** Use the route's known disable list rather than risking a second, failed read. */
+  boot?: { disabled: ReadonlySet<string>; disposed: () => boolean },
 ): Promise<string[]> {
   let deps: string[]
   let bundles: string[]
@@ -1728,11 +1737,12 @@ export async function mountClientOnlyDeps(
   } catch {
     return []
   }
-  const disabled = readDisabled(profileDir)
+  const disabled = boot?.disabled ?? readDisabled(profileDir)
   const userManaged = readUserPatchControls(profileDir)
   const hostProvided = bundleLayerTargets(profileDir, bundles, hostDirectory)
   const mounted: string[] = []
   for (const name of deps) {
+    if (boot?.disposed()) break
     if (hotHandles.has(name) || disabled.has(name)) continue
     // Packages the USER's patch layer already manages (insert or disable
     // rows in cordis.patch.yml, e.g. via dsh-web-plugin-manager) are theirs
@@ -1751,7 +1761,7 @@ export async function mountClientOnlyDeps(
     }
     const dsh = readPkgDsh(profileDir, name)
     if (dsh === null || dsh.client === undefined || dsh.bundle !== undefined) continue
-    if ((await hotMount(ctx, profileDir, name)).ok) mounted.push(name)
+    if ((await hotMount(ctx, profileDir, name, undefined, boot?.disposed)).ok) mounted.push(name)
   }
   return mounted
 }

@@ -131,6 +131,7 @@ export function createThemeManager(
   profile: string,
   disabledThemes: Set<string>,
   explicitDir?: string,
+  onStopped?: (name: string) => void,
 ): ThemeManager {
   const activeProfileDir = profileDir(profile, explicitDir)
   /** Installed package names classified as themes by the registry's theme category. */
@@ -383,6 +384,9 @@ export function createThemeManager(
         disabledThemes.add(other)
       }
     }
+    // Only these themes were actually stopped. A catalog match alone
+    // must not cancel a pending boot disable if the update failed.
+    for (const previous of stopped) onStopped?.(previous.name)
     disabledThemes.delete(name)
     writeDisabled(activeProfileDir, disabledThemes)
     let reason: string | null

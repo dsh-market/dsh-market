@@ -64,7 +64,7 @@ const HOST = '127.0.0.1:3080'
  * Mount the market routes against a stub host. The returned `routes` map is
  * keyed by path so tests can invoke each handler directly.
  */
-function mount(commandRuntime?: PluginCommandRuntime, config: Partial<MarketConfig> = {}): { host: MarketHost; routes: Map<string, RouteHandler> } {
+function mount(commandRuntime?: PluginCommandRuntime, config: Partial<MarketConfig> = {}): { host: MarketHost; routes: Map<string, RouteHandler>; dispose: () => Promise<void> } {
   const routes = new Map<string, RouteHandler>()
   const host: MarketHost = {
     webServer: {
@@ -82,8 +82,8 @@ function mount(commandRuntime?: PluginCommandRuntime, config: Partial<MarketConf
   // whatever machine runs the suite. Two tests here put a DIRECTORY at that
   // path on purpose (an unreadable state file), and the probe's write landed
   // in the middle of them — an EEXIST nobody could reproduce locally (#1144).
-  mountMarketRoutes(host, { profile: 'web', region: 'global', ...config }, commandRuntime)
-  return { host, routes }
+  const dispose = mountMarketRoutes(host, { profile: 'web', region: 'global', ...config }, commandRuntime)
+  return { host, routes, dispose }
 }
 
 /** Capture the status/headers/body of one handler invocation. */
@@ -1673,6 +1673,100 @@ describe('unreadable market state', () => {
   })
   const failRead = (code = 'EBUSY') => Object.assign(stateReadFailure, { file: file(), code })
   const setChannel = () => hit(routes, '/dsh-market/channel', post('/dsh-market/channel', { channel: 'beta' }))
+
+  function liveEntry(name: string) {
+    writeBundle(name)
+    const entry = {
+      options: { id: `${name}-entry`, name, disabled: null as boolean | null },
+      fiber: {} as unknown,
+      update: vi.fn(async ({ disabled }: { disabled: boolean | null }) => {
+        entry.options.disabled = disabled
+        entry.fiber = disabled ? undefined : {}
+      }),
+    }
+    return entry
+  }
+
+  function mountDuringLock(...others: ReturnType<typeof liveEntry>[]) {
+    const entry = liveEntry('beta')
+    failRead()
+    const bed = mount()
+    routes = bed.routes
+    bed.host.loader.entries = () => [entry, ...others]
+    return { entry, dispose: bed.dispose }
+  }
+
+  it('replays a missed boot disable once when Installed can read the list again', async () => {
+    const { entry, dispose } = mountDuringLock()
+    const path = '/dsh-market/installed'
+    const list = () => hit(routes, path, { method: 'GET', url: path })
+    try {
+      await tick()
+      failRead()
+      expect((await list()).status).toBe(500)
+      expect(entry.update).not.toHaveBeenCalled()
+      const [first, second] = await Promise.all([list(), list()])
+      expect(jsonBody(first).disabled).toEqual(['beta'])
+      expect(jsonBody(second).disabled).toEqual(['beta'])
+      await tick()
+      expect(entry.update).toHaveBeenCalledTimes(1)
+      expect(entry.fiber).toBeUndefined()
+    } finally { await dispose() }
+  })
+
+  it('follows an official enable in the first listing after a missed boot read', async () => {
+    const { entry, dispose } = mountDuringLock()
+    try {
+      await tick()
+      writeFileSync(join(dir, 'cordis.patch.yml'), '- id: beta-entry\n  disabled: false\n')
+      const path = '/dsh-market/installed'
+      const listing = await hit(routes, path, { method: 'GET', url: path })
+      expect(jsonBody(listing).disabled).toEqual([])
+      await tick()
+      expect(readMarketState(dir).disabled.has('beta')).toBe(false)
+      expect(entry.update).not.toHaveBeenCalled()
+      expect(entry.fiber).toBeDefined()
+    } finally { await dispose() }
+  })
+
+  it.each([true, false])('keeps the explicit toggle that recovered the state file (enable: %s)', async enabled => {
+    const { entry, dispose } = mountDuringLock()
+    const registry = vi.spyOn(registryApi, 'loadRegistry').mockRejectedValue(new Error('offline'))
+    try {
+      await tick()
+      const path = '/dsh-market/toggle'
+      expect((await hit(routes, path, post(path, { name: 'beta', enabled }))).status).toBe(200)
+      await tick()
+      expect(entry.update.mock.calls.map(([options]) => options.disabled)).toEqual([enabled ? null : true])
+      expect(entry.fiber !== undefined).toBe(enabled)
+      expect(readMarketState(dir).disabled.has('beta')).toBe(!enabled)
+    } finally { registry.mockRestore(); await dispose() }
+  })
+
+  it.each(['use-skin', 'toggle'])('keeps other boot disables when /%s activates a theme first', async route => {
+    writeProfile(['alpha', 'beta', 'gamma'])
+    writeFileSync(file(), JSON.stringify({ ...saved, disabled: ['alpha', 'beta', 'gamma'] }))
+    const theme = liveEntry('alpha')
+    const other = liveEntry('gamma')
+    const { entry, dispose } = mountDuringLock(theme, other)
+    const registry = vi.spyOn(registryApi, 'loadRegistry').mockResolvedValue({
+      updated: 'u', count: 2, categories: {}, plugins: ['alpha', 'gamma'].map(name => ({
+        name, owner: 'a', url: `https://github.com/a/${name}`, category: 'theme',
+        description: {}, install: '', added: '2026-10-26',
+      })),
+    })
+    try {
+      await tick()
+      const path = `/dsh-market/${route}`
+      const body = route === 'toggle' ? { name: 'alpha', enabled: true } : { name: 'alpha' }
+      expect((await hit(routes, path, post(path, body))).status).toBe(200)
+      await tick()
+      expect([...readMarketState(dir).disabled]).toEqual(['beta', 'gamma'])
+      expect(entry.fiber).toBeUndefined()
+      expect(other.update).toHaveBeenCalledTimes(1)
+      expect(theme.update.mock.calls.map(([options]) => options.disabled)).toEqual([null])
+    } finally { registry.mockRestore(); await dispose() }
+  })
 
   it('does not publish or persist an empty Installed list after a failed refresh', async () => {
     routes = mount().routes
