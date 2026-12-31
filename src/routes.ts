@@ -3922,9 +3922,16 @@ export function mountMarketRoutes(
       const { channelFor, onlineSourceFor, catalogNpmByRepo, releaseSources, sourceMigrationFor, lookupFailed } = await updateCheckInputs()
       const runtime = dshHostInfo()
       const selfBundled = selfBundledByHost()
+      // Bundles the host supplies from its own installation (#1539): the host
+      // loads its copy, so the profile's version is a stale shadow and any
+      // update offered for it would fail as not-removable.
+      const hostInstallation = commands.hostInstallationBundles === undefined
+        ? undefined
+        : await commands.hostInstallationBundles()
       const checked = await checkUpdates(config.profile, force, activeProfileDir, channelFor, onlineSourceFor, catalogNpmByRepo, {
         holdYoungReleases: config.desktopHost === true, releaseSources,
         ...(selfBundled ? { hostBundledSelf: { runningVersion: marketVersion() } } : {}),
+        ...(hostInstallation === undefined || hostInstallation.size === 0 ? {} : { hostInstallationBundles: hostInstallation }),
         ...(runtime?.version == null ? {} : { hostCompatibility: {
           version: runtime.version,
           packages: corePackageNames(runtime.directory ?? null),
@@ -7699,6 +7706,17 @@ export function mountMarketRoutes(
               logEvent('info', 'update-rejected', `${name}: bundled in host installation (dsh.optionalBundles)`)
               sendJson(response, 400, {
                 error: '当前插件市场由桌面端安装包内置，升级桌面端时会一起更新；即使装进 profile 也会在下次启动时被移除，所以没有改动。 / This market is bundled with the desktop app and updates with it; a copy installed into the profile would be removed on next launch, so nothing was changed.',
+              })
+              return
+            }
+            if (commands.hostInstallationBundles !== undefined
+              && (await commands.hostInstallationBundles()).has(name)) {
+              // The host says its own installation supplies this bundle
+              // (`availability: installation`); replacing it fails as
+              // not-removable (#1539), so refuse before touching anything.
+              logEvent('info', 'update-rejected', `${name}: supplied by the host installation`)
+              sendJson(response, 400, {
+                error: `这个插件由桌面端随附提供，会随桌面端一起更新，市场不能替换它（${name}）；这里没有做任何改动。 / This plugin is supplied by the desktop app and updates with it; the market cannot replace it (${name}), so nothing was changed.`,
               })
               return
             }

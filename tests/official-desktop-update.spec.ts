@@ -1088,3 +1088,41 @@ describe('HMR unload during an in-place update does not taint an applied result 
     }
   })
 })
+
+describe('bundles the host supplies from its own installation (#1539)', () => {
+  it('reports only rows whose availability is installation, with the version the host gives', async () => {
+    const service = host({
+      rows: [
+        row({ name: 'shipped', availability: 'installation', version: '0.4.0-rc.2', removable: false }),
+        row({ name: 'community', availability: 'profile', version: '1.0.0' }),
+        row({ name: 'unversioned', availability: 'installation', version: undefined }),
+      ],
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      const supplied = await runtime.hostInstallationBundles()
+      expect([...supplied]).toEqual([['shipped', '0.4.0-rc.2'], ['unversioned', null]])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('answers empty when the host cannot list, has no manager, or the runtime is disposed', async () => {
+    const service = host()
+    service.listBundles.mockRejectedValueOnce(new Error('profile unreadable'))
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      expect((await runtime.hostInstallationBundles()).size).toBe(0)
+    } finally {
+      await runtime.dispose()
+    }
+    expect((await runtime.hostInstallationBundles()).size).toBe(0)
+
+    const withoutManager = createOfficialDesktopRuntime(() => undefined, 'desktop', profile())
+    try {
+      expect((await withoutManager.hostInstallationBundles()).size).toBe(0)
+    } finally {
+      await withoutManager.dispose()
+    }
+  })
+})

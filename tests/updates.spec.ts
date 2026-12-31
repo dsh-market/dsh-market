@@ -1926,3 +1926,57 @@ describe('host-compatible historical update selection (#1307)', () => {
     expect(compatibleUpdateInHistory(history, name, '1.3.0', '1.5.0', '3.0.0', host, true)).toBeNull()
   })
 })
+
+describe('checkUpdates — bundles the host supplies from its installation (#1539)', () => {
+  const name = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
+  function hostProfile(): string {
+    const dir = join(mkdtempSync(join(tmpdir(), 'dshm-upd-host-')), 'profiles', 'desktop')
+    mkdirSync(join(dir, 'node_modules', name), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [name]: '0.2.2-rc.3' } }))
+    writeFileSync(join(dir, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '0.2.2-rc.3', dsh: { bundle: {} } }))
+    writeFileSync(join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
+    return dir
+  }
+  function registryAnswers(): void {
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+      const href = String(url)
+      const body = href.endsWith('/latest')
+        ? { version: '0.4.0-rc.2' }
+        : { 'dist-tags': { latest: '0.4.0-rc.2' }, versions: { '0.2.2-rc.3': {}, '0.4.0-rc.2': {} },
+            time: { '0.2.2-rc.3': '2026-01-01T00:00:00.000Z', '0.4.0-rc.2': '2026-01-01T00:00:00.000Z' } }
+      return new Response(JSON.stringify(body), { status: 200 })
+    }))
+  }
+
+  it('treats a profile shadow of an installation-supplied bundle as up to date, reporting the host version', async () => {
+    registryAnswers()
+    const dir = hostProfile()
+    // Without the host's answer the stale profile copy looks like an upgrade.
+    const withoutHost = await checkUpdates('desktop', true, dir)
+    expect(withoutHost[name]).toMatchObject({ version: '0.2.2-rc.3', latest: '0.4.0-rc.2', updateAvailable: true })
+
+    const result = await checkUpdates('desktop', true, dir, new Map(), new Map(), new Map(), {
+      hostInstallationBundles: new Map([[name, '0.4.0-rc.2']]),
+    })
+    expect(result[name]).toMatchObject({
+      kind: 'generation',
+      version: '0.4.0-rc.2',
+      current: '0.4.0-rc.2',
+      latest: null,
+      updateAvailable: false,
+    })
+  })
+
+  it('still suppresses the offer when the host names no version', async () => {
+    registryAnswers()
+    const dir = hostProfile()
+    const result = await checkUpdates('desktop', true, dir, new Map(), new Map(), new Map(), {
+      hostInstallationBundles: new Map([[name, null]]),
+    })
+    expect(result[name]).toMatchObject({
+      kind: 'generation',
+      version: '0.2.2-rc.3',
+      updateAvailable: false,
+    })
+  })
+})

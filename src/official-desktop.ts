@@ -142,6 +142,13 @@ export interface ManagedBundleRow {
   installed?: boolean
   version?: string
   source?: string
+  /**
+   * Where the host reads the bundle from: `installation` means the host's own
+   * installation supplies it, not the profile (#1539). Older managers omit it.
+   */
+  availability?: string
+  /** Whether the host manager will remove it; `false` for installation-supplied bundles. */
+  removable?: boolean
   /** How `updateBundle` can replace it; absent when it cannot. */
   update?: 'registry' | 'git'
   /**
@@ -1290,6 +1297,12 @@ export interface OfficialDesktopRuntime extends DesktopPluginRuntime {
    * client's queue waits instead of retrying into a refusal every 2s (#1140).
    */
   busy(): boolean
+  /**
+   * Bundles the host lists as supplied by its own installation (`availability:
+   * 'installation'`), keyed by name with the version the host reports (#1539).
+   * Empty when the manager cannot be read — the caller then behaves as before.
+   */
+  hostInstallationBundles(): Promise<ReadonlyMap<string, string | null>>
 }
 
 /** Resolve the profile directory without making an invalid name a construction failure. */
@@ -1594,6 +1607,25 @@ export function createOfficialDesktopRuntime(
     runPlugin,
     repairPendingUpdates,
     busy,
+    hostInstallationBundles: async () => {
+      const manager = managerLookup()
+      if (disposed || manager === undefined || typeof manager.listBundles !== 'function') return new Map<string, string | null>()
+      let rows: ManagedBundleRow[]
+      try {
+        rows = await manager.listBundles()
+      } catch {
+        // The update check treats an unreadable list as "the host did not say":
+        // every bundle keeps the profile-version behaviour it had before #1539.
+        return new Map<string, string | null>()
+      }
+      if (!Array.isArray(rows)) return new Map<string, string | null>()
+      const supplied = new Map<string, string | null>()
+      for (const row of rows) {
+        if (typeof row?.name !== 'string' || row.name === '' || row.availability !== 'installation') continue
+        supplied.set(row.name, typeof row.version === 'string' && row.version !== '' ? row.version : null)
+      }
+      return supplied
+    },
     packageWritesSettled: () => pendingManagerWrites().size === 0,
     probePnpm: async () => managerLookup() !== undefined,
     provisionPnpm: async () => ({ ok: managerLookup() !== undefined, hint: 'Use the official desktop plugin manager' }),

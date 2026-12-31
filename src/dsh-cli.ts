@@ -681,6 +681,16 @@ export interface PluginCommandRuntime {
    * "nothing else is running".
    */
   busy?(): boolean
+  /**
+   * Bundles the running host supplies from its own installation, keyed by
+   * package name and mapped to the version the host reports (`listBundles`
+   * rows whose `availability` is `installation`; `null` when the host did not
+   * name a version). The host loads those copies, so a profile dependency of
+   * the same name is a stale shadow: the market must not offer an update for
+   * it, because the host refuses to remove or replace its own bundle (#1539).
+   * Absent means "this host does not say".
+   */
+  hostInstallationBundles?(): Promise<ReadonlyMap<string, string | null>>
   /** A managed package command can still write after its caller times out. */
   packageWritesSettled?(): boolean
 }

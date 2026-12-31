@@ -1024,7 +1024,19 @@ export async function checkUpdates(
    * with `--config.minimum-release-age=0` and CAN install a young release.
    * Hiding those on the CLI would suppress updates that work.
    */
-  options: { holdYoungReleases?: boolean; releaseSources?: ReadonlyMap<string, CatalogReleaseSource>; hostCompatibility?: UpdateHostCompatibility; hostBundledSelf?: { runningVersion: string } } = {},
+  options: {
+    holdYoungReleases?: boolean
+    releaseSources?: ReadonlyMap<string, CatalogReleaseSource>
+    hostCompatibility?: UpdateHostCompatibility
+    hostBundledSelf?: { runningVersion: string }
+    /**
+     * Bundles the host supplies from its own installation, keyed by name with
+     * the host's version (#1539). The host loads those copies, so a profile
+     * dependency of the same name is a stale shadow: report what the host
+     * runs and never offer an update the host will refuse as not-removable.
+     */
+    hostInstallationBundles?: ReadonlyMap<string, string | null>
+  } = {},
 ): Promise<Record<string, UpdateStatus>> {
   const activeProfileDir = profileDir(profile, explicitDir)
   const installed = readInstalled(profile, activeProfileDir)
@@ -1039,6 +1051,7 @@ export async function checkUpdates(
   // nothing".
   const cacheKey = `${activeProfileDir}\u0000${options.holdYoungReleases === true ? 'hold' : 'any'}\u0000${selfUpdateAllowed ? 'self' : 'noself'}\u0000${options.hostBundledSelf?.runningVersion ?? ''}\u0000${[...channelFor].map(([n, c]) => `${n}:${c}`).sort().join(',')}\u0000${[...onlineSourceFor].map(([n, s]) => `${n}:${s}`).sort().join(',')}\u0000${[...catalogNpmByRepo].map(([n, s]) => `${n}:${s}`).sort().join(',')}\u0000${options.holdYoungReleases === true ? profilePolicyFingerprint(activeProfileDir) : ''}` + JSON.stringify([...(options.releaseSources ?? [])]) + installedIdentity + JSON.stringify([...lockCommits].sort())
     + JSON.stringify(options.hostCompatibility === undefined ? null : [options.hostCompatibility.version, [...options.hostCompatibility.packages].sort()])
+    + JSON.stringify([...(options.hostInstallationBundles ?? [])].map(([n, v]) => [n, v ?? null]).sort(([a], [b]) => String(a).localeCompare(String(b))))
   if (!force && updatesCache?.key === cacheKey && Date.now() < updatesCache.recheckAt) {
     return updatesCache.data
   }
@@ -1053,6 +1066,15 @@ export async function checkUpdates(
       // loads its installation copy and drops profile copies on next boot.
       // Report the running bundled version and never offer a dead-end update.
       const running = options.hostBundledSelf.runningVersion
+      result[name] = { kind: 'generation', version: running, current: running, latest: null, updateAvailable: false }
+      return
+    }
+    if (options.hostInstallationBundles !== undefined && options.hostInstallationBundles.has(name)) {
+      // Supplied by the host's own installation (`list_bundles` availability
+      // `installation`, #1539): the host loads that copy, not the profile's
+      // stale shadow, and refuses to remove it (`not-removable`). Report the
+      // host's version and never offer an update that cannot take effect.
+      const running = options.hostInstallationBundles.get(name) ?? version
       result[name] = { kind: 'generation', version: running, current: running, latest: null, updateAvailable: false }
       return
     }

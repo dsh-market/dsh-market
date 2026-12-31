@@ -1543,6 +1543,44 @@ describe('host-provided profile and package-operation seams', () => {
     }
   })
 
+  it('does not offer an update for a bundle the host supplies from its own installation (#1539)', async () => {
+    const dir = profileDir('web')
+    const name = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
+    // A stale profile shadow of the bundle the host's own installation ships.
+    mkdirSync(join(dir, 'node_modules', name), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [name]: '0.2.2-rc.3' } }))
+    writeFileSync(join(dir, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '0.2.2-rc.3', dsh: { bundle: {} } }))
+    fake.npm[name] = {
+      latest: '0.4.0-rc.2',
+      versions: { '0.4.0-rc.2': { manifest: { name, version: '0.4.0-rc.2', dsh: { bundle: {} } } } },
+    }
+    const runtime = {
+      runPlugin: vi.fn(),
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+      // The host's list_bundles reports its installation supplies the bundle.
+      hostInstallationBundles: async () => new Map([[name, '0.4.0-rc.2']]),
+    }
+    bed.dispose()
+    bed = createTestbed({ profile: 'web' }, runtime as never)
+
+    const updates = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+    expect(updates.status).toBe(200)
+    expect((updates.json.updates as Record<string, Record<string, unknown>>)[name]).toMatchObject({
+      kind: 'generation',
+      version: '0.4.0-rc.2',
+      current: '0.4.0-rc.2',
+      latest: null,
+      updateAvailable: false,
+    })
+
+    const refused = await bed.dispatch('POST', '/dsh-market/update', { name })
+    expect(refused.status).toBe(400)
+    expect(String(refused.json.error)).toContain('supplied by the desktop app')
+    expect(runtime.runPlugin).not.toHaveBeenCalled()
+  })
+
   it('writes build approvals and git keys only in the host-authoritative Desktop profile', async () => {
     bed.dispose()
     const explicitDir = join(home, 'desktop-owned-profile')
