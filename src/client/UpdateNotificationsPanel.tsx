@@ -8,13 +8,14 @@ import { hostBlockedNotificationNames, notificationNames } from './update-notifi
 import css from './Market.module.css'
 
 /** The same snapshot that drives the sidebar; actions keep their existing owner. */
-export function UpdateNotificationsPanel({ snapshot, t, busy, onCheck, onEnabled, onIntervalHours, onUpdate, onOpenHost }: {
+export function UpdateNotificationsPanel({ snapshot, t, busy, onCheck, onEnabled, onIntervalHours, onAutoUpdate, onUpdate, onOpenHost }: {
   snapshot: UpdateNotificationSnapshot
   t: Translate
   busy: boolean
   onCheck(): Promise<unknown>
   onEnabled(enabled: boolean): Promise<unknown>
   onIntervalHours(intervalHours: UpdateCheckIntervalHours): Promise<unknown>
+  onAutoUpdate?: (enabled: boolean) => Promise<unknown>
   onUpdate(name: string, selectedCompatibleVersion: string | null): void
   onOpenHost?: (name: string) => void
 }) {
@@ -25,6 +26,15 @@ export function UpdateNotificationsPanel({ snapshot, t, busy, onCheck, onEnabled
     setFailed(false)
     try { await action() } catch { setFailed(true) } finally { setPending(false) }
   }
+  const auto = snapshot.autoUpdate
+  const outcome = auto?.lastOutcome
+  const outcomeText = outcome === undefined || outcome === null ? null : (
+    outcome.status === 'installed' ? t('autoUpdateInstalled')
+      : outcome.status === 'restart-required' ? t('autoUpdateRestart')
+        : outcome.status === 'deferred' ? t('autoUpdateDeferred')
+          : outcome.status === 'stale' ? t('autoUpdateStale')
+            : t('autoUpdateFailed')
+  ).replace('{0}', outcome.name).replace('{1}', outcome.from ?? '—').replace('{2}', outcome.to)
   const entries = notificationNames(snapshot).map(name => [name, snapshot.updates[name]] as const)
   // These are informational, not actionable reminders or part of the count.
   const waiting = hostBlockedNotificationNames(snapshot).map(name => [name, snapshot.updates[name]] as const)
@@ -67,6 +77,24 @@ export function UpdateNotificationsPanel({ snapshot, t, busy, onCheck, onEnabled
         onClick={() => { void run(onCheck) }}>{t('updateChecksNow')}</Button>
     </div>
     <p className={css.updateChecksHint}>{t(snapshot.intervalHours === null ? 'updateChecksLegacyHint' : 'updateChecksHint')}</p>
+    {auto !== undefined && onAutoUpdate !== undefined && <>
+      <div className={css.updateChecksControls}>
+        {HostSwitch !== null
+          ? <span className={css.updateChecksToggle}>
+              <HostSwitch checked={auto.enabled} disabled={pending} label={t('autoUpdateLabel')}
+                onChange={next => { void run(() => onAutoUpdate(next)) }} />
+              <span>{t('autoUpdateLabel')}</span>
+            </span>
+          : <label><input type="checkbox" checked={auto.enabled} disabled={pending}
+              onChange={event => { const next = event.target.checked; void run(() => onAutoUpdate(next)) }} /> {t('autoUpdateLabel')}</label>}
+      </div>
+      <p className={css.updateChecksHint}>{t('autoUpdateHint')}</p>
+      {auto.running
+        ? <p role="status" className={css.updateChecksHint}>{t('autoUpdateRunning')}</p>
+        : auto.pendingRestart && <p role="status" className={css.updateChecksHint}>{t('autoUpdateRestart').replace('{0}', outcome?.name ?? '').replace('{1}', outcome?.to ?? '')}</p>}
+      {!auto.running && !auto.pendingRestart && outcomeText !== null && <p role="status" className={css.updateChecksHint}>{outcomeText}</p>}
+      {auto.retryAt !== null && <p className={css.updateChecksHint}>{t('autoUpdateRetryAt').replace('{0}', new Date(auto.retryAt).toLocaleString())}</p>}
+    </>}
     {(failedNotice || changedNotice) && <p role="status" className={css.updateChecksHint}>{t(failedNotice ? 'updateChecksFailedHint' : 'updateChecksChangedHint')}</p>}
     {snapshot.lastSuccessAt !== null && <p className={css.updateChecksHint}>
       {t('updateChecksLastSuccess').replace('{0}', new Date(snapshot.lastSuccessAt).toLocaleString())}

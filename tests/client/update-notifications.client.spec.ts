@@ -30,6 +30,22 @@ describe('shared update notification snapshot', () => {
     expect(store.getSnapshot()).toMatchObject({ enabled: false, intervalHours, loaded: true })
   })
 
+  it('saves automatic installation and validates its snapshot instead of trusting malformed state', async () => {
+    const auto = { enabled: false, running: false, pendingRestart: false, lastOutcome: null, retryAt: null }
+    const request = vi.fn()
+      .mockResolvedValueOnce(response(snapshot({ autoUpdate: auto })))
+      .mockResolvedValueOnce(response(snapshot({ autoUpdate: { ...auto, enabled: true }, enabled: true })))
+      .mockResolvedValueOnce(response(snapshot({ autoUpdate: { ...auto, running: 'yes' } as never })))
+    const store = createUpdateNotificationsStore(request)
+    await store.refresh()
+    expect(store.getSnapshot().autoUpdate).toEqual(auto)
+    await store.setAutoUpdate(true)
+    expect(request.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ autoUpdateEnabled: true }) })
+    expect(store.getSnapshot().autoUpdate?.enabled).toBe(true)
+    await store.refresh()
+    expect(store.getSnapshot()).toMatchObject({ readFailed: true, stale: true, autoUpdate: { enabled: true, running: false } })
+  })
+
   it('keeps the saved interval while saving and after a rejected save', async () => {
     let rejectSave!: (reason: Error) => void
     const request = vi.fn().mockResolvedValueOnce(response(snapshot({ enabled: false, intervalHours: 12 })))

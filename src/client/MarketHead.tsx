@@ -26,6 +26,7 @@ import {
   checkUpdateNotifications,
   setUpdateNotificationsEnabled,
   setUpdateNotificationsIntervalHours,
+  setAutoUpdateNotifications,
 } from './update-notifications.ts'
 import { MarketLogo } from './MarketLogo.tsx'
 import { writeSidebarTipDismissed } from './market-helpers.ts'
@@ -533,6 +534,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
           onCheck={checkUpdateNotifications}
           onEnabled={setUpdateNotificationsEnabled}
           onIntervalHours={setUpdateNotificationsIntervalHours}
+          onAutoUpdate={setAutoUpdateNotifications}
           onUpdate={(name, selectedCompatibleVersion) => {
             if (updates[name]?.restoreRequired === true) askRestore(name)
             else doUpdate(name, false, false, undefined, false, undefined, false, selectedCompatibleVersion)

@@ -182,6 +182,20 @@ function isUpdateStatus(value: unknown): boolean {
     && (value.checkFailed === undefined || value.checkFailed === true)
 }
 
+function isAutoUpdateSnapshot(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.enabled !== 'boolean' || typeof value.running !== 'boolean'
+    || typeof value.pendingRestart !== 'boolean'
+    || !(value.retryAt === null || (typeof value.retryAt === 'number' && Number.isFinite(value.retryAt)))) return false
+  if (value.lastOutcome === null) return true
+  if (!isRecord(value.lastOutcome)) return false
+  const outcome = value.lastOutcome
+  return typeof outcome.at === 'number' && Number.isFinite(outcome.at)
+    && typeof outcome.name === 'string' && outcome.name !== ''
+    && (outcome.from === null || typeof outcome.from === 'string')
+    && typeof outcome.to === 'string' && outcome.to !== ''
+    && ['installed', 'restart-required', 'failed', 'deferred', 'stale'].includes(String(outcome.status))
+}
+
 /** Reject a malformed local response instead of replacing a useful cached result. */
 function readSnapshot(value: unknown): UpdateNotificationSnapshot {
   if (!isRecord(value) || typeof value.enabled !== 'boolean' || (value.intervalHours !== undefined && !isUpdateCheckIntervalHours(value.intervalHours)) || typeof value.checking !== 'boolean'
@@ -190,6 +204,7 @@ function readSnapshot(value: unknown): UpdateNotificationSnapshot {
     || !(value.error === null || typeof value.error === 'string')
     || !['checkedAt', 'lastSuccessAt', 'nextCheckAt'].every(key => value[key] === null || (typeof value[key] === 'number' && Number.isFinite(value[key])))
     || !['updateExempt', 'disabled', 'blocked'].every(key => Array.isArray(value[key]) && value[key].every((name: unknown) => typeof name === 'string'))
+    || (value.autoUpdate !== undefined && !isAutoUpdateSnapshot(value.autoUpdate))
     || !isRecord(value.updates) || !Object.values(value.updates).every(isUpdateStatus)) {
     throw new Error('The update notification response was incomplete. Try checking again.')
   }
@@ -209,6 +224,7 @@ export interface UpdateNotificationsStore {
   check(): Promise<UpdateNotificationsState>
   setEnabled(enabled: boolean): Promise<UpdateNotificationsState>
   setIntervalHours(intervalHours: UpdateCheckIntervalHours): Promise<UpdateNotificationsState>
+  setAutoUpdate(enabled: boolean): Promise<UpdateNotificationsState>
   /** Acknowledge the updates visible when the host's Plugins page was entered. */
   acknowledge(snapshot?: UpdateNotificationSnapshot): void
   preferencesChanged(): void
@@ -232,7 +248,7 @@ export function createUpdateNotificationsStore(request: typeof fetch = (...args)
     state = next
     for (const listener of [...listeners]) listener()
   }
-  const run = async (body?: { enabled?: boolean; intervalHours?: UpdateCheckIntervalHours; check?: true }): Promise<UpdateNotificationsState> => {
+  const run = async (body?: { enabled?: boolean; intervalHours?: UpdateCheckIntervalHours; check?: true; autoUpdateEnabled?: boolean }): Promise<UpdateNotificationsState> => {
     const generation = lifecycle
     const sequence = ++requestSequence
     const controller = new AbortController()
@@ -265,7 +281,7 @@ export function createUpdateNotificationsStore(request: typeof fetch = (...args)
     }
     return read
   }
-  const mutate = (body: { enabled?: boolean; intervalHours?: UpdateCheckIntervalHours; check?: true }): Promise<UpdateNotificationsState> => {
+  const mutate = (body: { enabled?: boolean; intervalHours?: UpdateCheckIntervalHours; check?: true; autoUpdateEnabled?: boolean }): Promise<UpdateNotificationsState> => {
     const previous = command
     const generation = lifecycle
     const pending = (previous === undefined ? Promise.resolve() : previous.catch(() => state))
@@ -346,6 +362,7 @@ export function createUpdateNotificationsStore(request: typeof fetch = (...args)
     setIntervalHours: intervalHours => state.intervalHours === null
       ? Promise.reject(new Error('This server does not support changing the check interval. Restart Harness to use this setting.'))
       : mutate({ intervalHours }),
+    setAutoUpdate: enabled => mutate({ autoUpdateEnabled: enabled }),
     acknowledge: (snapshot = state) => { if (acknowledgeSnapshot(snapshot)) preferencesChanged() },
     preferencesChanged,
   }
@@ -359,6 +376,7 @@ export const refreshUpdateNotificationsAfterChange = updateNotifications.refresh
 export const checkUpdateNotifications = updateNotifications.check
 export const setUpdateNotificationsEnabled = updateNotifications.setEnabled
 export const setUpdateNotificationsIntervalHours = updateNotifications.setIntervalHours
+export const setAutoUpdateNotifications = updateNotifications.setAutoUpdate
 export const notifyUpdatePreferencesChanged = updateNotifications.preferencesChanged
 export const acknowledgeUpdateNotifications = updateNotifications.acknowledge
 

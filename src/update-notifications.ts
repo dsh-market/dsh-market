@@ -1,5 +1,6 @@
 /** Shared, read-only update checks for every market surface in one profile. */
 import type { UpdateStatus } from './updates.ts'
+import type { AutoUpdateSnapshot } from './auto-update.ts'
 import { DEFAULT_UPDATE_CHECK_INTERVAL_HOURS, isUpdateCheckIntervalHours, type UpdateCheckIntervalHours } from './update-notification-settings.ts'
 
 export const UPDATE_CHECK_START_DELAY_MS = 30_000
@@ -24,6 +25,8 @@ export interface UpdateNotificationSnapshot {
   updateExempt: string[]
   disabled: string[]
   blocked: string[]
+  /** Present when this server also coordinates opt-in automatic updates. */
+  autoUpdate?: AutoUpdateSnapshot
 }
 
 export interface UpdateNotificationInventory {
@@ -47,6 +50,8 @@ interface MonitorDependencies {
    * must show on the next read, not the next poll.
    */
   overlay?(updates: Record<string, UpdateStatus>): Record<string, UpdateStatus>
+  /** Called after a complete successful timer-driven check; manual checks never trigger it. */
+  onScheduledCheck?(updates: Record<string, UpdateStatus>): void
 }
 
 export interface UpdateNotificationMonitor {
@@ -106,7 +111,7 @@ export function createUpdateNotificationMonitor(deps: MonitorDependencies): Upda
     stopTimer()
     if (disposed || !enabled) return
     nextCheckAt = Date.now() + delay
-    timer = setTimeout(() => { void runCheck(stale) }, delay)
+    timer = setTimeout(() => { void runCheck(stale, true) }, delay)
     timer.unref?.()
   }
 
@@ -120,7 +125,7 @@ export function createUpdateNotificationMonitor(deps: MonitorDependencies): Upda
   const check = (force = false): Promise<Record<string, UpdateStatus>> =>
     deps.overlay === undefined ? runCheck(force) : runCheck(force).then(view)
 
-  const runCheck = (force = false): Promise<Record<string, UpdateStatus>> => {
+  const runCheck = (force = false, scheduled = false): Promise<Record<string, UpdateStatus>> => {
     if (disposed) return Promise.resolve({ ...updates })
     if (pending !== null) {
       if (!force || pendingForced) return pending
@@ -161,7 +166,12 @@ export function createUpdateNotificationMonitor(deps: MonitorDependencies): Upda
         checkedAt = Date.now()
         stale = incomplete
         error = incomplete ? result.error ?? 'Some plugin updates could not be checked. Try again later.' : null
-        if (!incomplete) lastSuccessAt = checkedAt
+        if (!incomplete) {
+          lastSuccessAt = checkedAt
+          if (scheduled) {
+            try { deps.onScheduledCheck?.(view({ ...next })) } catch { /* a follower must not turn a completed check into a failure */ }
+          }
+        }
         failures = incomplete ? failures + 1 : 0
       } catch {
         if (disposed) return { ...updates }
