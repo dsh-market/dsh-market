@@ -1262,6 +1262,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetDeleted: "组合已删除",
 			presetEmpty: "还没有保存过组合",
 			presetNameEmpty: "请输入组合名称",
+			presetDisabledFail: "没能读取停用列表，组合未保存。请重试。",
 			presetFail: "组合操作失败：",
 			presetListFail: "组合列表加载失败：",
 			presetBundleCount: "{0} 个插件",
@@ -2384,6 +2385,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetDeleted: "Preset deleted",
 			presetEmpty: "No presets saved yet",
 			presetNameEmpty: "Enter a preset name",
+			presetDisabledFail: "Could not read the list of disabled plugins. Preset not saved. Please try again.",
 			presetFail: "Preset operation failed: ",
 			presetListFail: "Failed to load presets: ",
 			presetBundleCount: "{0} plugins",
@@ -3504,6 +3506,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetDeleted: "組み合わせを削除しました",
 			presetEmpty: "保存した組み合わせはまだありません",
 			presetNameEmpty: "組み合わせの名前を入力してください",
+			presetDisabledFail: "無効化したプラグインの一覧を取得できず、組み合わせを保存できませんでした。もう一度お試しください。",
 			presetFail: "組み合わせの操作に失敗しました：",
 			presetListFail: "組み合わせの一覧の読み込みに失敗しました：",
 			presetBundleCount: "{0} 件のプラグイン",
@@ -4624,6 +4627,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			presetDeleted: "Набор удалён",
 			presetEmpty: "Сохранённых наборов пока нет",
 			presetNameEmpty: "Введите название набора",
+			presetDisabledFail: "Не удалось получить список отключённых плагинов. Набор не сохранён. Попробуйте ещё раз.",
 			presetFail: "Ошибка операции с набором: ",
 			presetListFail: "Не удалось загрузить наборы: ",
 			presetBundleCount: "{0} плагинов",
@@ -8325,6 +8329,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		function PresetPanel(props) {
 			const { t, open, bundleOrder, onRefresh } = props;
 			const [presets, setPresets] = (0, react.useState)(null);
+			const [listError, setListError] = (0, react.useState)(null);
 			const [error, setError] = (0, react.useState)(null);
 			const [msg, setMsg] = (0, react.useState)(null);
 			const [busy, setBusy] = (0, react.useState)(null);
@@ -8344,9 +8349,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							disabled: Array.isArray(preset.disabled) ? preset.disabled.map(String) : []
 						};
 					}));
-					setError(null);
+					setListError(null);
 					loaded.current = true;
-				}).catch(() => setError(t("presetListFail") + "network"));
+				}).catch(() => setListError(t("presetListFail") + "network"));
 			}, [t]);
 			(0, react.useEffect)(() => {
 				if (open && !loaded.current) load();
@@ -8361,12 +8366,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setBusy("save");
 				setMsg(null);
 				setError(null);
-				fetch(api("/dsh-market/installed"), { cache: "no-store" }).then((res) => res.json()).then((installed) => postJson$1(api("/dsh-market/presets"), {
-					action: "save",
-					name: presetName,
-					bundleOrder,
-					disabled: Array.isArray(installed.disabled) ? installed.disabled.map(String) : []
-				})).then(({ status, body }) => {
+				fetch(api("/dsh-market/installed"), { cache: "no-store" }).then((res) => res.ok ? res.json() : null).catch(() => null).then(async (installed) => {
+					const disabled = installed?.disabled;
+					if (!Array.isArray(disabled) || !disabled.every((name) => typeof name === "string" && name.trim() !== "")) {
+						setError(t("presetDisabledFail"));
+						return;
+					}
+					const { status, body } = await postJson$1(api("/dsh-market/presets"), {
+						action: "save",
+						name: presetName,
+						bundleOrder,
+						disabled
+					});
 					if (status >= 200 && status < 300 && body?.ok === true) {
 						setName("");
 						setMsg(t("presetSaved"));
@@ -8453,6 +8464,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				previewed,
 				t
 			]);
+			const visibleError = error ?? listError;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: Market_module_css_default.orderPanel,
 				children: [
@@ -8478,9 +8490,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							children: busy === "save" ? t("presetSaving") : t("presetSave")
 						})]
 					}),
-					error !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					visibleError !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: Market_module_css_default.err,
-						children: error
+						children: visibleError
 					}),
 					presets === null || presets.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: Market_module_css_default.diagEmpty,
