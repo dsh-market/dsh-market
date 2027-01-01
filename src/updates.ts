@@ -436,15 +436,21 @@ function readReleaseAgeExclusions(dir: string, name: string): ReleaseAgePolicyRe
   // pnpm 11 evaluates rules in order and stops at the FIRST name match, even
   // when its version union does not contain the version being installed.
   let matched = false
+  let allExempt = false
   let selected: { exemptPackage: boolean; exemptVersions: Set<string> } = { exemptPackage: false, exemptVersions: new Set() }
   for (const entry of entries as string[]) {
     const at = entry.indexOf('@', entry.startsWith('@') ? 1 : 0)
     const packageName = at < 0 ? entry : entry.slice(0, at)
     const scopeWildcard = /^@[A-Za-z0-9._~-]+\/\*$/.test(packageName)
-    if (!scopeWildcard && !/^(?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+$/.test(packageName)) return unknown
-    if (scopeWildcard && at >= 0) return unknown // pnpm forbids wildcard names with version unions.
-    const applies = scopeWildcard ? name.startsWith(packageName.slice(0, -1)) : packageName === name
+    // pnpm's name matcher treats a bare `*` (and `**`) as matching every
+    // package name, scoped names included. Such an entry exempts every
+    // version of every package (#1547).
+    const allPackages = packageName === '*' || packageName === '**'
+    if (!scopeWildcard && !allPackages && !/^(?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+$/.test(packageName)) return unknown
+    if ((scopeWildcard || allPackages) && at >= 0) return unknown // pnpm forbids wildcard names with version unions.
+    const applies = allPackages || (scopeWildcard ? name.startsWith(packageName.slice(0, -1)) : packageName === name)
     if (at < 0) {
+      if (allPackages) allExempt = true
       if (applies && !matched) { selected = { exemptPackage: true, exemptVersions: new Set() }; matched = true }
       continue
     }
@@ -452,7 +458,7 @@ function readReleaseAgeExclusions(dir: string, name: string): ReleaseAgePolicyRe
     if (selectors.some(version => !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version))) return unknown
     if (applies && !matched) { selected = { exemptPackage: false, exemptVersions: new Set(selectors) }; matched = true }
   }
-  return { kind: 'supported', exclusions: selected }
+  return { kind: 'supported', exclusions: allExempt ? { exemptPackage: true, exemptVersions: new Set() } : selected }
 }
 
 export interface DesktopMatureResult {
