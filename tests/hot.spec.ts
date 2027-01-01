@@ -510,6 +510,31 @@ describe('hotMount activation timeout guard', () => {
 })
 
 describe('mountClientOnlyDeps vs the persisted disable list (#60)', () => {
+  it('does not publish a late shim over the replacement market instance', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-'))
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { example: '1.0.0' } }))
+      clientOnlyPkg(dir, 'example')
+      const oldDispose = vi.fn()
+      const newDispose = vi.fn()
+      let disposed = false
+      const stale = { plugin: () => ({
+        await: async () => {
+          disposed = true
+          resetHotState()
+          await mountClientOnlyDeps({ plugin: () => ({ await: async () => {}, dispose: newDispose }) }, dir)
+        },
+        dispose: oldDispose,
+      }) }
+      expect(await mountClientOnlyDeps(stale, dir, undefined, { disabled: new Set(), disposed: () => disposed })).toEqual([])
+      expect(oldDispose).toHaveBeenCalledTimes(1)
+      expect(newDispose).not.toHaveBeenCalled()
+      expect(readdirSync(join(dir, '.dsh-market')).filter(file => file.startsWith('hot-'))).toHaveLength(1)
+      expect(await hotUnmount('example')).toBe(true)
+      expect(newDispose).toHaveBeenCalledTimes(1)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('skips client-only packages the user switched off; still shims enabled ones', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-'))
     try {

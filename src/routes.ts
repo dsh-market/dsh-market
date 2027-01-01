@@ -918,6 +918,9 @@ export function mountMarketRoutes(
   // group, install and uninstall mutates this shared state and persists it.
   let stateUnavailable = false
   const marketState = readMarketState(activeProfileDir, () => { stateUnavailable = true })
+  // A later post-write refresh can also fail. Only a missed BOOT needs replay.
+  let bootReplayDeferred = stateUnavailable
+  let pendingBootDisables: Set<string> | undefined
   setCustomGithubProxy(marketState.githubProxy ?? null)
   setUserCatalogs(marketState.userCatalogs ?? [])
   // The profile's own .npmrc is the first place a private registry is named.
@@ -1041,7 +1044,11 @@ export function mountMarketRoutes(
       invalidateUpdates()
     }).catch(() => { /* an undecided region simply stays global */ })
   }
-  const themes = createThemeManager(host, config.profile, disabled, activeProfileDir)
+  const themes = createThemeManager(host, config.profile, disabled, activeProfileDir, name => {
+    // A best-effort theme update can settle while its fiber is still up.
+    if (disposed || !pendingBootDisables?.has(name)) return
+    if (!loaderRowsOf(name).some(row => row.live)) pendingBootDisables.delete(name)
+  })
 
   function readStateForChange(): MarketState {
     const fresh = readMarketState(activeProfileDir, 'throw')
@@ -1151,11 +1158,22 @@ export function mountMarketRoutes(
         regionAuto = fresh.regionAuto === true
       }
       config.buildEnv = fresh.buildEnv ?? composedBuildEnv
+      if (bootReplayDeferred && !disposed) {
+        bootReplayDeferred = false
+        // The read may itself belong to a toggle. Run after that mutation,
+        // without waiting on our own lane or replaying a newly disabled entry.
+        pendingBootDisables = new Set(disabled)
+        void withMutationQueued(replayBootDisables)
+      }
     }
   }
 
   function ensureMarketState(): void {
     if (stateUnavailable) readStateForChange()
+  }
+
+  function enabledByProfile(name: string, flags: ReturnType<typeof packagePatchFlags>): boolean {
+    return flags.forced.includes(name) && !flags.disabled.includes(name)
   }
 
   /**
@@ -1189,7 +1207,7 @@ export function mountMarketRoutes(
   function followOutsideEnable(name: string): boolean {
     const patch = readUserPatchState(userPatchPath, rowId => composedRowName(host, rowId))
     const flags = packagePatchFlags(host, activeProfileDir, [name], patch)
-    if (!flags.forced.includes(name) || flags.disabled.includes(name)) return false
+    if (!enabledByProfile(name, flags)) return false
     disabled.delete(name)
     writeMarketState(activeProfileDir, { disabled, groups, groupOrder })
     logEvent('info', 'toggle', `${name}: its rows were re-enabled outside the market (#696) — following that instead of switching it back off`)
@@ -1282,13 +1300,17 @@ export function mountMarketRoutes(
     // being told "boot failed" and nothing else.
     let stage = 'mounting client-only shims'
     try {
-      const mounted = await mountClientOnlyDeps(host, activeProfileDir)
+      if (disposed) return
+      const mounted = await mountClientOnlyDeps(host, activeProfileDir, undefined, { disabled, disposed: () => disposed })
+      if (disposed) return
       if (mounted.length > 0) logEvent('info', 'boot', `client-only shims mounted: ${mounted.join(', ')}`)
       // Replay the persisted disable list: bundle-layer plugins the user
       // switched away from get live-disabled again (bundle trees are
       // in-memory, so the disable never persists on its own). Client-only
       // shims for disabled plugins were already skipped by mountClientOnlyDeps.
-      for (const name of [...disabled]) {
+      for (const name of pendingBootDisables ?? [...disabled]) {
+        if (disposed) return
+        if (!disabled.has(name)) continue
         stage = `replaying ${name}`
         if (followOutsideEnable(name)) continue
         noteHomeLayerConflict(name)
@@ -1297,13 +1319,15 @@ export function mountMarketRoutes(
     } catch (error) {
       logEvent('warn', 'boot',
         `boot replay stopped while ${stage}: ${error instanceof Error ? error.message : String(error)}. The disable list on disk is unchanged, so the next boot applies it again — and so does the market instance that replaces this one when the host rebuilt it mid-boot; a package this pass had not reached yet stays on until then (#1277)`)
+    } finally {
+      pendingBootDisables = undefined
     }
   }
 
   // Client-only packages (dsh.client without dsh.bundle) are invisible to the
   // bundle layer in every boot; the market shim-mounts them so their client
   // bundles are actually served.
-  void replayBootDisables()
+  if (!bootReplayDeferred) void replayBootDisables()
 
   // Self-healing guard: dsh's own patch overlay can re-update entries during
   // activation and wipe the runtime disabled flag — whenever a fiber comes
@@ -1578,6 +1602,7 @@ export function mountMarketRoutes(
   async function disableLivePlugin(name: string, carrier: boolean): Promise<void> {
     // The carrier and what it replaces must switch in one composition.
     if (!carrier && !await hotUnmount(name)) await themes.setEntryDisabled(name, true)
+    pendingBootDisables?.delete(name)
   }
 
   type LayerSwitch = {
@@ -5585,7 +5610,9 @@ export function mountMarketRoutes(
         // patch disables/force-enables, plus per-package flags so the UI can
         // show toggles made OUTSIDE the market (hand-edited cordis.patch.yml,
         // the dsh CLI) that state.json never sees.
-        const patch = readUserPatchState(userPatchPath)
+        const patch = readUserPatchState(userPatchPath, bootReplayDeferred || pendingBootDisables !== undefined
+          ? rowId => composedRowName(host, rowId)
+          : undefined)
         const patchFlags = packagePatchFlags(host, activeProfileDir, Object.keys(installed), patch)
         const activation: Record<string, ReturnType<typeof verifyActivation> & { hostProvided?: string }> = {}
         const live = liveNames()
@@ -5679,12 +5706,21 @@ export function mountMarketRoutes(
           sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
           return
         }
+        // The deferred boot pass follows official enables asynchronously. Show
+        // that same choice in the response that unblocked it, without making
+        // the listing wait for loader updates or changing the shared set.
+        const listedDisabled = pendingBootDisables === undefined ? disabled : new Set(disabled)
+        if (pendingBootDisables !== undefined) {
+          for (const name of pendingBootDisables) {
+            if (enabledByProfile(name, patchFlags)) listedDisabled.delete(name)
+          }
+        }
         const hostBundleDependencies = bundleDeclaredDependencyOwners(activeProfileDir, hostBundles)
         for (const name of Object.keys(installed)) {
           const manifest = installedManifests.get(name) as { dsh?: { kind?: unknown; bundle?: unknown; client?: unknown } } | null | undefined
           const result = activationAfterReplace(
             verifyActivation(config.profile, name, live, activeProfileDir,
-              disabled.has(name) || patchFlags.disabled.includes(name) || unbundled.includes(name),
+              listedDisabled.has(name) || patchFlags.disabled.includes(name) || unbundled.includes(name),
               undefined,
               (isDeclaredLibraryDsh(manifest?.dsh) || isFreeSearchExtensionDsh(manifest?.dsh)) && loaderEntryObserved(name),
               loaderNeverStarted(name)),
@@ -5761,7 +5797,7 @@ export function mountMarketRoutes(
           activation,
           diagnostics,
           live: listLiveHotMounts(),
-          disabled: [...disabled],
+          disabled: [...listedDisabled],
           groups,
           groupOrder,
           notes: freshState.notes ?? {},
@@ -6258,8 +6294,19 @@ export function mountMarketRoutes(
             sendJson(response, 400, { error: 'not an installed theme' })
             return
           }
-          pendingRollbacks.clear()
-          const { ok: activated, reason } = await themes.activateTheme(name)
+          // A theme switch writes the whole disable list. If it recovers
+          // the boot read, finish the switch before replaying other packages.
+          const activate = () => {
+            if (disposed) return
+            ensureMarketState()
+            pendingRollbacks.clear()
+            return themes.activateTheme(name)
+          }
+          const result = stateUnavailable || pendingBootDisables !== undefined
+            ? await withMutationQueued(activate)
+            : await activate()
+          if (!result) return sendDrainGate(response, { ok: false, reason: 'market-unloaded', ids: [] })
+          const { ok: activated, reason } = result
           logEvent(activated ? 'info' : 'error', 'use-skin', `${name}: ${activated ? 'active' : 'failed'}`)
           sendJson(response, activated ? 200 : 502, {
             ok: activated, live: listLiveHotMounts(), ...(reason === undefined ? {} : { error: reason }),
