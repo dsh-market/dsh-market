@@ -350,7 +350,7 @@ describe('clearBrowserState', () => {
   it('clears exactly the market\'s own keys', () => {
     const removed: string[] = []
     clearBrowserState({ removeItem: (key: string) => { removed.push(key) } })
-    expect(removed).toEqual(['dshm-webdav', 'dshm-gist-id'])
+    expect(removed).toEqual(['dshm-webdav', 'dshm-gist-id', 'dshm-text-size'])
   })
 
   it('survives a storage that throws', () => {

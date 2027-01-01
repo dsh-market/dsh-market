@@ -44,6 +44,7 @@ import { CardShot, OwnerAvatar, ThemeCover } from './MarketImages.tsx'
 import { PinnedNote, SourceTag } from './SourceParts.tsx'
 import { orgPolicy } from './org-policy.ts'
 import { useSponsorsStore } from './sponsors-store.ts'
+import { useMarketTextSize } from './text-size.ts'
 import { sponsorOfPlugin, trackSponsoredCarouselClick } from './sponsored-plugins.ts'
 import { GithubRepoMark } from './MarketLogo.tsx'
 import { CardDesc } from './MarketLayout.tsx'
@@ -950,7 +951,9 @@ export function useMarketRender(c: MarketRenderIn) {
     if (discoverCatalog !== null && cat !== 'all' && !categories.includes(cat)) setCat('all')
   }, [discoverCatalog, cat, categories, setCat])
 
-  useLayoutEffect(() => { setVisibleCats(null) }, [lang, categories])
+  // Changing the text size changes how many pills fit without resizing the panel.
+  const textSize = useMarketTextSize()
+  useLayoutEffect(() => { setVisibleCats(null) }, [lang, categories, textSize])
   // The sidebar page is often much wider than the settings dialog. A budget
   // measured once at the first (sometimes still-zero) width left a half-empty
   // category row on the wide panel — remeasure whenever the wrap's width
@@ -969,7 +972,7 @@ export function useMarketRender(c: MarketRenderIn) {
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [discoverCatalog])
+  }, [discoverCatalog, catsSentinel])
   useLayoutEffect(() => {
     if (visibleCats !== null) return
     const el = catsWrapRef.current
@@ -984,7 +987,7 @@ export function useMarketRender(c: MarketRenderIn) {
     let fits = 0
     for (const chip of chips) { if (chip.offsetTop < rowTwoTop) fits += 1 }
     setVisibleCats(Math.max(1, fits))
-  }, [visibleCats, discoverCatalog])
+  }, [visibleCats, discoverCatalog, catsSentinel])
 
   useEffect(() => {
     // The Plugins tab scrolls with the host page. Collapse-on-scroll against
@@ -1052,7 +1055,7 @@ export function useMarketRender(c: MarketRenderIn) {
     const top = Math.round(chips[0]!.getBoundingClientRect().top)
     if (chips.every(chip => Math.round(chip.getBoundingClientRect().top) === top)) return
     setVisibleCats(Math.max(1, chips.length - 1))
-  }, [visibleCats, catsExpanded, catsStuck])
+  }, [visibleCats, catsExpanded, catsStuck, cat])
 
   /**
    * A fresh install (hotUrls/hotNames) and a toggle/group action
@@ -1246,7 +1249,7 @@ export function useMarketRender(c: MarketRenderIn) {
     missingRestoreCount, onOffSwitch, openThemePanel, orderedInstalledEntries, organizingByCategory,
     pendingRefreshNames,
     pendingRestart, pluginCard, progressText, recentTile, renderInstalledBlockMenu,
-    renderStaleFavorites, replacementOf, showHostPending, showMarketWait, themeCard, themePluginCard,
+    renderStaleFavorites, replacementOf, showHostPending, showMarketWait, textSize, themeCard, themePluginCard,
     ungroupedNames, updateCheckFailed, visibleGroupIds, visibleUngrouped, marketOffer, takeMarketOffer,
   } as const
 }
