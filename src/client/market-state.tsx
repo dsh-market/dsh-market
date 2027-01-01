@@ -495,9 +495,14 @@ const t = props.t
         ...(typeof options.compatibleVersion === 'string' ? { compatibleVersion: options.compatibleVersion } : {}),
         ...(typeof options.eligibleVersion === 'string' ? { eligibleVersion: options.eligibleVersion } : {}),
         ...(url === undefined ? {} : { url }) }, { installed, updates, plugins: data.plugins })
+      // An install's queued row never ran, so a catalog disappearance does not
+      // mean it was once installed. Use the same wording as the same-page path;
+      // the "was installed ... now gone" line stays for uninstall/update (#1549).
       if (verdict !== null) return stale(verdict === 'target-changed'
         ? t('updateTargetChanged')
-        : verdict === 'gone' ? t('agentQueueStaleGone') : t('agentQueueStaleNoUpdate'))
+        : verdict === 'gone'
+          ? t(kind === 'install' ? 'queuedInstallGone' : 'agentQueueStaleGone')
+          : t('agentQueueStaleNoUpdate'))
       if (kind === 'install' && url === undefined) return []
       const updateOptions = kind === 'update' ? {
         force: options.force === true,
