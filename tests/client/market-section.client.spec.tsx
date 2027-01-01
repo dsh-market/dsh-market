@@ -21,6 +21,7 @@ import { CardShot, ScreenshotStrip, ThemeCover, discoveryScan } from '../../src/
 import { createHostNavigation } from '../../src/client/host-navigation.ts'
 import { OperationsPanel } from '../../src/client/OperationsPanel.tsx'
 import { SEARCH_DELAY_MS } from '../../src/client/SearchInput.tsx'
+import { SettingsCard } from '../../src/client/SettingsCard.tsx'
 import {
   pluginScreenshotCandidates, resetGithubRouting, resetScreenshotsCache, restartHintKey, setGithubRoutes,
 } from '../../src/client/market-data.ts'
@@ -826,6 +827,61 @@ afterEach(() => {
   vi.unstubAllGlobals()
   sessionStorage.clear()
   resetGithubRouting()
+})
+
+async function openTextSizeButtons(dict = en) {
+  const card = render(<SettingsCard t={key => (dict as Record<string, string>)[key] ?? key} />)
+  const settings = within(card.container)
+  fireEvent.click(settings.getByRole('button', { expanded: false }))
+  return within(await settings.findByRole('group', { name: dict.setTextSize }))
+}
+
+describe('Plugin text size (#1527)', () => {
+  const key = 'dshm-text-size'
+  const attribute = 'data-dsh-market-text-size'
+
+  async function openSizeSettings(dict = en) {
+    const market = render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    const root = market.container.querySelector('[data-dsh-market-root]')!
+    return { root, group: await openTextSizeButtons(dict) }
+  }
+
+  it('updates the open market immediately, saves both sizes and removes the default override', async () => {
+    const { root, group } = await openSizeSettings()
+    expect(root.getAttribute(attribute)).toBeNull()
+    expect(group.getByRole('button', { pressed: true }).textContent).toBe('Default')
+    for (const [name, value] of [['Large', 'large'], ['Extra large', 'larger'], ['Default', null]] as const) {
+      fireEvent.click(group.getByRole('button', { name, pressed: false }))
+      expect(group.getByRole('button', { pressed: true }).textContent).toBe(name)
+      expect(root.getAttribute(attribute)).toBe(value)
+      expect(localStorage.getItem(key)).toBe(value)
+    }
+  })
+
+  it.each([['larger', '特大', 'larger'], ['unknown', '默认', null]] as const)(
+    'reads the saved size %s when opening the market and settings', async (stored, selected, expected) => {
+      localStorage.setItem(key, stored)
+      const { root, group } = await openSizeSettings(zh)
+      expect(root.getAttribute(attribute)).toBe(expected)
+      expect(group.getByRole('button', { pressed: true }).textContent).toBe(selected)
+    },
+  )
+
+  it('still changes size when browser storage is unavailable', async () => {
+    const blocked = () => { throw new DOMException('Storage blocked', 'SecurityError') }
+    vi.stubGlobal('localStorage', { ...fakeStorage(), getItem: blocked, setItem: blocked, removeItem: blocked })
+    const { root, group } = await openSizeSettings()
+    fireEvent.click(group.getByRole('button', { name: 'Large' }))
+    expect(root.getAttribute(attribute)).toBe('large')
+    // Another window can successfully save a choice once storage recovers.
+    vi.stubGlobal('localStorage', fakeStorage())
+    localStorage.setItem(key, 'larger')
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+    expect(root.getAttribute(attribute)).toBe('larger')
+    fireEvent.click(group.getByRole('button', { name: 'Default' }))
+    expect(root.getAttribute(attribute)).toBeNull()
+  })
 })
 
 describe('the market names its own new version on Installed', () => {
@@ -11844,7 +11900,7 @@ describe('category row expansion', () => {
     }
   })
 
-  it('remeasures the collapsed budget when the category wrap grows wider (#846 sidebar)', async () => {
+  it('remeasures the collapsed category row after resizing (#846) or changing text size (#1527)', async () => {
     // The sidebar page is often much wider than the settings dialog. Without
     // a resize pass, a budget measured at the first (narrow or zero) width
     // leaves a half-empty category row on the wide panel.
@@ -11895,6 +11951,27 @@ describe('category row expansion', () => {
       await waitFor(() => expect(chipCount()).toBe(4))
       act(() => resizeCats(900))
       // 8/row × 1 row → 7 categories + 「全部」.
+      await waitFor(() => expect(chipCount()).toBe(8))
+      // Larger labels fit fewer chips at the same width. No ResizeObserver event fires.
+      const sizes = await openTextSizeButtons()
+      chipsPerRow = 5
+      fireEvent.click(sizes.getByRole('button', { name: 'Large' }))
+      await waitFor(() => expect(chipCount()).toBe(5))
+      // If only All fits, a selected category must still be visible beside it.
+      fireEvent.click(screen.getByLabelText(re(en.catsMore)))
+      const category = () => [...container.querySelectorAll('[data-chip="1"]')].find(el => el.textContent === 'Voice')
+      fireEvent.click(category()!)
+      fireEvent.click(screen.getByLabelText(re(en.catsLess)))
+      chipsPerRow = 1
+      fireEvent.click(sizes.getByRole('button', { name: 'Extra large' }))
+      await waitFor(() => expect(chipCount()).toBe(2))
+      expect(category()).toBeTruthy()
+      // When settings are changed from another tab the chips are unmounted.
+      fireEvent.click(screen.getByRole('button', { name: /^Installed/ }))
+      expect(chipCount()).toBe(0)
+      chipsPerRow = 8
+      fireEvent.click(sizes.getByRole('button', { name: 'Default' }))
+      fireEvent.click(screen.getByRole('button', { name: en.tabDiscover }))
       await waitFor(() => expect(chipCount()).toBe(8))
     } finally {
       if (offsetTopDesc) Object.defineProperty(HTMLElement.prototype, 'offsetTop', offsetTopDesc)

@@ -2,8 +2,8 @@
  * The market's card on the plugin configuration page (dsh >= 0.1.0-rc.7).
  *
  * It manages the market ITSELF — version, update, remove — when the current
- * profile owns the dependency. A host-provided market keeps only its version
- * display and download-region controls. This page is where a user goes to deal
+ * profile owns the dependency. A host-provided market keeps its version
+ * display and preferences like text size. This page is where a user goes to deal
  * with a plugin,
  * and "which version am I on / update it / get rid of it" is the part of
  * that anybody can act on without knowing how DSH is put together.
@@ -45,9 +45,10 @@ import { CatalogsPanel, catalogsVisible, readCatalogs } from './CatalogsPanel.ts
 import type { CatalogsData } from './CatalogsPanel.tsx'
 import type { SidebarEntry } from './sidebar-entry.ts'
 import type { EntryKey, EntryVisibility } from './entry-visibility.ts'
+import { setMarketTextSize, TEXT_SIZE_KEY, useMarketTextSize } from './text-size.ts'
 
 /** Keys the market leaves in the browser; cleared when the user purges. */
-const BROWSER_KEYS = ['dshm-webdav', 'dshm-gist-id'] as const
+const BROWSER_KEYS = ['dshm-webdav', 'dshm-gist-id', TEXT_SIZE_KEY] as const
 
 export interface SettingsCardProps {
   t: Translate
@@ -157,6 +158,12 @@ type RawUpdate = Pick<UpdateStatus, 'updateAvailable' | 'latest' | 'eligibleVers
   profileBlocked?: { name: string; version: string; readyAt: string | null }
 }
 
+const TEXT_SIZES = [
+  ['default', 'setTextSizeDefault'],
+  ['large', 'setTextSizeLarge'],
+  ['larger', 'setTextSizeLarger'],
+] as const
+
 const CHANNELS: Channel[] = ['stable', 'beta', 'dev']
 const asChannel = (value: unknown): Channel | null =>
   CHANNELS.includes(value as Channel) ? (value as Channel) : null
@@ -253,8 +260,7 @@ function readUpdate(own: RawUpdate): SelfUpdate {
 /**
  * Clear the market's browser-side leftovers.
  *
- * These are the only two things the market keeps in the browser, and the
- * server cannot reach either. Neither holds a credential — the WebDAV
+ * The server cannot reach these values. None holds a credential — the WebDAV
  * password is never persisted and a Gist token is read from the environment,
  * never from disk — so this is tidiness, not a security step, and the copy
  * must not imply otherwise.
@@ -266,6 +272,7 @@ export function clearBrowserState(storage: Pick<Storage, 'removeItem'>): void {
 }
 
 export function SettingsCard({ t, locale, onRemoved, sidebar, entries }: SettingsCardProps): ReactElement | null {
+  const textSize = useMarketTextSize()
   const activeLocale = useSyncExternalStore(
     listener => locale?.subscribe(listener) ?? (() => {}),
     () => locale?.getSnapshot().active ?? 'en',
@@ -736,6 +743,16 @@ export function SettingsCard({ t, locale, onRemoved, sidebar, entries }: Setting
         // indexes (dsh 0.2.1+): a statement, not an action — the address is
         // the whole thing the user needs, and it stays selectable here.
         row(t('setIndexSource'), t('setIndexSourceHint'), null),
+        row(t('setTextSize'), t('setTextSizeHint'),
+          h('div', { className: `${css.setSeg} ${css.textSizes}`, role: 'group', 'aria-label': t('setTextSize') },
+            TEXT_SIZES.map(([size, label]) => h('button', {
+              key: size,
+              type: 'button',
+              className: textSize === size ? `${css.setSegBtn} ${css.setSegOn}` : css.setSegBtn,
+              'aria-pressed': textSize === size,
+              onClick: () => setMarketTextSize(size),
+            }, t(label))),
+          )),
         status?.selfManaged === true ? row(
           // An older offer is not an update, and calling it one would have
           // the user click "更新" to go backwards. It IS what picking an

@@ -1396,6 +1396,10 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .setSeg{display:inline-flex;flex-shrink:0;border:none;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform,#f4f5f7);padding:3px;gap:2px}
 .setSegBtn{font:inherit;font-size:12px;line-height:18px;height:26px;padding:0 10px;border:none;border-radius:var(--dsw-radius-sm,8px);background:0 0;color:var(--dsw-alias-label-secondary,#5c6570);cursor:pointer}
 .setSegBtn:disabled{cursor:default;opacity:.5}
+.setRow:has(.textSizes){flex-wrap:wrap}
+.setRow:has(.textSizes) .setLabelBox{flex-basis:12em}
+.textSizes{max-width:100%;box-sizing:border-box;flex-wrap:wrap}
+.textSizes .setSegBtn{height:auto;min-height:26px}
 .setSegOn{background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-weight:600;box-shadow:0 0 0 .5px var(--dsw-alias-border-l3,#0000001f)}
 .setBetaTag{margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:600;line-height:17px;background:var(--dsw-alias-bg-module-platform,#eef0f4);color:var(--dsw-alias-label-secondary,#6b7280)}
 
@@ -1614,6 +1618,29 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .repoMarkLink:hover .repoMark{color:var(--dsw-alias-brand-primary,#4f6ef7)}
 .descOpen{cursor:pointer;border-radius:4px}
 .descOpen:hover{color:var(--dsw-alias-label-secondary,#5c6570)}
+
+/* Only the opt-in sizes override list text. Keep host controls, metadata
+   and other uses of .nm and .desc (e.g. dialogs) at their normal sizes. */
+.root[data-dsh-market-text-size="large"]{--dshm-list-text:14px;--dshm-list-line:22px}
+.root[data-dsh-market-text-size="larger"]{--dshm-list-text:16px;--dshm-list-line:24px}
+.root[data-dsh-market-text-size] :is(.nmRow .nmButton,.irowNameText,.groupMember .nm,.themeIdentity .nm){
+  font-size:calc(var(--dshm-list-text) + 2px);line-height:calc(var(--dshm-list-line) + 2px)
+}
+.root[data-dsh-market-text-size] :is(.card .desc,.recentDescBox .desc,.irowBody .desc,.ungroupedDesc,.themeDescription){
+  font-size:var(--dshm-list-text);line-height:var(--dshm-list-line);overflow-wrap:anywhere
+}
+.root[data-dsh-market-text-size] :is(.catsWrap > [data-chip],.footTags button.tag){
+  font-size:var(--dshm-list-text);line-height:1.4;max-width:100%;box-sizing:border-box;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+.catsWrap[data-fit-selection]{flex-wrap:nowrap}
+.catsWrap[data-fit-selection] > [data-chip]:first-child{flex-shrink:0}
+.catsWrap[data-fit-selection] > [data-chip]:last-child{min-width:0;flex-shrink:1;display:block}
+.root[data-dsh-market-text-size] .catsWrap[data-expanded] > [data-chip]{
+  display:block;height:auto;min-height:24px;white-space:normal;overflow-wrap:anywhere
+}
+/* The carousel reserves three lines below the 40px avatar and its spacing. */
+.root[data-dsh-market-text-size] .recentTile{height:calc(74px + 3 * var(--dshm-list-line))}
 .recentArrows{display:inline-flex;align-items:center;gap:2px;margin-left:auto}
 .recentArrow{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:none;border-radius:8px;
              background:none;cursor:pointer;color:var(--dsw-alias-label-secondary,#5c6570);

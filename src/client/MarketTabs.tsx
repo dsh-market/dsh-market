@@ -612,7 +612,7 @@ type DiscoverTabCtx = { props: MarketSectionProps } & CatalogStatusCtx
     'pagePlugins' | 'pageSize' | 'pluginsAll' | 'pluginsUnblocked' |
     'recentCollapsed' | 'recentHidden' | 'recentPlugins' | 'showRecent' | 'toggleRecentCollapsed' |
     'totalPages'>
-  & Pick<MarketRenderCtx, 'categories' | 'catsExpanded' | 'pluginCard' | 'recentTile'>
+  & Pick<MarketRenderCtx, 'categories' | 'catsExpanded' | 'pluginCard' | 'recentTile' | 'textSize'>
 
 export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
   const {
@@ -626,6 +626,9 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
     surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats,
   } = c
   const data = catalog ?? catalogPreview
+  // If enlarging the labels leaves room for only All, keep the active filter
+  // beside it and let its label shrink instead of hiding the selection.
+  const fitSelection = c.textSize !== 'default' && !catsExpanded && cat !== 'all' && visibleCats === 1
   const recentRowRef = useRef<HTMLDivElement | null>(null)
   const failedSources = useFailedSources()
   const aiSearch = useAiSearch(t)
@@ -693,11 +696,12 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
                     revealed two rows out of six and read as "nothing
                     happened". Collapsed after measuring needs no cap: the list
                     is already sliced to what fits. */}
-                <div ref={catsWrapRef} className={visibleCats === null && !catsExpanded ? `${css.catsWrap} ${css.catsCollapsed}` : css.catsWrap}>
+                <div ref={catsWrapRef} data-expanded={catsExpanded || undefined} data-fit-selection={fitSelection || undefined}
+                  className={visibleCats === null && !catsExpanded ? `${css.catsWrap} ${css.catsCollapsed}` : css.catsWrap}>
                   {(() => {
                     // Collapsed, the selected category is pulled to the front so it
                     // never hides: the one row in view always contains the choice.
-                    const budget = visibleCats
+                    const budget = fitSelection ? 2 : visibleCats
                     const ordered = orderedCategories(categories, cat, catsExpanded, budget)
                     // Collapsed is a single row; expanded shows every category —
                     // including while the header is pinned, where the chevron has

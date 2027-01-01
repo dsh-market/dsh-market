@@ -107,6 +107,7 @@ export function MarketSection(props: MarketSectionProps) {
       ref={rootRef}
       className={`${css.root} notranslate`}
       data-dsh-market-root
+      data-dsh-market-text-size={c.textSize === 'default' ? undefined : c.textSize}
       data-dsh-market-plugins-tab={surface === 'plugins' ? 'true' : undefined}
       /* Browser page translation is the one reported cause of the blank
          market (#293 by @apdc111, and the same shape in #286 / #241, none of
