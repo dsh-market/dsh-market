@@ -13339,7 +13339,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						updates,
 						plugins: data.plugins
 					});
-					if (verdict !== null) return stale(verdict === "target-changed" ? t("updateTargetChanged") : verdict === "gone" ? t("agentQueueStaleGone") : t("agentQueueStaleNoUpdate"));
+					if (verdict !== null) return stale(verdict === "target-changed" ? t("updateTargetChanged") : verdict === "gone" ? t(kind === "install" ? "queuedInstallGone" : "agentQueueStaleGone") : t("agentQueueStaleNoUpdate"));
 					if (kind === "install" && url === void 0) return [];
 					return [{
 						ok: true,

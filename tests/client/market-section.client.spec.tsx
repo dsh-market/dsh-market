@@ -17,7 +17,7 @@ import css from '../../src/client/Market.module.css'
 import { DISMISSED_HOST_STORAGE_KEY, resetDismissedHostCache } from '../../src/client/dismissed-host.ts'
 import { downloadStatsText } from '../../src/client/download-stats.ts'
 import { FindResultView } from '../../src/client/FindPluginCard.tsx'
-import { CardShot, ScreenshotStrip, ThemeCover } from '../../src/client/MarketImages.tsx'
+import { CardShot, ScreenshotStrip, ThemeCover, discoveryScan } from '../../src/client/MarketImages.tsx'
 import { createHostNavigation } from '../../src/client/host-navigation.ts'
 import { OperationsPanel } from '../../src/client/OperationsPanel.tsx'
 import { SEARCH_DELAY_MS } from '../../src/client/SearchInput.tsx'
@@ -9996,6 +9996,51 @@ describe('a queued operation only runs while it still applies (#523)', () => {
     await screen.findAllByText('dsh-loop')
     await waitFor(() => expect(panelText()).toContain(en.agentQueueStaleGone))
     expect(postsTo(fetchMock, '/dsh-market/uninstall')).toBe(0)
+  })
+
+  it('explains a restored install whose catalog URL disappeared (#1549)', async () => {
+    const plugins = REGISTRY.plugins.filter(p => p.name !== 'dsh-loop')
+    stubFetch({
+      '/dsh-market/registry': { source: 'live', registry: { ...REGISTRY, plugins, count: plugins.length } },
+    })
+    seedQueue([
+      { kind: 'install', name: 'dsh-loop', url: 'https://github.com/alice/dsh-loop', installVersion: 'next' },
+    ])
+    render(<MarketSection {...props()} />)
+    const panel = () => document.querySelector('[class*="opPanel"]')?.textContent ?? ''
+    await waitFor(() => expect(panel()).toContain(en.queuedInstallGone))
+    expect(panel()).not.toContain(en.agentQueueStaleGone)
+    expect(fetchCalls.some(c => c.path === '/dsh-market/install' && c.method === 'POST')).toBe(false)
+  })
+
+  it('keeps the same-page catalog-gone wording when a queued install disappears in place (#1549)', async () => {
+    let plugins = REGISTRY.plugins
+    stubFetch({
+      '/dsh-market/registry': () => ({
+        source: 'live', hostVersion: '0.1.2-alpha.2', registry: { ...REGISTRY, plugins, count: plugins.length },
+      }),
+      '/dsh-market/install': {
+        ok: false, agentsBusy: true, runningAgents: ['main'], error: 'agents are running', __status: 409,
+      },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    const installOf = (name: string) => {
+      let card: HTMLElement | null = screen.getByText(name)
+      while (card !== null && within(card).queryAllByRole('button', { name: en.install }).length === 0) card = card.parentElement
+      return within(card!).getAllByRole('button', { name: en.install })[0]!
+    }
+    fireEvent.click(installOf('dsh-loop'))
+    fireEvent.click(await screen.findByRole('button', { name: en.confirmInstall }))
+    await screen.findByRole('button', { name: en.opRunNow })
+    const posts = () => fetchCalls.filter(c => c.path === '/dsh-market/install' && c.method === 'POST').length
+    const before = posts()
+    plugins = plugins.filter(p => p.name !== 'dsh-loop')
+    await act(async () => { await discoveryScan.resume() })
+    fireEvent.click(screen.getByRole('button', { name: en.opRunNow }))
+    expect(await screen.findByText(en.queuedInstallGone)).toBeTruthy()
+    expect(screen.queryByText(en.agentQueueStaleGone)).toBeNull()
+    expect(posts()).toBe(before)
   })
 
   it('does not update what has no update any more, and says why', async () => {
