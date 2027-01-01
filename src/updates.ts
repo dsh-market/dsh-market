@@ -433,17 +433,21 @@ function readReleaseAgeExclusions(dir: string, name: string): ReleaseAgePolicyRe
   const entries = policy.minimumReleaseAgeExclude
   if (entries === undefined) return { kind: 'supported', exclusions: { exemptPackage: false, exemptVersions: new Set() } }
   if (!Array.isArray(entries) || !entries.every(value => typeof value === 'string')) return unknown
-  // pnpm 11 evaluates rules in order and stops at the FIRST name match, even
-  // when its version union does not contain the version being installed.
+  // pnpm 11.7 stops at the first name match. 11.25 combines matches, but
+  // Desktop does not tell us which engine runs the install. Keep the
+  // stricter result when an exact version precedes a wildcard (#1547).
   let matched = false
   let selected: { exemptPackage: boolean; exemptVersions: Set<string> } = { exemptPackage: false, exemptVersions: new Set() }
   for (const entry of entries as string[]) {
     const at = entry.indexOf('@', entry.startsWith('@') ? 1 : 0)
     const packageName = at < 0 ? entry : entry.slice(0, at)
     const scopeWildcard = /^@[A-Za-z0-9._~-]+\/\*$/.test(packageName)
-    if (!scopeWildcard && !/^(?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+$/.test(packageName)) return unknown
-    if (scopeWildcard && at >= 0) return unknown // pnpm forbids wildcard names with version unions.
-    const applies = scopeWildcard ? name.startsWith(packageName.slice(0, -1)) : packageName === name
+    // pnpm's name matcher treats a bare `*` (and `**`) as matching every
+    // package name, scoped names included. Keep validating subsequent rules.
+    const allPackages = packageName === '*' || packageName === '**'
+    if (!scopeWildcard && !allPackages && !/^(?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+$/.test(packageName)) return unknown
+    if ((scopeWildcard || allPackages) && at >= 0) return unknown // pnpm forbids wildcard names with version unions.
+    const applies = allPackages || (scopeWildcard ? name.startsWith(packageName.slice(0, -1)) : packageName === name)
     if (at < 0) {
       if (applies && !matched) { selected = { exemptPackage: true, exemptVersions: new Set() }; matched = true }
       continue

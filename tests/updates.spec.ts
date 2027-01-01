@@ -277,6 +277,39 @@ describe('checkUpdates — fresh-release wait (#945)', () => {
     expect(result[name]?.eligibleVersion).toBe('1.1.0')
   })
 
+  it.each([
+    ['*', 'widget'],
+    ['*', '@dsh991/widget'],
+    ['**', 'widget'],
+    ['**', '@dsh991/widget'],
+  ])('recognizes the bare %s exclusion as full exemption for %s (#1547)', async (wildcard, name) => {
+    const dir = npmProfile(1440, name)
+    registry(hoursAgo(1), name)
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), `minimumReleaseAge: 1440\nminimumReleaseAgeIgnoreMissingTime: false\nminimumReleaseAgeExclude:\n  - '${wildcard}'\n`)
+    const resolved = await resolveDesktopMatureUpdate(name, '1.0.0', 'web', dir, '1.1.0')
+    expect(resolved).toMatchObject({ reason: 'eligible', candidate: '1.1.0' })
+    expect(resolved.heldUpdate).toBeUndefined()
+    const result = await checkUpdates('web', true, dir, new Map(), new Map(), new Map(), { holdYoungReleases: true })
+    expect(result[name]).toMatchObject({ updateAvailable: true, eligibleVersion: '1.1.0' })
+    expect(result[name]?.heldUpdate).toBeUndefined()
+  })
+
+  it('respects the first matching version rule on pnpm 11.7 before a wildcard (#1547)', async () => {
+    const dir = npmProfile(1440)
+    registry(hoursAgo(1))
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 1440\nminimumReleaseAgeIgnoreMissingTime: false\nminimumReleaseAgeExclude:\n  - widget@1.0.0\n  - "*"\n')
+    const resolved = await resolveDesktopMatureUpdate('widget', '1.0.0', 'web', dir, '1.1.0')
+    expect(resolved.candidate).toBeNull()
+    expect(resolved.heldUpdate?.latest).toBe('1.1.0')
+  })
+
+  it('still checks invalid rules after a global wildcard (#1547)', async () => {
+    const dir = npmProfile(1440)
+    registry(hoursAgo(1))
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 1440\nminimumReleaseAgeExclude: ["*", "widget@^1.1.0"]\n')
+    expect((await resolveDesktopMatureUpdate('widget', '1.0.0', 'web', dir, '1.1.0')).reason).toBe('policy-unknown')
+  })
+
   it('applies pnpm 11 first matching rule: a package exemption wins over later version rules', async () => {
     const dir = npmProfile(1440)
     registry(hoursAgo(1))
