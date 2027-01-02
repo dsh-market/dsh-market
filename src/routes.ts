@@ -19,6 +19,7 @@ import { load as loadYaml } from 'js-yaml'
 import { packageFileFromRegistry } from './catalog-npm.ts'
 import { aiRecommend, aiSearch, FindPluginError, resultFor, setUserPluginsReader, setUsesMyPlugins, usesMyPlugins } from './find-plugin.ts'
 import { CatalogLoadError, forgetCatalog, loadRegistry, pluginCategories, type Registry, type RegistryPlugin } from './registry.ts'
+import { decodeShareCode, encodeShareCode, MAX_SHARE_JSON_BYTES, ShareCodeError } from './share-code.ts'
 import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
@@ -6858,6 +6859,64 @@ export function mountMarketRoutes(
       },
     }),
 
+    // Share codes carry catalog entry URLs, not install targets. Create only
+    // encodes the selection; resolve looks every URL up in the receiver's own
+    // registry, so a code can never add a plugin the market does not list.
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/share',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) {
+          sendJson(response, 403, { ok: false, error: 'untrusted origin' })
+          return
+        }
+        try {
+          const read = await readAdmittedJsonBody<{ action?: unknown; urls?: unknown; code?: unknown } | null>(
+            request, response, { maxBytes: MAX_SHARE_JSON_BYTES },
+          )
+          if (!read.ok) return
+          const body = read.value
+          if (body?.action === 'create') {
+            if (!Array.isArray(body.urls)) {
+              sendJson(response, 400, { ok: false, code: 'share-invalid-list', error: 'urls must be an array' })
+              return
+            }
+            sendJson(response, 200, { ok: true, code: encodeShareCode(body.urls as unknown[]) })
+            return
+          }
+          if (body?.action === 'resolve') {
+            if (typeof body.code !== 'string') {
+              sendJson(response, 400, { ok: false, code: 'share-missing', error: 'paste a share code first' })
+              return
+            }
+            const urls = decodeShareCode(body.code)
+            const registry = await loadRegistry()
+            const byUrl = new Map(registry.plugins.map(plugin => [plugin.url, plugin]))
+            const plugins = urls.flatMap(url => {
+              const plugin = byUrl.get(url)
+              return plugin === undefined ? [] : [plugin]
+            })
+            sendJson(response, 200, {
+              ok: true, plugins, total: urls.length, missing: urls.length - plugins.length,
+            })
+            return
+          }
+          sendJson(response, 400, { ok: false, code: 'share-invalid-action', error: 'action must be create or resolve' })
+        } catch (error) {
+          if (error instanceof ShareCodeError) {
+            sendJson(response, 400, { ok: false, code: error.code, error: error.message })
+            return
+          }
+          sendJson(response, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }),
+
     registerRoute({
       kind: 'exact',
       path: '/dsh-market/update-exempt',
@@ -11691,6 +11750,4 @@ export function mountMarketRoutes(
     await Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
   }
 }
-
-
 

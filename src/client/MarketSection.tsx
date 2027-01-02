@@ -4,7 +4,7 @@
  * pending-restart bookkeeping in sessionStorage.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import css from './Market.module.css'
 import { api } from './market-data.ts'
 import {
@@ -24,6 +24,7 @@ import { MarketHead } from './MarketHead.tsx'
 import { BackupTab, BlockedTab, DiscoverTab, FavoritesTab, MarketGoneNotice, ThemesTab } from './MarketTabs.tsx'
 import { InstalledTab } from './InstalledTab.tsx'
 import { MarketDialogs } from './MarketDialogs.tsx'
+import { ShareDialog } from './ShareDialog.tsx'
 import type { MarketSectionProps } from './market-types.ts'
 
 export { GithubRoutedImg, OwnerAvatar, resetThemePreviewCache } from './MarketImages.tsx'
@@ -56,6 +57,7 @@ export function MarketSection(props: MarketSectionProps) {
   const c5 = useMarketGroupsBackup({ props, ...c1, ...c2, ...c3, ...c4 })
   const c6 = useMarketRender({ props, ...c1, ...c2, ...c3, ...c4, ...c5 })
   const c = { props, ...c1, ...c2, ...c3, ...c4, ...c5, ...c6 }
+  const [shareOpen, setShareOpen] = useState(false)
   const {
     bodyRef, marketGone, rootRef, setAssignFor, setGroupMenuFor, setInstalledMenuName,
     setPluginMenuUrl, setShowTop, surface, t, tab, themeSnap, themesFullscreen,
@@ -128,7 +130,7 @@ export function MarketSection(props: MarketSectionProps) {
       data-dsh-market-tab={tab}
       data-dsh-market-fullscreen={tab === 'themes' && themesFullscreen ? 'true' : undefined}
     >
-      <MarketHead c={c} />
+      <MarketHead c={c} onShare={() => setShareOpen(true)} />
       <div
         className={css.body}
         ref={bodyRef}
@@ -166,6 +168,19 @@ export function MarketSection(props: MarketSectionProps) {
             : <InstalledTab c={c} />}
       </div>
       <MarketDialogs c={c} />
+      {shareOpen && (
+        <ShareDialog
+          open
+          onClose={() => setShareOpen(false)}
+          plugins={c.data?.plugins ?? []}
+          installed={c.catalogInstalled}
+          repoIdentities={c.repoIdentities}
+          repoHints={c.repoHints}
+          busy={c.busyUrl !== null}
+          doInstall={c.doInstall}
+          t={t}
+        />
+      )}
     </div>
   )
 }

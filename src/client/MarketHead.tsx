@@ -70,7 +70,7 @@ type MarketHeadCtx = { props: MarketSectionProps }
 
 const MARKET_OFFER_CLOSED_KEY = 'dshm-market-offer-closed'
 
-export function MarketHead({ c }: { c: MarketHeadCtx }) {
+export function MarketHead({ c, onShare }: { c: MarketHeadCtx; onShare: () => void }) {
   const {
     activationWarnings, approveAndRetry, askRestore, backupBusy, backupMessage,
     blockedNames, bootId, brokenPluginNames, brokenPlugins, buildsSkipped, busyUrl, checkingUpdates,
@@ -149,6 +149,13 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
           <p className={css.sub}>{t('subtitle')}</p>
           </div>
           <div className={css.titleActions}>
+          <button
+            type="button"
+            className={css.shareOpen}
+            onClick={onShare}
+            disabled={marketGone}
+            title={t('shareTitle')}
+          >{t('share')}</button>
           {/* A quiet pointer back to the project — most visitors reach the
               market through a client that embeds it, with no other way to
               find the repo it came from. */}

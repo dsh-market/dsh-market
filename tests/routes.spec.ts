@@ -35,6 +35,7 @@ import { makeTar } from '../scripts/offline-pack.mjs'
 import * as netApi from '../src/net.ts'
 import { DiscoveryManifestIndex } from '../src/discovery-compatibility.ts'
 import type { PluginCommandRuntime } from '../src/dsh-cli.ts'
+import { decodeShareCode, encodeShareCode } from '../src/share-code.ts'
 
 // A Windows lock can clear between a failed read and the next write.
 const stateReadFailure = vi.hoisted(() => ({ file: '', code: '' }))
@@ -2813,5 +2814,70 @@ describe('security hardening for build-env, restore, and catalogs/add', () => {
     }))
     expect(withWorkspace.status).toBe(200)
     expect(readFileSync(join(dir, 'pnpm-workspace.yaml'), 'utf8')).toBe('onlyBuiltDependencies: []\n')
+  })
+})
+
+describe('plugin share code routes', () => {
+  it('creates a code from the selected catalog URLs and validates the list', async () => {
+    const urls = ['https://github.com/acme/one', 'https://github.com/acme/two']
+    const res = await hit(routes, '/dsh-market/share', post('/dsh-market/share', { action: 'create', urls }))
+    expect(res.status).toBe(200)
+    expect(decodeShareCode(String(jsonBody(res).code))).toEqual(urls)
+
+    for (const bad of [{ action: 'create' }, { action: 'create', urls: [1] }, { action: 'create', urls: [] }]) {
+      const rejected = await hit(routes, '/dsh-market/share', post('/dsh-market/share', bad))
+      expect(rejected.status).toBe(400)
+      expect(jsonBody(rejected).ok).toBe(false)
+      expect(['share-invalid-list', 'share-empty']).toContain(jsonBody(rejected).code)
+    }
+  })
+
+  it('resolves a code only against the receiver catalog and reports removed entries', async () => {
+    const current = {
+      name: 'Current', owner: 'acme', url: 'https://github.com/acme/current', category: 'workflow',
+      description: { en: 'Current.' }, install: '', added: '2026-11-13',
+    }
+    const removed = 'https://github.com/acme/removed'
+    const neverListed = 'https://attacker.example/install-this'
+    const registry = vi.spyOn(registryApi, 'loadRegistry').mockResolvedValue({
+      name: 'catalog', updated: '2026-11-13', count: 1, categories: {}, plugins: [current],
+    })
+    try {
+      const code = encodeShareCode([current.url, removed, neverListed])
+      const res = await hit(routes, '/dsh-market/share', post('/dsh-market/share', { action: 'resolve', code }))
+      expect(res.status).toBe(200)
+      expect(jsonBody(res)).toMatchObject({ ok: true, plugins: [current], total: 3, missing: 2 })
+      expect(registry).toHaveBeenCalledTimes(1)
+    } finally {
+      registry.mockRestore()
+    }
+  })
+
+  it('rejects a malformed or older-looking code without consulting the catalog', async () => {
+    const registry = vi.spyOn(registryApi, 'loadRegistry')
+    try {
+      for (const code of ['no code here', 'DSHM1:AAAA']) {
+        const res = await hit(routes, '/dsh-market/share', post('/dsh-market/share', { action: 'resolve', code }))
+        expect(res.status).toBe(400)
+        expect(jsonBody(res).ok).toBe(false)
+      }
+      expect(registry).not.toHaveBeenCalled()
+    } finally {
+      registry.mockRestore()
+    }
+  })
+
+  it('accepts only same-origin POST requests', async () => {
+    const foreign = await hit(routes, '/dsh-market/share', {
+      ...post('/dsh-market/share', { action: 'create', urls: ['https://github.com/acme/one'] }),
+      origin: 'https://attacker.example',
+    })
+    expect(foreign.status).toBe(403)
+    const get = await hit(routes, '/dsh-market/share', { method: 'GET', url: '/dsh-market/share', host: HOST })
+    expect(get.status).toBe(405)
+    expect(get.headers.allow).toBe('POST')
+    const unknown = await hit(routes, '/dsh-market/share', post('/dsh-market/share', { action: 'install' }))
+    expect(unknown.status).toBe(400)
+    expect(jsonBody(unknown).code).toBe('share-invalid-action')
   })
 })
