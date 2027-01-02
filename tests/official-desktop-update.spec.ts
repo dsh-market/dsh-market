@@ -1088,3 +1088,15 @@ describe('HMR unload during an in-place update does not taint an applied result 
     }
   })
 })
+
+it('passes a full 64-digit GitHub pin to the Desktop installer as an archive (#1556)', async () => {
+  const service = host({ rows: [] })
+  const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile(), null)
+  const id = 'b'.repeat(64)
+  try {
+    await runtime.runPlugin('desktop', ['add', 'github:o/r#' + id])
+    expect(service.installBundle).toHaveBeenCalledWith('https://codeload.github.com/o/r/tar.gz/' + id, { requestId: expect.any(String) })
+  } finally {
+    await runtime.dispose()
+  }
+})

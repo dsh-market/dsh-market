@@ -5621,7 +5621,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		/** Release versions get a prefix and commit targets get a short SHA. */
 		function displayLatest(latest) {
-			if (/^[0-9a-f]{12,40}$/i.test(latest)) return latest.slice(0, 7);
+			if (/^(?:[0-9a-f]{12,40}|[0-9a-f]{64})$/i.test(latest)) return latest.slice(0, 7);
 			if (/^\d/.test(latest)) return "v" + latest;
 			return latest;
 		}
@@ -27789,7 +27789,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const release = notes.kind === "release" ? notes.release : null;
 			const beyondTarget = notes.kind === "release" ? notes.beyondTarget : void 0;
 			const versionOf = (value) => value?.replace(/^v(?=\d)/i, "");
-			const expandedVersion = target !== null && /^[0-9a-f]{40}$/i.test(target) ? items[0]?.version : versionOf(target);
+			const expandedVersion = target !== null && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(target) ? items[0]?.version : versionOf(target);
 			const snapshotRelease = beyondTarget === void 0 ? release : null;
 			const matchesSnapshot = (item) => snapshotRelease !== null && (snapshotRelease.tag !== null && snapshotRelease.tag === item.tag || versionOf(snapshotRelease.tag) === versionOf(item.version));
 			const legacyRelease = items.some(matchesSnapshot) ? null : snapshotRelease;
@@ -28546,7 +28546,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 									className: Market_module_css_default.spec,
-									children: notesFor.current !== null && notesFor.current.length === 40 ? notesFor.current.slice(0, 7) : notesFor.current
+									children: notesFor.current !== null && [40, 64].includes(notesFor.current.length) ? notesFor.current.slice(0, 7) : notesFor.current
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 									className: Market_module_css_default.notesArrow,
@@ -28556,7 +28556,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									className: Market_module_css_default.spec,
 									children: (() => {
 										const end = notesFor.displayTarget ?? notesFor.target ?? notesFor.latest;
-										return end !== null && end.length === 40 ? end.slice(0, 7) : end;
+										return end !== null && [40, 64].includes(end.length) ? end.slice(0, 7) : end;
 									})()
 								})
 							]

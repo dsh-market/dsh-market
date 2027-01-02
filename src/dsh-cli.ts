@@ -20,7 +20,7 @@ import { getPolicy } from './policy.ts'
 import { createOutputBuffer } from './proc-text.ts'
 import { isDshProfileName, profileDir } from './profile.ts'
 import { activeRegion, DEFAULT_NPM_REGISTRY, routesFor, type Region } from './regions.ts'
-import { githubCommitOfTarget, githubTargetAtCommit, NPM_NAME_RE } from './sources.ts'
+import { githubDownloadTarget, githubCommitOfTarget, githubTargetAtCommit, NPM_NAME_RE } from './sources.ts'
 import { fetchNpmLatest } from './updates.ts'
 
 // 15 min default (slow networks + git installs), overridable for CI/tests.
@@ -1366,7 +1366,7 @@ export const BOOT_ID = `${String(process.pid)}-${String(Date.now())}`
 export const TARGET_RE = /^[A-Za-z0-9@:./_#+~^=-]+$/
 
 /** Pinned HTTPS git target with a pnpm monorepo subpath selector (Format 1 market index). */
-const PINNED_HTTPS_GIT_SUBPATH_RE = /^git\+https:\/\/[^@\s#]+#[0-9a-f]{40}&path:\/[A-Za-z0-9._\-/]+$/iu
+const PINNED_HTTPS_GIT_SUBPATH_RE = /^git\+https:\/\/[^@\s#]+#[0-9a-f]{40}(?:[0-9a-f]{24})?&path:\/[A-Za-z0-9._\-/]+$/iu
 
 /** A managed add may also carry one canonical GitHub or pinned HTTPS git commit and subdirectory. */
 export function acceptsManagedAddTarget(target: string): boolean {
@@ -1420,6 +1420,7 @@ function preparePluginArgs(profileDirectory: string, pluginArgs: readonly string
   if (!isSafePluginTarget(target)) {
     return { error: `unsafe plugin target rejected: ${JSON.stringify(target)}` }
   }
+  if (args[0] === 'add') args[args.length - 1] = githubDownloadTarget(target)
   if (NDJSON_COMMANDS.has(args[0])) args = [...args, '--reporter=ndjson']
   return { args, target }
 }

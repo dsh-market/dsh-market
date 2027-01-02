@@ -4,7 +4,7 @@ import { marketFetch } from './net.ts'
 import { githubRoutesFor, rememberGithubRoute, throughProxy, type Region } from './regions.ts'
 import { NPM_NAME_RE } from './sources.ts'
 
-const ROOT_TARGET_RE = /^github:([A-Za-z0-9_.-]+\/([A-Za-z0-9_.-]+))(?:#([0-9a-f]{40}))?$/
+const ROOT_TARGET_RE = /^github:([A-Za-z0-9_.-]+\/([A-Za-z0-9_.-]+))(?:#([0-9a-f]{40}(?:[0-9a-f]{24})?))?$/
 const FETCH_TIMEOUT_MS = 4000
 const MAX_MANIFEST_BYTES = 256 * 1024
 
@@ -54,7 +54,7 @@ export async function mismatchedWorkspaceRoot(target: string, name: string, regi
   return null
 }
 
-const PINNED_TARGET_RE = /^github:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9a-f]{40})$/i
+const PINNED_TARGET_RE = /^github:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9a-f]{40}(?:[0-9a-f]{24})?)$/i
 
 /**
  * The package version a commit of a GitHub plugin holds, read from its

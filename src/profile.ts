@@ -879,21 +879,21 @@ const ARCHIVE_COMMIT_SHAPES: readonly RegExp[] = [
   // in FRONT of the real URL: anchoring would only ever see the proxy's own
   // hostname, while the literal `codeload.github.com` here cannot be anything
   // but the repository's host.
-  /(codeload\.github\.com)\/([^/\s]+\/[^/\s]+)\/tar\.gz\/([0-9a-f]{40})/g,
+  /(codeload\.github\.com)\/([^/\s]+\/[^/\s]+)\/tar\.gz\/([0-9a-f]{40}(?:[0-9a-f]{24})?)(?![0-9a-f])/g,
   // GitLab: `…/<group>/<repo>/-/archive/<sha>/<repo>-<sha>.tar.gz`, where the
   // group may itself be nested. The path excludes `:` so that a proxied URL
   // cannot be read as one long group path under the proxy's hostname — the
   // match then starts at the inner URL instead, which is the real host.
-  /https?:\/\/([^/\s]+)\/([^:\s]+?)\/-\/archive\/([0-9a-f]{40})\//g,
+  /https?:\/\/([^/\s]+)\/([^:\s]+?)\/-\/archive\/([0-9a-f]{40}(?:[0-9a-f]{24})?)\//g,
   // Bitbucket: `…/<owner>/<repo>/get/<sha>.tar.gz`.
-  /https?:\/\/([^/\s]+)\/([^/\s]+\/[^/\s]+)\/get\/([0-9a-f]{40})\.tar\.gz/g,
+  /https?:\/\/([^/\s]+)\/([^/\s]+\/[^/\s]+)\/get\/([0-9a-f]{40}(?:[0-9a-f]{24})?)\.tar\.gz/g,
   // GitLab as pnpm 9 and 10 fetch it — the REST API instead of the project
   // archive, with the repository percent-encoded into one path segment and
   // the commit in the query:
   // `…/api/v4/projects/<owner>%2F<repo>/repository/archive.tar.gz?sha=<sha>`.
   // Same repository, same commit, different URL; the decode below puts it
   // back under the same key as the 11/12 shape.
-  /https?:\/\/([^/\s]+)\/api\/v4\/projects\/([^/\s?]+)\/repository\/archive[^\s?]*\?sha=([0-9a-f]{40})/g,
+  /https?:\/\/([^/\s]+)\/api\/v4\/projects\/([^/\s?]+)\/repository\/archive[^\s?]*\?sha=([0-9a-f]{40}(?:[0-9a-f]{24})?)(?![0-9a-f])/g,
 ]
 
 /**
@@ -1004,7 +1004,7 @@ export function gitResolutionCommitFromText(lock: string, spec: string): string 
     /resolution:\s*\{([^}]*)\}/g,
   )) {
     const body = m[1]!
-    const commit = /\bcommit:\s*([0-9a-f]{40})\b/i.exec(body)
+    const commit = /\bcommit:\s*([0-9a-f]{40}(?:[0-9a-f]{24})?)\b/i.exec(body)
     const repo = /\brepo:\s*([^\s,}]+)/.exec(body)
     let recorded: string | null = null
     let fromArchive = false
@@ -1890,7 +1890,7 @@ export function setAllowBuilds(profile: string, packages: string[], explicitDir?
   // `..` traversal would otherwise enter a shape that looks like a repo.
   const SEG = '[A-Za-z0-9_-][A-Za-z0-9_.-]*'
   const NAME = '[A-Za-z0-9@/_.-]+'
-  const SHA = '[0-9a-f]{40}'
+  const SHA = '[0-9a-f]{40}(?:[0-9a-f]{24})?'
   // A dependency pnpm resolved from a BRANCH keys its decision by the ref,
   // not by a commit: `name@https://codeload.github.com/o/r/tar.gz/refs/heads/main`
   // (#1034). The ref is path segments only — no `.`/`..`, no empty piece —

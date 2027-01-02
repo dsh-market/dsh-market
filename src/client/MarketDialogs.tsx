@@ -648,17 +648,17 @@ export function MarketDialogs({ c }: { c: MarketDialogsCtx }) {
           )}
         >
           {/* The version line reads as versions when both ends are semver and
-              as short shas when the plugin updates from git — a 40-char sha
+              as short shas when the plugin updates from git — a full sha
               pair wraps the dialog into nonsense. */}
           {(notesFor.current !== null || notesFor.latest !== null) && (
             <div className={css.notesRange}>
-              <span className={css.spec}>{notesFor.current !== null && notesFor.current.length === 40
+              <span className={css.spec}>{notesFor.current !== null && [40, 64].includes(notesFor.current.length)
                 ? notesFor.current.slice(0, 7)
                 : notesFor.current}</span>
               <span className={css.notesArrow}>→</span>
               <span className={css.spec}>{(() => {
                 const end = notesFor.displayTarget ?? notesFor.target ?? notesFor.latest
-                return end !== null && end.length === 40 ? end.slice(0, 7) : end
+                return end !== null && [40, 64].includes(end.length) ? end.slice(0, 7) : end
               })()}</span>
             </div>
           )}

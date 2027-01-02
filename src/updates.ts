@@ -1,3 +1,4 @@
+import { advertisedCommit } from './git-refs.ts'
 /**
  * Update detection: per-plugin comparison of what the profile has against
  * the source of truth — git HEAD for github installs, the npm latest
@@ -236,32 +237,8 @@ export async function resolveGitRemoteHead(spec: string, ref?: string): Promise<
     if (!res.ok) return null
     const body = await res.text()
     const contentType = res.headers?.get?.('content-type')?.toLowerCase() ?? ''
-    if (contentType.includes('text/html')
-      || !body.includes('# service=git-upload-pack')
-      || !/[0-9a-f]{40} (?:HEAD|refs\/(?:heads|tags)\/)/u.test(body)) {
-      return null
-    }
-    if (ref === undefined) {
-      const found = /([0-9a-f]{40}) HEAD/.exec(body)
-      return found === null ? null : found[1]!
-    }
-    const quoted = ref.replace(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)
-    for (const namespace of ['heads', 'tags']) {
-      // An annotated tag is advertised TWICE: the tag OBJECT on
-      // `refs/tags/<t>`, and the COMMIT it points at on `refs/tags/<t>^{}`.
-      // A lockfile records the commit, so resolving the tag object can never
-      // equal it — the row reports an update forever, and applying it
-      // reinstalls the same commit. The peeled ref has to win, and only the
-      // tag namespace has one (#597 resolved this on the GitHub path; this is
-      // the same fact on the smart-HTTP path).
-      if (namespace === 'tags') {
-        const peeled = new RegExp(String.raw`([0-9a-f]{40}) refs/tags/${quoted}\^\{\}`, 'u').exec(body)
-        if (peeled !== null) return peeled[1]!
-      }
-      const found = new RegExp(String.raw`([0-9a-f]{40}) refs/${namespace}/${quoted}(?![^\s])`, 'u').exec(body)
-      if (found !== null) return found[1]!
-    }
-    return null
+    const sha = contentType.includes('text/html') ? undefined : advertisedCommit(body, ref)
+    return sha ?? null
   } catch {
     return null
   } finally {

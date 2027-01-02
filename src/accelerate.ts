@@ -1,3 +1,4 @@
+import { advertisedCommit } from './git-refs.ts'
 /**
  * Resolving a GitHub install through a region's proxy without proxying the
  * tarball pnpm records.
@@ -24,7 +25,7 @@
  *
  * - **The commit has to be pinned.** The profile reads each plugin's
  *   installed commit back out of the lockfile by matching a codeload URL
- *   ending in a 40-character SHA (src/profile.ts). A `HEAD` tarball installs
+ *   ending in a 40- or 64-character SHA (src/profile.ts). A `HEAD` tarball installs
  *   perfectly and then reports no version forever. So this resolves the SHA
  *   first, and a rewrite that cannot get one does not happen.
  * - **Build-script approval has to keep matching.** `gitAllowBuildsKey`
@@ -72,7 +73,7 @@ const RESOLVE_TIMEOUT_MS = 6000
  *
  * The response is git's pkt-line format, whose first ref line carries
  * `<sha> HEAD\0<capabilities>`. Read with a pattern rather than a parser:
- * one 40-character hex string followed by `HEAD` is unambiguous in this
+ * one 40- or 64-character hex string followed by `HEAD` is unambiguous in this
  * payload, and a length-prefix reader would be more code to get wrong.
  *
  * The same advertisement lists every branch and tag, which is what `ref`
@@ -118,35 +119,8 @@ async function tryHeadCommit(
     // branded HTML and status 200. A git advertisement has both its service
     // prelude and at least one advertised ref; accepting anything else would
     // cache a route that never returned Git data in the first place.
-    if (contentType.includes('text/html')
-      || !body.includes('# service=git-upload-pack')
-      || !/[0-9a-f]{40} (?:HEAD|refs\/(?:heads|tags)\/)/u.test(body)) {
-      return { kind: 'failed' }
-    }
-    if (ref === undefined) {
-      const found = /([0-9a-f]{40}) HEAD/.exec(body)
-      return { kind: 'valid', sha: found === null ? null : found[1]! }
-    }
-    // Anchored to the ref's full name so `publish` cannot match a branch
-    // called `publish-old`, and escaped because a ref may contain regex
-    // metacharacters (`.` is legal in a branch name).
-    const quoted = ref.replace(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)
-    for (const namespace of ['heads', 'tags']) {
-      // An annotated tag advertises two refs — the tag object and its
-      // peeled commit (`refs/tags/<ref>^{}`). pnpm resolves the tag to the
-      // peeled commit and codeload records that sha in the lockfile, so the
-      // peeled line is the one that must equal `current`; answering with
-      // the tag-object sha made annotated-tag installs report an update
-      // forever (#597). Lightweight tags have no peeled line and fall
-      // through to the direct one.
-      const peeled = new RegExp(String.raw`([0-9a-f]{40}) refs/${namespace}/${quoted}\^\{\}(?![^\s])`, 'u').exec(body)
-      if (peeled !== null) return { kind: 'valid', sha: peeled[1]! }
-      const found = new RegExp(String.raw`([0-9a-f]{40}) refs/${namespace}/${quoted}(?![^\s])`, 'u').exec(body)
-      if (found !== null) return { kind: 'valid', sha: found[1]! }
-    }
-    // The advertisement is authoritative for this repository. Asking another
-    // mirror cannot make a branch that is absent here appear.
-    return { kind: 'valid', sha: null }
+    const sha = contentType.includes('text/html') ? undefined : advertisedCommit(body, ref)
+    return sha === undefined ? { kind: 'failed' } : { kind: 'valid', sha }
   } catch {
     return { kind: 'failed' }
   }

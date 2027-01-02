@@ -1068,6 +1068,13 @@ export function classifyPnpmFailure(output: string, exitCode?: number | null, co
   // pnpm re-resolves EVERY direct dependency on any add, so one ghost entry
   // blocks all later installs, of anything.
   if (output.includes('ERR_PNPM_FETCH_404')) {
+    if (/codeload\.github\.com\/[^/\s]+\/[^/\s]+\/tar\.gz\/[0-9a-f]{40}(?:[0-9a-f]{24})?(?=[:\s]|$)/i.test(output)) {
+      return {
+        code: 'fetch-404',
+        recoverable: false,
+        message: 'GitHub 找不到这个版本。它可能已被移除。请刷新目录后重试。 / GitHub could not find this version. It may have been removed. Refresh the catalog and try again.',
+      }
+    }
     const pkg = /GET\s+\S*\/([^/\s]+):/.exec(output)?.[1].replace(/%2[Ff]/g, '/')
     // The URL is either the package itself (`…/@types/retry`) or its tarball
     // (`…/@types/retry/-/retry-0.12.0.tgz`). `pkg` stays the last path segment

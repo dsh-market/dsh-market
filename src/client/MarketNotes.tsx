@@ -146,7 +146,7 @@ export function UpdateNotesContent({ notes, name, target, repoUrl, t, lang }: {
   const beyondTarget = notes.kind === 'release' ? notes.beyondTarget : undefined
   const versionOf = (value: string | null) => value?.replace(/^v(?=\d)/i, '')
   // Git history is returned only for an exact release match, which is the first item.
-  const expandedVersion = target !== null && /^[0-9a-f]{40}$/i.test(target) ? items[0]?.version : versionOf(target)
+  const expandedVersion = target !== null && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(target) ? items[0]?.version : versionOf(target)
   const snapshotRelease = beyondTarget === undefined ? release : null
   const matchesSnapshot = (item: typeof items[number]): boolean => snapshotRelease !== null &&
     ((snapshotRelease.tag !== null && snapshotRelease.tag === item.tag) || versionOf(snapshotRelease.tag) === versionOf(item.version))

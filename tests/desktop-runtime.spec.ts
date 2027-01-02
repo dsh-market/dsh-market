@@ -344,3 +344,22 @@ describe('Anywhere Labs install boundary (#215, #219, #272)', () => {
     await runtime.dispose()
   })
 })
+
+it('downloads full SHA-256 GitHub root pins without git and leaves subpaths alone (#1556)', async () => {
+  const sha = 'a'.repeat(64)
+  const pin = 'github:o/r#' + sha
+  const calls: (readonly string[])[] = []
+  const runtime = createDesktopPluginRuntime({
+    runPlugin(args) {
+      calls.push(args)
+      return { stdout: new PassThrough(), stderr: new PassThrough(), cancel: () => {},
+        done: Promise.resolve({ exitCode: 0, signal: null }) }
+    },
+  }, profileFixture(), '/tmp', 10000)
+  try {
+    for (const target of [pin, pin + '&path:/sub', pin.slice(0, -24)]) await runtime.runPlugin('desktop', ['add', target])
+    expect(calls[0]).toContain('https://codeload.github.com/o/r/tar.gz/' + sha)
+    expect(calls[1]).toContain(pin + '&path:/sub')
+    expect(calls[2]).toContain(pin.slice(0, -24))
+  } finally { await runtime.dispose() }
+})

@@ -138,16 +138,23 @@ export function repoOf(url: string): string | null {
  * Pinned to a SHA rather than `HEAD` on purpose. pnpm records whatever URL
  * it was given, and the profile's version detection reads the installed
  * commit back out of the lockfile by matching `codeload.github.com/owner/
- * repo/tar.gz/<40 hex>` (src/profile.ts). A `HEAD` URL installs fine and
+ * repo/tar.gz/<40 or 64 hex>` (src/profile.ts). A `HEAD` URL installs fine and
  * then reports no version forever, which is a worse outcome than being slow.
  *
  * @param repo - `owner/repo`.
- * @param sha - full 40-character commit SHA.
+ * @param sha - full 40- or 64-character commit SHA.
  * @param proxy - prefix proxy, or null to address codeload directly.
  */
 export function codeloadTarball(repo: string, sha: string, proxy: string | null): string {
   const direct = `https://codeload.github.com/${repo}/tar.gz/${sha}`
   return proxy === null ? direct : `${proxy}/${direct}`
+}
+
+// pnpm only recognizes 40-digit GitHub pins without consulting git.
+// Keep subpaths intact: a repository tarball would install the wrong package.
+export function githubDownloadTarget(spec: string): string {
+  const pin = /^github:([A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)#([0-9a-f]{64})$/i.exec(spec)
+  return pin === null ? spec : codeloadTarball(pin[1]!, pin[2]!, null)
 }
 
 /**
@@ -184,7 +191,7 @@ function repoFromTarget(spec: string): { repo: string; subpath: string | null } 
   // A codeload tarball, direct or proxied. Matched as a substring for the
   // same reason profile.ts does: the proxy sits in FRONT of the real URL,
   // so anchoring the pattern would see only the proxy's own hostname.
-  const tarball = /codeload\.github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/tar\.gz\/[0-9a-f]{40}/.exec(spec)
+  const tarball = /codeload\.github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/tar\.gz\/[0-9a-f]{40}(?:[0-9a-f]{24})?(?![0-9a-f])/.exec(spec)
   if (tarball !== null) return { repo: tarball[1]!, subpath: null }
   return null
 }
@@ -287,7 +294,7 @@ function refOfFragment(spec: string): string | null {
   if (fragmentAt === -1) return null
   for (const selector of spec.slice(fragmentAt + 1).split('&')) {
     if (selector === '' || selector.startsWith('path:/')) continue
-    if (/^[0-9a-f]{40}$/i.test(selector)) continue
+    if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(selector)) continue
     // A commit pin and a semver range both mean "the default branch is the
     // line to compare against".
     if (selector.startsWith('semver:')) continue
@@ -306,9 +313,9 @@ function refOfFragment(spec: string): string | null {
  */
 export function githubCommitOfTarget(spec: string): string | null {
   const shortcut = githubShortcut(spec)
-  const revision = shortcut === null ? null : /^github:[^#]+#([0-9a-f]{40})(?:&|$)/.exec(spec)
+  const revision = shortcut === null ? null : /^github:[^#]+#([0-9a-f]{40}(?:[0-9a-f]{24})?)(?:&|$)/.exec(spec)
   if (revision !== null) return revision[1]!
-  const tarball = /codeload\.github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/tar\.gz\/([0-9a-f]{40})(?:[?#][^\s]*)?$/.exec(spec)
+  const tarball = /codeload\.github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/tar\.gz\/([0-9a-f]{40}(?:[0-9a-f]{24})?)(?:[?#][^\s]*)?$/.exec(spec)
   return tarball === null ? null : tarball[1]!
 }
 
@@ -317,7 +324,7 @@ export function githubCommitOfTarget(spec: string): string | null {
  * Revision selectors are replaced; one valid `path:` selector is preserved.
  */
 export function githubTargetAtCommit(spec: string, sha: string): string | null {
-  if (!/^[0-9a-f]{40}$/.test(sha)) return null
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return null
   const parsed = githubShortcut(spec)
   if (parsed === null) return null
   return `github:${parsed.repo}#${sha}${parsed.subpath === null ? '' : `&path:/${parsed.subpath}`}`
@@ -383,7 +390,7 @@ export function gitAllowBuildsKey(name: string, spec: string): string | null {
  */
 export function codeloadAllowBuildsKey(name: string, spec: string, sha: string): string | null {
   const parsed = repoFromTarget(spec)
-  if (parsed === null || !/^[0-9a-f]{40}$/.test(sha)) return null
+  if (parsed === null || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return null
   return `${name}@https://codeload.github.com/${parsed.repo}/tar.gz/${sha}`
 }
 
@@ -402,7 +409,7 @@ export function codeloadAllowBuildsKey(name: string, spec: string, sha: string):
  * stable key and never instead of it.
  */
 export function pinnedGitAllowBuildsKey(name: string, spec: string, sha: string): string | null {
-  if (!/^[0-9a-f]{40}$/.test(sha)) return null
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return null
   const shorthand = parseHostShorthand(spec)
   if (shorthand !== null) {
     // GitHub keeps `codeloadAllowBuildsKey`, which knows the proxied spelling
@@ -470,7 +477,7 @@ export function githubRepoOfRemote(spec: string): string | null {
  *   stable key from `gitAllowBuildsKey` alongside.
  */
 export function pinnedAllowBuildsKeys(name: string, spec: string, sha: string): string[] {
-  if (!/^[0-9a-f]{40}$/.test(sha)) return []
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return []
   const githubRepo = repoFromTarget(spec)?.repo ?? githubRepoOfRemote(spec)
   if (githubRepo !== null) {
     // The git+https pinned form keeps the remote's own spelling (`.git` or
@@ -780,7 +787,7 @@ export function gitCommitOfTarget(spec: string): string | null {
   const hash = spec.indexOf('#')
   if (hash === -1) return null
   const frag = spec.slice(hash + 1).split(/[?&]/)[0] ?? ''
-  return /^[0-9a-f]{40}$/i.test(frag) ? frag.toLowerCase() : null
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(frag) ? frag.toLowerCase() : null
 }
 
 /**
@@ -800,7 +807,7 @@ export function gitCommitOfTarget(spec: string): string | null {
  *   with the `git+` prefix that means the same thing to both.
  */
 export function gitTargetAtCommit(spec: string, sha: string): string | null {
-  if (!/^[0-9a-f]{40}$/.test(sha)) return null
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return null
   if (!isGitHostedSpec(spec) || spec.startsWith('github:') || repoFromTarget(spec) !== null) return null
   const shorthand = parseHostShorthand(spec)
   if (shorthand !== null) {
@@ -861,7 +868,7 @@ export function gitUpdateTarget(spec: string): string | null {
     const hash = spec.indexOf('#')
     if (hash === -1) return `github:${github.repo}`
     const frag = spec.slice(hash + 1).split(/[?&]/)[0] ?? ''
-    if (/^[0-9a-f]{40}$/i.test(frag)) return `github:${github.repo}`
+    if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(frag)) return `github:${github.repo}`
     // Preserve branch/tag / path selectors the same way githubUpdateTarget does
     // for shortcuts — only full-SHA pins are dropped.
     if (frag.startsWith('path:/') || frag.startsWith('semver:')) {
@@ -881,7 +888,7 @@ export function gitUpdateTarget(spec: string): string | null {
   // replaced the plugin.
   if (/(?:^|&)path:/.test(fragment)) return spec
   const frag = fragment.split(/[?&]/)[0] ?? ''
-  return /^[0-9a-f]{40}$/i.test(frag) ? spec.slice(0, hash) : spec
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(frag) ? spec.slice(0, hash) : spec
 }
 
 /**

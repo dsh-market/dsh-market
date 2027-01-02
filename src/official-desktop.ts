@@ -24,7 +24,7 @@ import {
   withDeadline,
   type RepairReport,
 } from './pending-updates.ts'
-import { githubRefOfTarget, githubShortcut, isGitHostedSpec, NPM_NAME_RE, repoOfTarget } from './sources.ts'
+import { githubDownloadTarget, githubRefOfTarget, githubShortcut, isGitHostedSpec, NPM_NAME_RE, repoOfTarget } from './sources.ts'
 import { profileDir, readInstalledManifest, readInstalledVersion, readManifestDeps, readProfileManifestSnapshot } from './profile.ts'
 import { withIdleProfileAsync } from './pending-checkout-links.ts'
 import { defaultHostRuntimeFacts, hostPeerGate } from './verify.ts'
@@ -489,7 +489,7 @@ const GIT_HOSTS: Record<string, string> = { github: 'github.com', gitlab: 'gitla
  */
 function pinnedGitOrigin(spec: string): string | null {
   const hash = spec.indexOf('#')
-  if (hash === -1 || !/^[0-9a-f]{40}$/i.test(spec.slice(hash + 1))) return null
+  if (hash === -1 || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(spec.slice(hash + 1))) return null
   let location = spec.slice(0, hash)
   const shorthand = /^(github|gitlab|bitbucket):([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/i.exec(location)
   if (shorthand !== null) location = `${GIT_HOSTS[shorthand[1]!.toLowerCase()]!}/${shorthand[2]!}`
@@ -1058,7 +1058,7 @@ async function installOrReinstall(
   options: { requestId?: string; registry?: string; approvedBuilds?: readonly string[] },
   context?: UpdateContext,
 ): Promise<ManagedResult> {
-  const install = (): Promise<ManagedResult> => trackManagerWrite(manager.installBundle(spec, options))
+  const install = (): Promise<ManagedResult> => trackManagerWrite(manager.installBundle(githubDownloadTarget(spec), options))
   // dsh 0.2.2+ replaces an installed bundle in one call. Everything it cannot
   // express falls through to the remove-and-install path below, unchanged.
   // (Not awaited on a manager without it: the install call stays synchronous.)

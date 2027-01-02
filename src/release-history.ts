@@ -34,7 +34,7 @@ const RETRY_MS = 30_000
 const cache = new Map<string, { expires: number; result: Promise<RepositoryHistory | null> }>()
 
 export function isCommitId(value: string): boolean {
-  return /^[0-9a-f]{40}$/i.test(value)
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(value)
 }
 
 export function invalidateReleaseHistory(): void {

@@ -441,7 +441,7 @@ const SELF_NAMES = new Set(['dshmarket', 'dsh-market'])
  * was not (#446 by @Dave-12138). `github:owner/repo#publish` names the line
  * of development the user installed from; dropping it silently moved them to
  * the default branch on the next update — a source change wearing the word
- * "update". A 40-character hex selector is a pin worth discarding, and
+ * "update". A 40- or 64-character hex selector is a pin worth discarding, and
  * anything else is a choice worth preserving. A short hex string stays too:
  * it is indistinguishable from a branch named `abc1234`, and keeping a pin
  * by mistake only means the update is a no-op, while dropping a branch by
@@ -457,7 +457,7 @@ function githubUpdateTarget(spec: string): string {
     if (!selector.startsWith('path:/')) {
       // `semver:<range>` selects a release line, so it is preserved for the
       // same reason a branch is.
-      const isCommitPin = /^[0-9a-f]{40}$/i.test(selector)
+      const isCommitPin = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(selector)
       if (selector !== '' && !isCommitPin) {
         // Two refs in one fragment is not a shape pnpm produces; refuse to
         // guess which one the user meant and fall back to the bare repo.
@@ -2650,7 +2650,7 @@ export function mountMarketRoutes(
     const hash = spec.indexOf('#')
     if (hash === -1) return `${spec}#${commit}`
     // Drop a previous commit, keep every other fragment (`path:`, `semver:`).
-    const rest = spec.slice(hash + 1).split('&').filter(part => part !== '' && !/^[0-9a-f]{40}$/i.test(part))
+    const rest = spec.slice(hash + 1).split('&').filter(part => part !== '' && !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(part))
     return `${spec.slice(0, hash)}#${[commit, ...rest].join('&')}`
   }
 

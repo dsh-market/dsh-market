@@ -273,7 +273,7 @@ export function normalizeGitSpec(value: unknown): string | null {
   return spec
 }
 
-const FORMAT1_COMMIT_RE = /^[0-9a-f]{40}$/iu
+const FORMAT1_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu
 // Must match `GIT_SUBPATH_SELECTOR_RE` in `src/dsh-cli.ts` (`[A-Za-z0-9._-/]`).
 const FORMAT1_SUBPATH_RE = /^[A-Za-z0-9._/-]+$/u
 
@@ -424,7 +424,7 @@ function ownerFromUrl(url: string): string {
  *
  * Security boundary:
  * - Only validated npm package names (`NPM_NAME_RE`) and pinned HTTPS git
- *   commits (40-hex SHA + optional clean relative subpath) are accepted.
+ *   commits (40- or 64-hex SHA + optional clean relative subpath) are accepted.
  * - Custom per-entry `source.registry` URLs are intentionally ignored so an
  *   index cannot redirect package installs to an unconfigured registry without
  *   the user's or organization's `.npmrc`.
