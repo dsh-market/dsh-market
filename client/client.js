@@ -1062,6 +1062,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installedSortName: "名称",
 			installedSortNewest: "安装时间：新→旧",
 			installedSortOldest: "安装时间：旧→新",
+			installedSortUpdates: "可更新优先（本次）",
+			installedSortRestore: "恢复原排序",
 			installedAtLabel: "安装于",
 			updatedAtLabel: "最近更新",
 			installedAtUnknown: "市场没有记录安装时间（不是通过市场安装的）",
@@ -2190,6 +2192,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installedSortName: "Name",
 			installedSortNewest: "Install time: newest",
 			installedSortOldest: "Install time: oldest",
+			installedSortUpdates: "Updates first (once)",
+			installedSortRestore: "Restore order",
 			installedAtLabel: "Installed",
 			updatedAtLabel: "Last updated",
 			installedAtUnknown: "The market did not record an install time (installed another way)",
@@ -3317,6 +3321,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installedSortName: "名前",
 			installedSortNewest: "インストール日時：新しい順",
 			installedSortOldest: "インストール日時：古い順",
+			installedSortUpdates: "今回のみ更新可能なものを優先",
+			installedSortRestore: "元の順序に戻す",
 			installedAtLabel: "インストール",
 			updatedAtLabel: "最終更新",
 			installedAtUnknown: "この市場はインストール日時を記録していません（別の方法でインストールされました）",
@@ -4443,6 +4449,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			installedSortName: "Имя",
 			installedSortNewest: "Время установки: новые → старые",
 			installedSortOldest: "Время установки: старые → новые",
+			installedSortUpdates: "Сначала обновления (однократно)",
+			installedSortRestore: "Вернуть исходный порядок",
 			installedAtLabel: "Установлен",
 			updatedAtLabel: "Последнее обновление",
 			installedAtUnknown: "Магазин не записал время установки (плагин установлен не через магазин)",
@@ -16045,8 +16053,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* of the three. Same primitive, four options, one value — the list's order
 		* is a single choice, not a field plus a direction.
 		*/
-		function InstalledSortMenu({ value, onChange, t }) {
+		function InstalledSortMenu({ value, onChange, updatesFirst, onToggleUpdates, t }) {
 			const [open, setOpen] = (0, react.useState)(false);
+			const disabled = onToggleUpdates === void 0;
 			const items = (0, react.useMemo)(() => [
 				{
 					type: "label",
@@ -16068,13 +16077,31 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				{
 					id: "installed:oldest",
 					label: t("installedSortOldest")
+				},
+				{
+					type: "separator",
+					id: "is-sep"
+				},
+				{
+					id: "updates-first",
+					label: t(updatesFirst ? "installedSortRestore" : "installedSortUpdates"),
+					disabled
 				}
-			], [t]);
+			], [
+				t,
+				updatesFirst,
+				disabled
+			]);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 				open,
 				onClose: () => setOpen(false),
-				selectedIds: ["installed:" + value],
-				onSelect: (id) => onChange(id.slice(10)),
+				selectedIds: updatesFirst ? [] : ["installed:" + value],
+				onSelect: (id) => {
+					if (id === "updates-first") {
+						onToggleUpdates?.();
+						setOpen(false);
+					} else onChange(id.slice(10));
+				},
 				align: "end",
 				portal: true,
 				anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
@@ -26470,6 +26497,28 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		function InstalledTab({ c }) {
 			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupAction, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
 			const [hostPreviewOpen, setHostPreviewOpen] = (0, react.useState)(false);
+			const [updateOrder, setUpdateOrder] = (0, react.useState)(null);
+			const listEntries = (0, react.useMemo)(() => {
+				if (updateOrder === null) return orderedInstalledEntries;
+				const position = (name) => updateOrder.get(name) ?? updateOrder.size;
+				return orderedInstalledEntries.slice().sort(([a], [b]) => position(a) - position(b));
+			}, [orderedInstalledEntries, updateOrder]);
+			const priority = ([name, spec]) => {
+				const status = updates[name];
+				if (!status || status.restoreRequired || status.kind === "generation" || isGenerationSpec(String(spec)) || effectiveDisabledSet.has(name) || c.quietUpdateSet.has(name) || updatedNames.includes(name) || hostBusyNames.has(name) || updatingName === name || pendingBackup !== null && !installedFiles.includes(name)) return 2;
+				const waiting = status.profileBlocked !== void 0 ? profileBlockedEndKnown(status.profileBlocked) : status.heldUpdate !== void 0;
+				if (!status.updateAvailable && !waiting || c.installedBlocked(name)) return 2;
+				return status.updateAvailable ? 0 : 1;
+			};
+			const toggleUpdateOrder = () => {
+				if (updateOrder !== null) return setUpdateOrder(null);
+				const ranked = orderedInstalledEntries.map((entry) => ({
+					name: entry[0],
+					rank: priority(entry)
+				}));
+				ranked.sort((a, b) => a.rank - b.rank);
+				setUpdateOrder(new Map(ranked.map(({ name }, index) => [name, index])));
+			};
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.installedTopRow,
@@ -26483,7 +26532,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 							type: "button",
 							className: installedView === "groups" ? `${Market_module_css_default.viewBtn} ${Market_module_css_default.viewOn}` : Market_module_css_default.viewBtn,
-							onClick: () => setInstalledView("groups"),
+							onClick: () => {
+								setUpdateOrder(null);
+								setInstalledView("groups");
+							},
 							children: t("tabGroups")
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -26510,7 +26562,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}),
 						installedView === "list" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InstalledSortMenu, {
 							value: installedSort,
-							onChange: setInstalledSort,
+							onChange: (sort) => {
+								setUpdateOrder(null);
+								setInstalledSort(sort);
+							},
+							updatesFirst: updateOrder !== null,
+							onToggleUpdates: updateOrder !== null || orderedInstalledEntries.some((entry) => priority(entry) < 2) ? toggleUpdateOrder : void 0,
 							t
 						}),
 						installedView === "groups" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [!creatingGroup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
@@ -26880,7 +26937,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					minColumns: 1,
 					balance: false,
 					className: Market_module_css_default.masonryInstalled,
-					items: orderedInstalledEntries.filter(([name, spec]) => {
+					items: listEntries.filter(([name, spec]) => {
 						const needle = qInstalled.trim().toLowerCase();
 						if (needle === "") return true;
 						if (name.toLowerCase().includes(needle)) return true;

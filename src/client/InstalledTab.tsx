@@ -2,7 +2,7 @@
  * The Installed tab: list and groups views, update/notes rows, install-task rows and per-plugin menus.
  */
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button, DisclosureRow, Input, Menu, StateDot, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
 import { SearchInput } from './SearchInput.tsx'
@@ -47,6 +47,7 @@ import {
 import { CardTip, ConfirmCopyButton, HOVER_TIP_DELAY_MS, IconBellOff, IconClock, IconPlus } from './MarketCardParts.tsx'
 import { NOTE_MAX } from './market-constants.ts'
 import type { MarketStateCtx } from './market-state.tsx'
+import type { MarketInstallCtx } from './market-install.ts'
 import type { MarketGroupsBackupCtx } from './market-groups-backup.ts'
 import type { MarketRenderCtx } from './market-render.tsx'
 import type { MarketSyncCtx } from './market-sync.ts'
@@ -67,13 +68,14 @@ type InstalledTabCtx = { props: MarketSectionProps }
     'setWhyOpen' | 'showTheirs' | 't' | 'togglingName' | 'updateCheck' | 'updatedNames' | 'updates' |
     'updatingName' | 'whyOpen'>
   & Pick<MarketSyncCtx, 'catalogInstalled' | 'effectiveDisabledSet' | 'updateExemptSet'>
+  & Pick<MarketInstallCtx, 'installedBlocked'>
   & Pick<MarketOperationsCtx,
     'askRestore' | 'askSourceMigration' | 'doCancel' | 'doUpdate' | 'openNotes' | 'saveNote' |
     'toggleUpdateExempt'>
   & Pick<MarketGroupsBackupCtx,
     'cancelCreateGroup' | 'dependencyOnlyNames' | 'doAssign' | 'doCreateGroup' | 'doDeleteGroup' |
     'doGroupAction' | 'doGroupToggle' | 'doRemoveMember' | 'doToggle' | 'ignoredUpdateSet' | 'openAddPanel' |
-    'toggleCollapsedGroup' | 'unignoreUpdateNotice'>
+    'quietUpdateSet' | 'toggleCollapsedGroup' | 'unignoreUpdateNotice'>
   & Pick<MarketRenderCtx,
     'authoredDescription' | 'batchActions' | 'canOrganizeByCategory' | 'doOrganizeByCategory' |
     'groupQuery' | 'installedBlurb' | 'installedThemeNames' | 'matchesInstalledQuery' | 'onOffSwitch' |
@@ -100,6 +102,32 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
     updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen,
   } = c
   const [hostPreviewOpen, setHostPreviewOpen] = useState(false)
+  // Snapshot positions only on request (#1477). Late checks and dismissals
+  // must not move cards (#1437), and the rows still need live specs.
+  const [updateOrder, setUpdateOrder] = useState<ReadonlyMap<string, number> | null>(null)
+  const listEntries = useMemo(() => {
+    if (updateOrder === null) return orderedInstalledEntries
+    const position = (name: string) => updateOrder.get(name) ?? updateOrder.size
+    return orderedInstalledEntries.slice().sort(([a], [b]) => position(a) - position(b))
+  }, [orderedInstalledEntries, updateOrder])
+  const priority = ([name, spec]: typeof orderedInstalledEntries[number]) => {
+    const status = updates[name]
+    if (!status || status.restoreRequired || status.kind === 'generation' || isGenerationSpec(String(spec))
+      || effectiveDisabledSet.has(name) || c.quietUpdateSet.has(name) || updatedNames.includes(name)
+      || hostBusyNames.has(name) || updatingName === name || (pendingBackup !== null && !installedFiles.includes(name))) return 2
+    const waiting = status.profileBlocked !== undefined
+      ? profileBlockedEndKnown(status.profileBlocked)
+      : status.heldUpdate !== undefined
+    if ((!status.updateAvailable && !waiting) || c.installedBlocked(name)) return 2
+    // A safe version can be offered while a newer release is still held.
+    return status.updateAvailable ? 0 : 1
+  }
+  const toggleUpdateOrder = () => {
+    if (updateOrder !== null) return setUpdateOrder(null)
+    const ranked = orderedInstalledEntries.map(entry => ({ name: entry[0], rank: priority(entry) }))
+    ranked.sort((a, b) => a.rank - b.rank)
+    setUpdateOrder(new Map(ranked.map(({ name }, index) => [name, index])))
+  }
   return (
     <>
       {/* On the Plugins page the update actions live here, beside the rows
@@ -107,7 +135,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
       <div className={css.installedTopRow}>
         <div className={css.viewBar}>
           <button type="button" className={installedView === 'list' ? `${css.viewBtn} ${css.viewOn}` : css.viewBtn} onClick={() => setInstalledView('list')}>{t('tabList')}</button>
-          <button type="button" className={installedView === 'groups' ? `${css.viewBtn} ${css.viewOn}` : css.viewBtn} onClick={() => setInstalledView('groups')}>{t('tabGroups')}</button>
+          <button type="button" className={installedView === 'groups' ? `${css.viewBtn} ${css.viewOn}` : css.viewBtn} onClick={() => { setUpdateOrder(null); setInstalledView('groups') }}>{t('tabGroups')}</button>
         </div>
         <div className={css.installedBatch}>{batchActions}</div>
       </div>
@@ -123,7 +151,13 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
             sort them by install time would silently rearrange
             something that is not sorted by anything else. */}
         {installedView === 'list' && (
-          <InstalledSortMenu value={installedSort} onChange={setInstalledSort} t={t} />
+          <InstalledSortMenu
+            value={installedSort}
+            onChange={sort => { setUpdateOrder(null); setInstalledSort(sort) }}
+            updatesFirst={updateOrder !== null}
+            onToggleUpdates={updateOrder !== null || orderedInstalledEntries.some(entry => priority(entry) < 2) ? toggleUpdateOrder : undefined}
+            t={t}
+          />
         )}
         {installedView === 'groups' && (
           <>
@@ -426,7 +460,7 @@ export function InstalledTab({ c }: { c: InstalledTabCtx }) {
                 minColumns={1}
                 balance={false}
                 className={css.masonryInstalled}
-                items={orderedInstalledEntries
+                items={listEntries
                 .filter(([name, spec]) => {
                   const needle = qInstalled.trim().toLowerCase()
                   if (needle === '') return true
