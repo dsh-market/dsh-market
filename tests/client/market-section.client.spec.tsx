@@ -8617,6 +8617,53 @@ describe('installed masonry layout (#273)', () => {
       .toEqual(['alpha', 'beta', 'gamma', 'delta'])
   })
 
+  it('temporarily puts updates then waiting rows first without changing the saved sort (#1477)', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    const names = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'fox', 'golf', 'hotel', 'india', 'juliet']
+    const installed = Object.fromEntries(names.map(name => [name, '^1.0.0']))
+    const ready = { kind: 'npm', latest: '2.0.0', updateAvailable: true }
+    const heldUpdate = { latest: '3.0.0', until: '2999-11-19T04:56:47.000Z' }
+    const blocked = { name: 'other', version: '1.0.0', readyAt: heldUpdate.until }
+    localStorage.setItem('dshm-sort-v1', JSON.stringify({ installed: 'name' }))
+    stubFetch({
+      '/dsh-market/installed': { profile: 'web', installed, live: [], disabled: ['alpha'], updateExempt: ['echo'] },
+      '/dsh-market/updates': { updates: {
+        alpha: ready, bravo: { updateAvailable: false, heldUpdate },
+        charlie: { kind: 'generation', latest: '2.0.0', updateAvailable: false },
+        delta: { ...ready, heldUpdate, eligibleVersion: '2.0.0' }, echo: ready,
+        fox: { updateAvailable: false, profileBlocked: blocked },
+        golf: { updateAvailable: false, heldUpdate, profileBlocked: { ...blocked, readyAt: null } },
+        hotel: { ...ready, restoreRequired: true }, india: ready,
+      } },
+    })
+    const { container } = render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    const rows = () => [...container.querySelectorAll('[class*="irowNameText"]')].map(el => el.textContent)
+    await screen.findByText('juliet')
+    expect(rows()).toEqual(names)
+    const choose = async (label: string) => {
+      fireEvent.click(screen.getByRole('button', { name: en.installedSort }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+    }
+    await choose('Updates first (once)')
+    const snapshot = ['delta', 'india', 'bravo', 'fox', 'alpha', 'charlie', 'echo', 'golf', 'hotel', 'juliet']
+    expect(rows()).toEqual(snapshot)
+    expect(JSON.parse(localStorage.getItem('dshm-sort-v1')!).installed).toBe('name')
+    // Dismissing a notice changes priority but must not move the remaining cards.
+    await ignoreRowUntilRestart('delta')
+    expect(rows()).toEqual(snapshot)
+    await choose('Restore order')
+    expect(rows()).toEqual(names)
+    await choose('Updates first (once)')
+    expect(rows().slice(0, 3)).toEqual(['india', 'bravo', 'fox'])
+    fireEvent.click(screen.getByRole('button', { name: en.tabGroups }))
+    fireEvent.click(screen.getByRole('button', { name: en.tabList }))
+    expect(rows()).toEqual(names)
+    await choose('Updates first (once)')
+    fireEvent.click(screen.getByRole('button', { name: en.tabDiscover }))
+    await openInstalled()
+    expect(rows()).toEqual(names)
+  })
+
   it('lists enabled plugins ahead of disabled ones (#745)', async () => {
     const media = {
       matches: false,

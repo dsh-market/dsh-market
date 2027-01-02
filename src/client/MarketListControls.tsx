@@ -202,21 +202,35 @@ export function FilterMenu({
  * of the three. Same primitive, four options, one value — the list's order
  * is a single choice, not a field plus a direction.
  */
-export function InstalledSortMenu({ value, onChange, t }: { value: InstalledSort; onChange: (sort: InstalledSort) => void; t: Translate }) {
+export function InstalledSortMenu({ value, onChange, updatesFirst, onToggleUpdates, t }: {
+  value: InstalledSort
+  onChange: (sort: InstalledSort) => void
+  updatesFirst: boolean
+  onToggleUpdates: (() => void) | undefined
+  t: Translate
+}) {
   const [open, setOpen] = useState(false)
+  const disabled = onToggleUpdates === undefined
   const items = useMemo<MenuEntry[]>(() => [
     { type: 'label', id: 'is-label', text: t('installedSortLabel') },
     { id: 'installed:default', label: t('installedSortDefault') },
     { id: 'installed:name', label: t('installedSortName') },
     { id: 'installed:newest', label: t('installedSortNewest') },
     { id: 'installed:oldest', label: t('installedSortOldest') },
-  ], [t])
+    { type: 'separator', id: 'is-sep' },
+    { id: 'updates-first', label: t(updatesFirst ? 'installedSortRestore' : 'installedSortUpdates'), disabled },
+  ], [t, updatesFirst, disabled])
   return (
     <Menu
       open={open}
       onClose={() => setOpen(false)}
-      selectedIds={['installed:' + value]}
-      onSelect={id => onChange(id.slice('installed:'.length) as InstalledSort)}
+      selectedIds={updatesFirst ? [] : ['installed:' + value]}
+      onSelect={id => {
+        if (id === 'updates-first') {
+          onToggleUpdates?.()
+          setOpen(false)
+        } else onChange(id.slice('installed:'.length) as InstalledSort)
+      }}
       align="end"
       portal
       anchor={(
