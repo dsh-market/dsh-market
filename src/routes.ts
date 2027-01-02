@@ -83,7 +83,7 @@ import { applyProfileBlockers, checkUpdates, isUpdatablePlugin, compareVersions,
 import { isExactReleaseVersion, isStableReleaseVersion } from './release-candidates.ts'
 import { createUpdateNotificationMonitor, type UpdateNotificationInventory, type UpdateNotificationSnapshot } from './update-notifications.ts'
 import { DEFAULT_UPDATE_CHECK_INTERVAL_HOURS, isUpdateCheckIntervalHours } from './update-notification-settings.ts'
-import { createThemeManager, type LoaderEntry } from './themes.ts'
+import { createThemeManager, type LoaderEntry, ThemeActivationInterrupted } from './themes.ts'
 import {
   DEFAULT_BODY_STALL_TIMEOUT_MS,
   LARGE_BODY_TOTAL_TIMEOUT_MS,
@@ -1048,7 +1048,14 @@ export function mountMarketRoutes(
     // A best-effort theme update can settle while its fiber is still up.
     if (disposed || !pendingBootDisables?.has(name)) return
     if (!loaderRowsOf(name).some(row => row.live)) pendingBootDisables.delete(name)
-  })
+  }, () => disposed)
+
+  const sendInterruptedSwitch = (response: ServerResponse): void => {
+    sendJson(response, 503, {
+      ok: false, failureCode: 'MARKET_UNLOADED',
+      error: '插件市场已重新加载，请刷新后确认插件状态。 / The market reloaded. Refresh to check the plugin state.',
+    })
+  }
 
   function readStateForChange(): MarketState {
     const fresh = readMarketState(activeProfileDir, 'throw')
@@ -1513,7 +1520,9 @@ export function mountMarketRoutes(
    * user asked for OFF, and a failed unmount leaves the plugin live only for
    * this session. There the durable disable is the contract, not an error.
    */
-  async function setPluginEnabled(name: string, enabled: boolean, keepOff?: ReadonlySet<string>, hostReplays = false): Promise<{ ok: boolean; reason?: string }> {
+  async function setPluginEnabled(
+    name: string, enabled: boolean, keepOff?: ReadonlySet<string>, hostReplays = false, checkActive?: () => void,
+  ): Promise<{ ok: boolean; reason?: string }> {
     const dir = activeProfileDir
     const wasDisabled = disabled.has(name)
     if (enabled) disabled.delete(name)
@@ -1583,7 +1592,8 @@ export function mountMarketRoutes(
         }
       }
     } else {
-      await disableLivePlugin(name, carrierRowIds(dir, name).length > 0)
+      await disableLivePlugin(name, carrierRowIds(dir, name).length > 0, checkActive)
+      checkActive?.()
       // The persisted flag applies on the next composition even if the
       // unmount did not finish in this process.
       ok = true
@@ -1599,9 +1609,12 @@ export function mountMarketRoutes(
     return { ok, reason }
   }
 
-  async function disableLivePlugin(name: string, carrier: boolean): Promise<void> {
+  async function disableLivePlugin(name: string, carrier: boolean, checkActive?: () => void): Promise<void> {
     // The carrier and what it replaces must switch in one composition.
-    if (!carrier && !await hotUnmount(name)) await themes.setEntryDisabled(name, true)
+    if (!carrier && !await hotUnmount(name)) {
+      checkActive?.()
+      await themes.setEntryDisabled(name, true, false, false, undefined, checkActive)
+    }
     pendingBootDisables?.delete(name)
   }
 
@@ -1821,6 +1834,12 @@ export function mountMarketRoutes(
     const { ok: liveOk, reason: liveReason } = await (switchLive === undefined
       ? setPluginEnabled(name, enabled, keepOff, replayWaitMs > 0)
       : switchLive(keepOff))
+    // A theme switch can outlive its market even while a patch write waits
+    // in the shared queue. Check there and before continuing or rolling back.
+    const checkActive = switchLive && (() => {
+      if (disposed) throw new ThemeActivationInterrupted()
+    })
+    checkActive?.()
     let ok = liveOk
     let reason = liveReason
     // Durable patch-layer write (port of dsh-plugin-hub): the package's
@@ -1919,7 +1938,8 @@ export function mountMarketRoutes(
       let targets: string[] = []
       const flipped: { rowId: string; removedMarketName?: string }[] = []
       if (componentPatch !== null) {
-        const result = await writeComponentSwitchPatch(userPatchPath, name, componentPatch, enabled)
+        const result = await writeComponentSwitchPatch(userPatchPath, name, componentPatch, enabled, checkActive)
+        checkActive?.()
         if (!result.ok) patchWrite = result
       } else {
         targets = enabled
@@ -1941,8 +1961,9 @@ export function mountMarketRoutes(
         // its bundle row can also return through recovery, not user intent.
         const recordModuleName = stackToggle && !cleanOnly && namedRows.has(rowId)
         const result: Awaited<ReturnType<typeof enableRow>> = enabled
-          ? await enableRow(userPatchPath, rowId, { cleanOnly, expectedName, packageName: name })
+          ? await enableRow(userPatchPath, rowId, { cleanOnly, expectedName, packageName: name, checkActive })
           : await disableRow(userPatchPath, rowId, { expectedName, recordModuleName, packageName: name })
+        checkActive?.()
         if (result.ok) {
           flipped.push({ rowId, removedMarketName: result.removedMarketName })
           continue
@@ -1969,7 +1990,8 @@ export function mountMarketRoutes(
             if (removedMarketName !== undefined || (rowIsOurs(rowId) && prePatch.disables.includes(rowId))) {
               const expectedName = removedMarketName ?? expectedNameFor(rowId)
               const recordModuleName = removedMarketName !== undefined
-              const back = await disableRow(userPatchPath, rowId, { expectedName, recordModuleName, packageName: name })
+              const back = await disableRow(userPatchPath, rowId, { expectedName, recordModuleName, packageName: name, checkActive })
+              checkActive?.()
               if (!back.ok) logEvent('warn', 'toggle', `${name}: patch row ${rowId} could not be put back — ${back.reason}`)
             } else if (prePatch === null || !rowIsOurs(rowId) || !prePatch.forced.includes(rowId)) {
               // A row already forced on before this call got nothing from
@@ -1987,7 +2009,7 @@ export function mountMarketRoutes(
               logEvent('warn', 'toggle', `${name}: dsh.profile.bundles rollback failed — ${bundleSwitch.reason}`)
             }
           }
-          if (wasDisabled) await setPluginEnabled(name, false)
+          if (wasDisabled) await setPluginEnabled(name, false, undefined, false, checkActive)
           // #575: a failed enable leaves the plugin as it was, and the
           // reply has to say so — otherwise the switch shows a state the
           // rollback just undid.
@@ -6290,6 +6312,7 @@ export function mountMarketRoutes(
           const name = typeof body.name === 'string' ? body.name : ''
           const installed = readInstalled(config.profile, activeProfileDir)
           const themeNames = await themes.installedThemeNames()
+          if (disposed) return sendInterruptedSwitch(response)
           if (installed[name] === undefined || !themeNames.has(name)) {
             sendJson(response, 400, { error: 'not an installed theme' })
             return
@@ -6305,13 +6328,14 @@ export function mountMarketRoutes(
           const result = stateUnavailable || pendingBootDisables !== undefined
             ? await withMutationQueued(activate)
             : await activate()
-          if (!result) return sendDrainGate(response, { ok: false, reason: 'market-unloaded', ids: [] })
+          if (!result || disposed) return sendInterruptedSwitch(response)
           const { ok: activated, reason } = result
           logEvent(activated ? 'info' : 'error', 'use-skin', `${name}: ${activated ? 'active' : 'failed'}`)
           sendJson(response, activated ? 200 : 502, {
             ok: activated, live: listLiveHotMounts(), ...(reason === undefined ? {} : { error: reason }),
           })
         } catch (error) {
+          if (error instanceof ThemeActivationInterrupted) return sendInterruptedSwitch(response)
           const message = error instanceof Error ? error.message : String(error)
           logEvent('error', 'use-skin', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
@@ -6382,7 +6406,9 @@ export function mountMarketRoutes(
           syncDisabledAndGroupsFromDisk()
           pendingRollbacks.clear()
           let themeFailure: string | undefined
-          const layers = enabled && (await themes.installedThemeNames()).has(name)
+          const isTheme = enabled && (await themes.installedThemeNames()).has(name)
+          if (enabled && disposed) return sendInterruptedSwitch(response)
+          const layers = isTheme
             // Theme exclusivity stays a Themes-page concern: enabling a theme
             // deactivates the previously active one, so only the last-enabled
             // theme is live (same semantics as use-skin).
@@ -6451,6 +6477,7 @@ export function mountMarketRoutes(
             })
           })
         } catch (error) {
+          if (error instanceof ThemeActivationInterrupted) return sendInterruptedSwitch(response)
           const message = error instanceof Error ? error.message : String(error)
           logEvent('error', 'toggle', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })
@@ -7018,6 +7045,7 @@ export function mountMarketRoutes(
             if (action === 'toggle') {
               const installed = installedNames()
               const themeNames = await themes.installedThemeNames()
+              if (disposed) return sendInterruptedSwitch(response)
               const name = typeof body.name === 'string' ? body.name : ''
               const enabled = body.enabled === true
               if (groups[name] === undefined) {
@@ -7043,6 +7071,7 @@ export function mountMarketRoutes(
                   // which control flipped a plugin must not change what is on disk.
                   result = await switchPluginLayers(member, enabled, undefined, replayDeadline)
                 }
+                if (disposed) return sendInterruptedSwitch(response)
                 if (!result.ok) {
                   failures.push(member)
                   failureReason ??= result.reason
@@ -7096,6 +7125,7 @@ export function mountMarketRoutes(
             await applyAction()
           }
         } catch (error) {
+          if (error instanceof ThemeActivationInterrupted) return sendInterruptedSwitch(response)
           const message = error instanceof Error ? error.message : String(error)
           logEvent('error', 'groups', `route error: ${routeErrorLogDetail(error)}`)
           sendJson(response, 500, { error: message })

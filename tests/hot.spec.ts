@@ -13,7 +13,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { load } from 'js-yaml'
-import { bundleDeclaredDependencyOwners, hotMount, hotUnmount, listHotMounts, mountClientOnlyDeps, parseSimplePatch, patchBlockerReason, resetHotState, resolveProfileEntry, scanPatch } from '../src/hot.ts'
+import { bundleDeclaredDependencyOwners, hotMount, hotUnmount, listHotMounts, mountClientOnlyDeps, parseSimplePatch, patchBlockerReason, readDisabled, resetHotState, resolveProfileEntry, scanPatch, writeDisabled } from '../src/hot.ts'
+import { createThemeManager, ThemeActivationInterrupted } from '../src/themes.ts'
+import * as registryApi from '../src/registry.ts'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
 
 // The harness-vendored Include class is not importable in the unit lane;
@@ -504,6 +506,42 @@ describe('hotMount activation timeout guard', () => {
       await assertion
     } finally {
       vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('theme activation during a market reload', () => {
+  it.each([false, true])('leaves the replacement handle and choices alone when a late mount settles (reject: %s)', async reject => {
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-'))
+    const registry = vi.spyOn(registryApi, 'loadRegistry').mockRejectedValue(new Error('offline'))
+    const oldDispose = vi.fn()
+    const newDispose = vi.fn()
+    let disposed = false
+    try {
+      clientOnlyPkg(dir, 'example')
+      const host = {
+        loader: { entries: () => [] },
+        plugin: () => ({
+          await: async () => {
+            disposed = true
+            resetHotState()
+            await hotMount({ plugin: () => ({ await: async () => {}, dispose: newDispose }) }, dir, 'example')
+            writeDisabled(dir, new Set(['unrelated']))
+            if (reject) throw new Error('old mount failed')
+          },
+          dispose: oldDispose,
+        }),
+      }
+      const manager = createThemeManager(host, 'web', new Set(), dir, undefined, () => disposed)
+      await expect(manager.activateTheme('example')).rejects.toThrow(ThemeActivationInterrupted)
+      expect([...readDisabled(dir)]).toEqual(['unrelated'])
+      expect(oldDispose).toHaveBeenCalledTimes(1)
+      expect(newDispose).not.toHaveBeenCalled()
+      expect(await hotUnmount('example')).toBe(true)
+      expect(newDispose).toHaveBeenCalledTimes(1)
+    } finally {
+      registry.mockRestore()
       rmSync(dir, { recursive: true, force: true })
     }
   })

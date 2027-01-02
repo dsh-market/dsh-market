@@ -38,7 +38,7 @@ export interface ThemeHost {
 /** Manages theme exclusivity for one profile. */
 export interface ThemeManager {
   installedThemeNames(): Promise<Set<string>>
-  setEntryDisabled(name: string, disabledFlag: boolean, requireLive?: boolean, rejectPending?: boolean, keepOff?: ReadonlySet<string>): Promise<boolean>
+  setEntryDisabled(name: string, disabledFlag: boolean, requireLive?: boolean, rejectPending?: boolean, keepOff?: ReadonlySet<string>, checkActive?: () => void): Promise<boolean>
   activateTheme(name: string, keepOff?: ReadonlySet<string>): Promise<ThemeActivationResult>
 }
 
@@ -47,6 +47,9 @@ interface ThemeActivationResult {
   /** Verified component failure before rolling back the attempted switch. */
   reason?: string
 }
+
+/** A replacement market owns the profile now, including any rollback. */
+export class ThemeActivationInterrupted extends Error {}
 
 /**
  * Whether an installed package declares itself a skin.
@@ -132,6 +135,7 @@ export function createThemeManager(
   disabledThemes: Set<string>,
   explicitDir?: string,
   onStopped?: (name: string) => void,
+  disposed?: () => boolean,
 ): ThemeManager {
   const activeProfileDir = profileDir(profile, explicitDir)
   /** Installed package names classified as themes by the registry's theme category. */
@@ -252,6 +256,7 @@ export function createThemeManager(
    */
   async function setEntryDisabled(
     name: string, disabledFlag: boolean, requireLive = false, rejectPending = false, keepOff?: ReadonlySet<string>,
+    checkActive?: () => void,
   ): Promise<boolean> {
     const previous: { entry: LoaderEntry; disabled: boolean | null | undefined; live: boolean }[] = []
     try {
@@ -296,6 +301,7 @@ export function createThemeManager(
         // plain re-update no-ops on the empty diff. Force the update and verify
         // the live state, retrying until reality matches the flag.
         for (let attempt = 0; attempt < 3; attempt++) {
+          checkActive?.()
           try {
             await updateEntry(entry, disabledFlag ? true : null)
             found = true
@@ -314,6 +320,7 @@ export function createThemeManager(
             }
             break
           }
+          checkActive?.()
           const live = isLiveFiber(entry.fiber)
           if (live !== disabledFlag) break
           await new Promise(resolvePromise => setTimeout(resolvePromise, 200))
@@ -370,19 +377,29 @@ export function createThemeManager(
    * set is what lets the next attempt try it again.
    */
   async function activateTheme(name: string, keepOff?: ReadonlySet<string>): Promise<ThemeActivationResult> {
-    const stopFailedMount = async (theme: string): Promise<boolean> =>
-      !listHotMounts().includes(theme) || await hotUnmount(theme)
+    // An await can span profile HMR. Even the failure path must stop:
+    // hot handles are keyed by package and may already belong to the new market.
+    const checkActive = (): void => {
+      if (disposed?.()) throw new ThemeActivationInterrupted()
+    }
+    const switchEntry = (theme: string, off: boolean, keep?: ReadonlySet<string>) =>
+      setEntryDisabled(theme, off, false, false, keep, checkActive)
+    const stopFailedMount = async (theme: string): Promise<boolean> => {
+      const stopped = !listHotMounts().includes(theme) || await hotUnmount(theme)
+      checkActive()
+      return stopped
+    }
+    checkActive()
     const themes = await installedThemeNames()
+    checkActive()
     const stopped: { name: string; kind: 'hot' | 'entry' }[] = []
     for (const other of themes) {
       if (other === name) continue
-      if (listHotMounts().includes(other)) {
-        if (await hotUnmount(other)) stopped.push({ name: other, kind: 'hot' })
-        disabledThemes.add(other)
-      } else if (await setEntryDisabled(other, true)) {
-        stopped.push({ name: other, kind: 'entry' })
-        disabledThemes.add(other)
-      }
+      const hot = listHotMounts().includes(other)
+      const off = hot ? await hotUnmount(other) : await switchEntry(other, true)
+      checkActive()
+      if (off) stopped.push({ name: other, kind: hot ? 'hot' : 'entry' })
+      if (hot || off) disabledThemes.add(other)
     }
     // Only these themes were actually stopped. A catalog match alone
     // must not cancel a pending boot disable if the update failed.
@@ -394,23 +411,29 @@ export function createThemeManager(
       reason = hotMountFailure(name, activeProfileDir)
       if (reason === null) return { ok: true }
     } else {
-      if (await setEntryDisabled(name, false, false, false, keepOff)) return { ok: true }
-      const mount = await hotMount(host, activeProfileDir, name, keepOff)
+      const enabled = await switchEntry(name, false, keepOff)
+      checkActive()
+      if (enabled) return { ok: true }
+      const mount = await hotMount(host, activeProfileDir, name, keepOff, disposed)
+      checkActive()
       if (mount.ok) return { ok: true }
       reason = mount.retained === true ? mount.reason : null
     }
     const failure = reason === null ? { ok: false } : { ok: false, reason }
     if (!await stopFailedMount(name)) return failure
     for (const previous of stopped) {
+      checkActive()
       const back = previous.kind === 'hot'
-        ? (await hotMount(host, activeProfileDir, previous.name)).ok
-        : await setEntryDisabled(previous.name, false)
+        ? (await hotMount(host, activeProfileDir, previous.name, undefined, disposed)).ok
+        : await switchEntry(previous.name, false)
+      checkActive()
       if (back) disabledThemes.delete(previous.name)
       else {
         logEvent('warn', 'theme', `${previous.name}: could not be restored after ${name} failed to start`)
         if (previous.kind === 'hot' && !await stopFailedMount(previous.name)) break
       }
     }
+    checkActive()
     writeDisabled(activeProfileDir, disabledThemes)
     return failure
   }

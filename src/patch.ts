@@ -863,8 +863,12 @@ export function writeComponentSwitchPatch(
   packageName: string,
   patch: ComponentSwitchPatch,
   enabled: boolean,
+  checkActive?: () => void,
 ): Promise<PatchWrite & { change?: ComponentPatchChange }> {
-  return queuedWrite(async () => commitComponentSwitchPatch(patchPath, packageName, patch, enabled))
+  return queuedWrite(async () => {
+    checkActive?.()
+    return commitComponentSwitchPatch(patchPath, packageName, patch, enabled)
+  })
 }
 
 /** The OFF transaction calls this while holding the host profile lock. */
@@ -1078,12 +1082,13 @@ function appendPatchEntry(patchPath: string, block: string, text: string, publis
 export function disableRow(
   patchPath: string,
   rowId: string,
-  options: { expectedName?: string | null; recordModuleName?: boolean; packageName?: string } = {},
+  options: { expectedName?: string | null; recordModuleName?: boolean; packageName?: string; checkActive?: () => void } = {},
 ): Promise<{ ok: boolean; reason: string | null }> {
   const expected = options.expectedName ?? null
   const name = options.recordModuleName === true && expected !== null
     && isNamedSwitchModule(expected, options.packageName ?? expected) ? expected : null
   return queuedWrite(async () => {
+    options.checkActive?.()
     if (!ROW_ID_RE.test(rowId)) {
       return { ok: false, reason: `行 id 含特殊字符,不支持写入补丁层 / row id ${rowId} cannot be written to the patch layer` }
     }
@@ -1226,11 +1231,12 @@ function hasUnblockedRowEntry(text: string, rowId: string, expected: string | nu
 export function enableRow(
   patchPath: string,
   rowId: string,
-  options: { cleanOnly?: boolean; expectedName?: string | null; packageName?: string } = {},
+  options: { cleanOnly?: boolean; expectedName?: string | null; packageName?: string; checkActive?: () => void } = {},
 ): Promise<{ ok: boolean; reason: string | null; removedMarketName?: string }> {
   const cleanOnly = options.cleanOnly === true
   const expected = options.expectedName ?? null
   return queuedWrite(async () => {
+    options.checkActive?.()
     if (!ROW_ID_RE.test(rowId)) {
       return { ok: false, reason: `行 id 含特殊字符,不支持写入补丁层 / row id ${rowId} cannot be written to the patch layer` }
     }
