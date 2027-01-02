@@ -25,6 +25,7 @@ import { sameOrigin, setRequestGateSource, setTrustedHostsSource } from '../src/
 import { clearBrokenPluginState, readMarketState, writeMarketState } from '../src/hot.ts'
 import { configurePersistentLog, logEvent, readPersistentLog } from '../src/log.ts'
 import * as orderApi from '../src/order.ts'
+import * as patchApi from '../src/patch.ts'
 import * as registryApi from '../src/registry.ts'
 import * as catalogsApi from '../src/catalogs.ts'
 import * as policyApi from '../src/policy.ts'
@@ -2003,6 +2004,83 @@ describe('host recovery (#875)', () => {
   it('rejects a body that names no backup at all', async () => {
     const res = await hit(routes, '/dsh-market/host-recovery/restore', post('/dsh-market/host-recovery/restore', {}))
     expect(res.status).toBe(400)
+  })
+})
+
+describe('theme switches interrupted by a market reload', () => {
+  const catalog = {
+    updated: 'u', count: 2, categories: {}, plugins: ['alpha', 'gamma'].map(name => ({
+      name, owner: 'a', url: `https://github.com/a/${name}`, category: 'theme',
+      description: {}, install: '', added: '2026-10-26',
+    })),
+  }
+
+  it.each([
+    { route: 'toggle', phase: 'classification', changes: [] },
+    { route: 'use-skin', phase: 'catalog', changes: [] },
+    { route: 'use-skin', phase: 'disable', changes: ['gamma-entry'] },
+    { route: 'toggle', phase: 'enable', changes: ['gamma-entry', 'other-row', 'alpha-entry'] },
+    { route: 'groups', phase: 'enable', changes: ['gamma-entry', 'other-row', 'alpha-entry'] },
+    { route: 'groups', phase: 'queued patch', changes: ['gamma-entry', 'other-row', 'alpha-entry'] },
+  ])('stops /$route when the old instance is disposed during $phase', async ({ route, phase, changes }) => {
+    writeProfile(['alpha', 'gamma', 'beta'])
+    for (const name of ['alpha', 'gamma', 'beta']) writeBundle(name)
+    writeMarketState(dir, { disabled: new Set(), groups: { work: ['alpha', 'beta'] }, groupOrder: ['work'] })
+    const { host, routes, dispose } = mount()
+    const patch = join(dir, 'cordis.patch.yml')
+    let closing: Promise<void> | undefined
+    const replace = () => {
+      closing = dispose()
+      // The replacement has just disabled the target and an unrelated plugin.
+      writeMarketState(dir, { disabled: new Set(['alpha', 'beta']), groups: {}, groupOrder: [] })
+      writeFileSync(patch, '- id: alpha-entry\n  disabled: true\n')
+      return closing
+    }
+    const changed: string[] = []
+    const entries = ['gamma', 'gamma', 'alpha', 'beta'].map((name, index) => {
+      const entry = {
+        options: { name, id: index === 1 ? 'other-row' : `${name}-entry` },
+        fiber: {} as unknown,
+        update: async ({ disabled }: { disabled: boolean | null }) => {
+          changed.push(entry.options.id)
+          entry.fiber = disabled ? undefined : {}
+          if ((phase === 'disable' && index === 0) || (phase === 'enable' && name === 'alpha')) await replace()
+        },
+      }
+      return entry
+    })
+    host.loader.entries = () => entries
+    const registry = vi.spyOn(registryApi, 'loadRegistry').mockResolvedValue(catalog)
+    if (phase === 'classification') registry.mockImplementationOnce(async () => {
+      await replace()
+      throw new Error('offline')
+    })
+    // Activation looks up the catalog again after the route has classified the package.
+    if (phase === 'catalog') registry.mockResolvedValueOnce(catalog).mockImplementationOnce(async () => {
+      await replace()
+      return catalog
+    })
+    // The real write goes through a shared queue. Reload after enqueueing,
+    // before its callback has had a chance to touch the new profile.
+    const enable = patchApi.enableRow
+    const queued = phase === 'queued patch' ? vi.spyOn(patchApi, 'enableRow').mockImplementationOnce(async (...args) => {
+      const [result] = await Promise.all([enable(...args), replace()])
+      return result
+    }) : undefined
+    try {
+      const path = `/dsh-market/${route}`
+      const body = route === 'groups' ? { action: 'toggle', name: 'work', enabled: true } : { name: 'alpha', enabled: true }
+      const response = await hit(routes, path, post(path, body))
+      expect([...readMarketState(dir).disabled]).toEqual(['alpha', 'beta'])
+      expect(readFileSync(patch, 'utf8')).toBe('- id: alpha-entry\n  disabled: true\n')
+      expect(changed).toEqual(changes)
+      expect(response.status).toBe(503)
+      expect(response.json()).toMatchObject({ ok: false, failureCode: 'MARKET_UNLOADED' })
+    } finally {
+      queued?.mockRestore()
+      registry.mockRestore()
+      await (closing ?? dispose())
+    }
   })
 })
 
