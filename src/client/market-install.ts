@@ -45,6 +45,11 @@ export function useCompatibilityDemand(data: MarketStateCtx['data'], keys: reado
   }, [])
 }
 
+/** What one install request settled to. `refresh` is installed but needs a
+ * page refresh or restart before the caller may continue. `queued` may still
+ * finish in the background, so a caller must not treat it as a failure. */
+export type InstallOutcome = 'done' | 'refresh' | 'queued' | 'stopped'
+
 type MarketInstallIn = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
     'blockedNames' | 'cat' | 'catalogPreview' | 'source' | 'compatibleWithHost' | 'data' |
@@ -353,7 +358,7 @@ export function useMarketInstall(c: MarketInstallIn) {
     return `${first.name} — ${first.layers.join(' / ')}${rest}`
   }
 
-  const doInstall = useCallback((plugin: RegistryPlugin, force = false, version?: string, preferReject = false) => {
+  const doInstall = useCallback((plugin: RegistryPlugin, force = false, version?: string, preferReject = false): Promise<InstallOutcome> => {
     setBuildsSkipped(null)
     setConfirming(null)
     setInstallError(null)
@@ -367,7 +372,7 @@ export function useMarketInstall(c: MarketInstallIn) {
       ...(version === undefined ? {} : { installVersion: version }),
     }))
     sessionStorage.setItem('dshm-pending', JSON.stringify({ url: plugin.url, name: plugin.name }))
-    fetch(api('/dsh-market/install'), {
+    return fetch(api('/dsh-market/install'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       // `version` when the refusal dialog found a release this host supports:
@@ -381,7 +386,7 @@ export function useMarketInstall(c: MarketInstallIn) {
       }),
     })
       .then(res => res.json().then(body => ({ status: res.status, body })))
-      .then(({ status, body }) => {
+      .then(({ status, body }): InstallOutcome | Promise<InstallOutcome> => {
         setBusyUrl(null)
         sessionStorage.removeItem('dshm-pending')
         if (status === 202 && typeof body.operationId === 'string') {
@@ -398,7 +403,7 @@ export function useMarketInstall(c: MarketInstallIn) {
           }))
           rememberDrainMarker({ operationId: body.operationId, kind: 'install', name: plugin.name, url: plugin.url })
           setOperationsOpen(true)
-          return
+          return 'queued'
         }
         const lostRows = Array.isArray(body.droppedBundles)
           ? body.droppedBundles.map((row: unknown) => String(row)).filter((row: string) => row !== '')
@@ -409,7 +414,7 @@ export function useMarketInstall(c: MarketInstallIn) {
           sessionStorage.setItem('dshm-toast', JSON.stringify([plugin.name]))
           sessionStorage.setItem('dshm-tab', 'themes')
           location.reload()
-          return
+          return 'refresh'
         }
         if (body.cancelled === true) {
           if (lostRows.length > 0) {
@@ -424,7 +429,7 @@ export function useMarketInstall(c: MarketInstallIn) {
           }
           refreshInstalled()
           if (body.partial === true) setInstallError(t('partialNote'))
-          return
+          return 'stopped'
         }
         if (status === 200 && body.ok) {
           if (body.activation && typeof body.activation === 'object') {
@@ -476,14 +481,14 @@ export function useMarketInstall(c: MarketInstallIn) {
             : { state: 'done', needsRefresh: body.hot !== true }))
           if (lostRows.length > 0) setOperationsOpen(true)
           refreshInstalled()
+          return body.hot === true ? 'done' : 'refresh'
         } else {
           // The Host lost the drain capability between the status sample and
           // this request. Fall back to the ordinary reject path once, which
           // keeps the current 409/queue guidance on that Host (FR-9).
           if (body.unsupported === true) {
             setRecords(list => drop(list, recordId))
-            doInstall(plugin, force, version, true)
-            return
+            return doInstall(plugin, force, version, true)
           }
           // A rename the catalog declares and this profile still holds under
           // the former name (#1012): the host refuses to install the successor
@@ -498,7 +503,7 @@ export function useMarketInstall(c: MarketInstallIn) {
               setRecords(list => drop(list, recordId))
               setMigrationConfirm({ name: from, source: String(installed[from] ?? ''), target, kind: 'npm-rename' })
               setOperationsOpen(true)
-              return
+              return 'stopped'
             }
           }
           if (status === 409) {
@@ -510,7 +515,7 @@ export function useMarketInstall(c: MarketInstallIn) {
                 reason: String(body.error ?? t('installFail')),
               }))
               setOperationsOpen(true)
-              return
+              return 'stopped'
             }
             if (body.targetChanged === true) {
               // The Host refused before accepting the drain: the release it
@@ -521,7 +526,7 @@ export function useMarketInstall(c: MarketInstallIn) {
                 reason: String(body.error ?? t('installFail')),
               }))
               setOperationsOpen(true)
-              return
+              return 'stopped'
             }
             if (body.agentsBusy === true) {
               // Agents-busy is a queue, not a failure: keep the record as
@@ -536,7 +541,7 @@ export function useMarketInstall(c: MarketInstallIn) {
                 blockedBy: blockedSessions(body),
               }))
               setOperationsOpen(true)
-              return
+              return 'queued'
             }
             // The host's mutation lock is the other 409, and it is a deferral
             // for the same reason: it refuses BEFORE touching pnpm, so nothing
@@ -549,7 +554,7 @@ export function useMarketInstall(c: MarketInstallIn) {
             // to the one ahead.
             setRecords(list => patchRecord(list, recordId, { state: 'queued' }))
             setOperationsOpen(true)
-            return
+            return 'queued'
           }
           // A clash is not a failure to report and forget: the host already
           // reverted it, so what remains is a decision. `input` keeps the
@@ -561,7 +566,7 @@ export function useMarketInstall(c: MarketInstallIn) {
             // Raise the panel for anything that needs an answer. A red dot on
             // a closed panel is not a report; out of sight is out of mind.
             setOperationsOpen(true)
-            return
+            return 'stopped'
           }
           // A host-compatibility refusal is not a failure to report and
           // forget: the host already stopped it, so what remains is a
@@ -581,7 +586,7 @@ export function useMarketInstall(c: MarketInstallIn) {
               npmName: typeof notice.npmName === 'string' ? notice.npmName : (typeof plugin.npm === 'string' ? plugin.npm : null),
               plugin,
             })
-            return
+            return 'stopped'
           }
           const blocked = Array.isArray(body.ignoredBuilds) ? body.ignoredBuilds.map(String) : []
           if (blocked.length > 0) setBuildsSkipped({ plugin, names: blocked, ...(version === undefined ? {} : { installVersion: version }) })
@@ -615,9 +620,10 @@ export function useMarketInstall(c: MarketInstallIn) {
             ...(blocked.length > 0 ? { blockedBuilds: blocked } : {}),
           }))
           setOperationsOpen(true)
+          return 'stopped'
         }
       })
-      .catch(() => {
+      .catch((): InstallOutcome => {
         // #100: a long install can outlive its HTTP response (loopback
         // stacks and proxies reset idle connections) while pnpm keeps
         // working server-side — declaring failure here produced a false
@@ -627,6 +633,7 @@ export function useMarketInstall(c: MarketInstallIn) {
         // instead, and let the status poll decide: its recovery path marks
         // success once the plugin lands (busy-aware since #91) and strikes
         // out genuinely dead installs (#32).
+        return 'queued'
       })
   }, [nextRecordId, refreshInstalled, rememberDrainMarker, t, installed])
 

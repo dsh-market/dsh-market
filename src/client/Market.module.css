@@ -1723,6 +1723,31 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .addMenuFallback{display:flex;align-items:center;gap:10px;width:100%;min-height:72px;padding:6px 12px;border:0;border-radius:8px;background:none;font:inherit;color:inherit;cursor:pointer;transition:background-color var(--dshm-dur-instant) ease}
 .addMenuFallback:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
 
+/* Share a set of installed plugins as a code that another market can resolve. */
+.shareOpen{padding:0;border:0;background:none;font-size:12px;line-height:20px;color:var(--dsw-alias-brand-primary,#4f6ef7);cursor:pointer;white-space:nowrap}
+.shareOpen:hover{text-decoration:underline}
+.shareOpen:disabled{color:var(--dsw-alias-label-tertiary,#8b93a1);cursor:default;text-decoration:none}
+.shareDialog{display:flex;flex-direction:column;gap:10px;min-width:0;color:var(--dsw-alias-label-primary,#1f2328)}
+.shareTabs{display:flex;gap:4px;padding:3px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f2f4f7)}
+.shareTab{flex:1;padding:6px 10px;border:0;border-radius:6px;background:none;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280);cursor:pointer}
+.shareTabOn{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.shareHint,.shareMuted,.shareError,.shareSuccess{margin:0;font-size:12px;line-height:18px}
+.shareHint,.shareMuted{color:var(--dsw-alias-label-secondary,#6b7280)}
+.shareError{color:var(--dsw-alias-state-error-primary,#dc2626);overflow-wrap:anywhere}
+.shareSuccess{color:var(--dsw-alias-state-success-primary,#15803d)}
+.shareLabel{font-size:12px;line-height:18px;font-weight:500}
+.shareList{display:flex;flex-direction:column;gap:4px;max-height:min(32vh,260px);overflow-y:auto;padding-right:2px}
+.shareList .shareAll{background:none;padding:4px 2px}
+.shareActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.shareCode{width:100%;box-sizing:border-box;min-height:76px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2,#d9dde3);border-radius:8px;background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font-family:var(--ds-font-family-code,ui-monospace,Menlo,Consolas,monospace);font-size:12px;line-height:18px;resize:vertical;overflow-wrap:anywhere}
+.shareCode:focus{outline:2px solid var(--dsw-alias-brand-primary,#4f6ef7);outline-offset:1px}
+.shareCode:disabled{opacity:.65}
+.shareResult{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
+.shareResultTitle{margin:0;font-size:13px;line-height:20px;font-weight:600}
+.shareResultRow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px;padding:4px 8px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f7f8fa)}
+.shareResultName{flex:1;min-width:0;font-size:12px;line-height:18px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shareHere{flex-shrink:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8b93a1)}
+
 /* Unified reduced-motion degradation: drop entrance/displacement motion while
    keeping instantaneous state clarity (switch position, progress scale, focus)
    and the calm opacity pulse on indeterminate work indicators. */
