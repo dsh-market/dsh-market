@@ -13,7 +13,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DrainJournalLike, DrainJournalRecord, DrainKind, DrainTerminalState } from './drain.ts'
-import { redactHomePaths } from './log-redaction.ts'
+import { redactCredentials, redactHomePaths } from './log-redaction.ts'
 
 const MAX_BYTES = 64 * 1024
 const MAX_RECORDS = 50
@@ -24,7 +24,7 @@ const STATES: ReadonlySet<DrainTerminalState> = new Set(['succeeded', 'failed', 
 
 function clean(value: unknown, max = TEXT_MAX): string | null {
   if (typeof value !== 'string') return null
-  const text = redactHomePaths(value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+  const text = redactCredentials(redactHomePaths(value).replace(/[\u0000-\u001f\u007f]/g, ' ')).trim()
   return text === '' ? null : text.slice(0, max)
 }
 
@@ -105,14 +105,18 @@ export class DrainJournal implements DrainJournalLike {
     }
     this.records.push(cleaned)
     if (this.records.length > MAX_RECORDS) this.records.splice(0, this.records.length - MAX_RECORDS)
-    mkdirSync(dirname(this.file), { recursive: true })
-    // An interrupted write leaves a tail without its newline. Appending to it
-    // would glue this record onto the damaged one, so the file would carry a
-    // single unparseable line and BOTH would be lost on reopen — the record
-    // this append just completed included (#1084). The damaged tail is
-    // dropped by load() on its own; this only keeps the next record separate.
-    appendFileSync(this.file, `${endsWithNewline(this.file) ? '' : '\n'}${JSON.stringify(cleaned)}\n`)
-    if (existsSync(this.file) && statSync(this.file).size > this.maxBytes) this.trim()
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      // An interrupted write leaves a tail without its newline. Appending to it
+      // would glue this record onto the damaged one, so the file would carry a
+      // single unparseable line and BOTH would be lost on reopen — the record
+      // this append just completed included (#1084). The damaged tail is
+      // dropped by load() on its own; this only keeps the next record separate.
+      appendFileSync(this.file, `${endsWithNewline(this.file) ? '' : '\n'}${JSON.stringify(cleaned)}\n`)
+      if (existsSync(this.file) && statSync(this.file).size > this.maxBytes) this.trim()
+    } catch {
+      // Best-effort persistence: the in-memory copy still serves this session.
+    }
   }
 
   /** The newest terminal records, oldest first. */
@@ -137,20 +141,23 @@ export class DrainJournal implements DrainJournalLike {
     }
   }
 
-  /** Keep the newest half, matching the persistent log's trim discipline. */
+  /** Keep the newest half of well-formed records in UTF-8 bytes, matching the persistent log's trim discipline. */
   private trim(): void {
     try {
       const lines = readFileSync(this.file, 'utf8').split('\n').filter(line => line !== '')
+      const targetBytes = Math.floor(this.maxBytes / 2)
       const kept: string[] = []
       let bytes = 0
-      for (let index = lines.length - 1; index >= 0 && bytes <= this.maxBytes / 2; index -= 1) {
-        kept.unshift(`${lines[index]!}\n`)
-        bytes += lines[index]!.length + 1
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const record = parseLine(lines[index]!)
+        if (record === null) continue
+        const serialized = `${JSON.stringify(record)}\n`
+        const lineBytes = Buffer.byteLength(serialized)
+        if (bytes + lineBytes > targetBytes && !(kept.length === 0 && lineBytes <= this.maxBytes)) break
+        kept.unshift(serialized)
+        bytes += lineBytes
       }
       writeFileSync(this.file, kept.join(''))
-      this.records = kept
-        .map(line => parseLine(line.trimEnd()))
-        .filter((record): record is DrainJournalRecord => record !== null)
     } catch {
       // Leave the file as it is; the in-memory tail still serves this process.
     }

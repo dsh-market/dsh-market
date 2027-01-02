@@ -19,7 +19,7 @@
  */
 
 import { drainableAgent, type DrainableAgent } from './agents.ts'
-import { redactHomePaths } from './log-redaction.ts'
+import { redactCredentials, redactHomePaths } from './log-redaction.ts'
 
 export type DrainKind = 'install' | 'update' | 'uninstall'
 
@@ -258,11 +258,11 @@ function markReloaded(result: DrainExecutionResult): DrainExecutionResult {
   return { ...result, payload: { ...(record(result.payload) ?? {}), marketReloaded: true } }
 }
 
-/** User-facing failure text, stripped of control characters and home paths. */
+/** User-facing failure text, stripped of control characters, home paths, and credentials. */
 function safeMessage(value: unknown): string | null {
   const raw = text(value)
   if (raw === null) return null
-  return redactHomePaths(raw).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 1200)
+  return redactCredentials(redactHomePaths(raw).replace(/[\u0000-\u001f\u007f]/g, ' ')).slice(0, 1200)
 }
 
 function failureCode(status: number, payload: Record<string, unknown> | null): string {

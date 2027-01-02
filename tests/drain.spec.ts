@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1024,19 +1024,24 @@ describe('DrainCoordinator', () => {
     expect(bed.aborted.count).toBe(0)
   })
 
-  it('redacts home paths from a failed executor message', async () => {
+  it('redacts home paths and credentials from failed executor and preflight messages', async () => {
     const home = homedir()
     const leaked = join(home, '.dsh', 'profiles', 'web')
     const bed = harness()
     const agent = new FakeAgent('main', 'running')
     bed.host.create(agent)
-    const result = await bed.begin(async () => { throw new Error(`failed under ${leaked}`) })
+    const result = await bed.begin(async () => {
+      throw new Error(`failed under ${leaked} fetching https://ghp_1234567890abcdef1234@github.com/org/repo.git with token=s3cret`)
+    })
     expect(result.mode).toBe('deferred')
     if (result.mode !== 'deferred') return
     agent.finishTurn()
     const settled = await bed.coordinator.whenSettled(result.operation.operationId)
     expect(settled?.failure?.message).not.toContain(home)
     expect(settled?.failure?.message).toContain('~')
+    expect(settled?.failure?.message).not.toContain('ghp_1234567890abcdef1234')
+    expect(settled?.failure?.message).not.toContain('s3cret')
+    expect(settled?.failure?.message).toContain('https://***@github.com/org/repo.git')
     bed.coordinator.dispose()
   })
 
@@ -1093,7 +1098,7 @@ describe('DrainJournal', () => {
     expect(new DrainJournal(file).recent().map(record => record.id)).toEqual(['old', 'new-completed'])
   })
 
-  it('redacts home paths in the package name', () => {
+  it('redacts home paths and credentials before persisting or returning records', () => {
     const dir = mkdtempSync(join(tmpdir(), 'drain-journal-'))
     dirs.push(dir)
     const file = join(dir, '.dsh-market', 'drain.ndjson')
@@ -1103,12 +1108,104 @@ describe('DrainJournal', () => {
       at: 1,
       id: 'boot-drain-1',
       kind: 'update',
-      name: `plugin at ${join(home, '.dsh', 'profiles', 'web')}`,
+      name: `plugin at ${join(home, '.dsh', 'profiles', 'web')} from git+https://ghp_1234567890abcdef1234@github.com/org/repo.git`,
       state: 'failed',
       agentsAtStart: 0,
       agentsAtEnd: 0,
     })
     expect(journal.recent()[0]?.name).not.toContain(home)
     expect(journal.recent()[0]?.name).toContain('~')
+    expect(journal.recent()[0]?.name).not.toContain('ghp_1234567890abcdef1234')
+    expect(journal.recent()[0]?.name).toContain('git+https://***@github.com/org/repo.git')
+    expect(readFileSync(file, 'utf8')).not.toContain('ghp_1234567890abcdef1234')
+  })
+
+  it('keeps the in-memory terminal record when the journal file cannot be written', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'drain-journal-'))
+    dirs.push(dir)
+    // A directory at the target file path deterministically fails appendFileSync
+    // with EISDIR on every OS and privilege level (including root containers).
+    const file = join(dir, '.dsh-market', 'drain.ndjson')
+    mkdirSync(file, { recursive: true })
+
+    const journal = new DrainJournal(file)
+    const row: DrainJournalRecord = {
+      at: 10,
+      id: 'boot-drain-unwritable',
+      kind: 'install',
+      name: 'dsh-offline',
+      state: 'succeeded',
+      agentsAtStart: 1,
+      agentsAtEnd: 0,
+    }
+    expect(() => journal.append(row)).not.toThrow()
+    expect(journal.recent()).toEqual([row])
+  })
+
+  it('counts the trim cap in UTF-8 bytes so CJK names cannot overshoot maxBytes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'drain-journal-'))
+    dirs.push(dir)
+    const file = join(dir, '.dsh-market', 'drain.ndjson')
+    const maxBytes = 4096
+    const journal = new DrainJournal(file, maxBytes)
+    const cjkName = '插件市场记录'.repeat(31)
+    for (let index = 0; index < 15; index += 1) {
+      journal.append({
+        at: index + 1,
+        id: `boot-drain-${String(index)}`,
+        kind: 'update',
+        name: `${cjkName}-${String(index)}`,
+        state: 'succeeded',
+        agentsAtStart: 1,
+        agentsAtEnd: 0,
+      })
+    }
+    expect(statSync(file).size).toBeLessThanOrEqual(maxBytes)
+    const reopened = new DrainJournal(file, maxBytes)
+    expect(reopened.recent().at(-1)?.id).toBe('boot-drain-14')
+  })
+
+  it('drops damaged lines during trim instead of evicting valid history or clobbering in-memory records', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'drain-journal-'))
+    dirs.push(dir)
+    const file = join(dir, '.dsh-market', 'drain.ndjson')
+    mkdirSync(join(dir, '.dsh-market'), { recursive: true })
+    const maxBytes = 4096
+    const row = (index: number): DrainJournalRecord => ({
+      at: index,
+      id: `boot-drain-${String(index)}`,
+      kind: 'update',
+      name: 'dsh-example',
+      state: 'succeeded',
+      agentsAtStart: 1,
+      agentsAtEnd: 0,
+    })
+    const initialValid = Array.from({ length: 5 }, (_, index) => JSON.stringify(row(index + 1))).join('\n')
+    const damagedLine = `{"at":99,"id":"interrupted-${'x'.repeat(3200)}`
+    writeFileSync(file, `${initialValid}\n${damagedLine}`)
+
+    const journal = new DrainJournal(file, maxBytes)
+    expect(journal.recent(10).map(record => record.id)).toEqual([
+      'boot-drain-1', 'boot-drain-2', 'boot-drain-3', 'boot-drain-4', 'boot-drain-5',
+    ])
+
+    // Crossing maxBytes triggers trim(): the damaged line must be discarded so
+    // the valid records before it survive on disk and in memory.
+    for (let index = 6; index <= 10; index += 1) journal.append(row(index))
+    const expectedIds = Array.from({ length: 10 }, (_, index) => `boot-drain-${String(index + 1)}`)
+    expect(journal.recent(10).map(record => record.id)).toEqual(expectedIds)
+    expect(statSync(file).size).toBeLessThanOrEqual(maxBytes)
+    expect(readFileSync(file, 'utf8')).not.toContain('interrupted-')
+    expect(new DrainJournal(file, maxBytes).recent(10).map(record => record.id)).toEqual(expectedIds)
+
+    // Even when disk trim drops older persisted lines under a tight byte cap,
+    // current-session in-memory history keeps up to MAX_RECORDS.
+    const tightFile = join(dir, '.dsh-market', 'tight.ndjson')
+    const tight = new DrainJournal(tightFile, 512)
+    for (let index = 1; index <= 8; index += 1) tight.append(row(index))
+    expect(tight.recent(10).map(record => record.id)).toEqual(
+      Array.from({ length: 8 }, (_, index) => `boot-drain-${String(index + 1)}`),
+    )
+    expect(statSync(tightFile).size).toBeLessThanOrEqual(512)
   })
 })
