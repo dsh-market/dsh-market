@@ -5,7 +5,7 @@
  */
 
 import { exec, execSync, spawnSync } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { compareVersions } from '../../src/updates.ts'
@@ -140,9 +140,13 @@ export function apply(ctx, config) {
   if (options.keepIdentity === true) {
     for (const name of readdirSync(kept)) {
       const now = join(installedLib, name)
-      if (!existsSync(now) || !readFileSync(now).equals(readFileSync(join(kept, name)))) continue
-      rmSync(now)
-      linkSync(join(kept, name), now)
+      const saved = join(kept, name)
+      if (!existsSync(now) || !readFileSync(now).equals(readFileSync(saved))) continue
+      // Both files are on the same volume (linkSync above). The host watcher
+      // may import this module mid-swap, so never unlink the live path first.
+      const before = statSync(saved, { bigint: true })
+      const current = statSync(now, { bigint: true })
+      if (before.dev !== current.dev || before.ino !== current.ino) renameSync(saved, now)
     }
   }
   return version
