@@ -44,7 +44,7 @@ function checkedUrls(value: unknown): string[] {
   for (const item of value) {
     if (typeof item !== 'string') throw new ShareCodeError('share-invalid-list', 'share code contains a non-text plugin reference')
     const url = item.trim()
-    if (url === '' || url.length > MAX_SHARE_URL_LENGTH) {
+    if (url === '' || Buffer.byteLength(url, 'utf8') > MAX_SHARE_URL_LENGTH) {
       throw new ShareCodeError('share-invalid-list', 'share code contains an invalid plugin reference')
     }
     if (!seen.has(url)) {

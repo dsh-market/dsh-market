@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { deflateSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import {
-  decodeShareCode, encodeShareCode, MAX_SHARE_CODE_LENGTH, MAX_SHARE_PLUGINS, SHARE_CODE_PREFIX, ShareCodeError,
+  decodeShareCode, encodeShareCode, MAX_SHARE_CODE_LENGTH, MAX_SHARE_PLUGINS, MAX_SHARE_URL_LENGTH, SHARE_CODE_PREFIX, ShareCodeError,
 } from '../src/share-code.ts'
 
 function codeError(code: string): string {
@@ -31,6 +31,23 @@ describe('plugin share codes', () => {
     const urls = Array.from({ length: MAX_SHARE_PLUGINS }, (_, i) => `https://example.test/${i}/${'a'.repeat(1900)}`)
     const code = encodeShareCode(urls)
     expect(decodeShareCode(code)).toEqual(urls)
+  })
+
+  it('limits each catalog URL to 2048 UTF-8 bytes, not string characters', () => {
+    const prefix = 'https://example.test/'
+    const room = MAX_SHARE_URL_LENGTH - Buffer.byteLength(prefix, 'utf8')
+    const exact = prefix + '界'.repeat(Math.floor(room / 3)) + 'a'.repeat(room % 3)
+    expect(Buffer.byteLength(exact, 'utf8')).toBe(MAX_SHARE_URL_LENGTH)
+    expect(decodeShareCode(encodeShareCode([exact]))).toEqual([exact])
+
+    const multibyteOverLimit = prefix + '界'.repeat(999) + 'aa'
+    expect(multibyteOverLimit.length).toBeLessThan(MAX_SHARE_URL_LENGTH)
+    expect(Buffer.byteLength(multibyteOverLimit, 'utf8')).toBe(3020)
+    let thrown: unknown
+    try { encodeShareCode([multibyteOverLimit]) } catch (error) { thrown = error }
+    expect(thrown).toBeInstanceOf(ShareCodeError)
+    expect((thrown as ShareCodeError).code).toBe('share-invalid-list')
+    expect(codeError(rawCode({ v: 1, p: [multibyteOverLimit] }))).toBe('share-invalid-list')
   })
 
   it('reads the first code from a wrapped chat message', () => {

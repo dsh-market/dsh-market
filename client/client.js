@@ -1334,6 +1334,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareSendTab: "分享给朋友",
 			shareReceiveTab: "用分享码安装",
 			shareSendDesc: "最多选 32 个。选好后生成分享码，对方不用逐个搜索。",
+			shareSelected: "已选 {0} 项，最多 {1} 项。",
 			shareCandidatesEmpty: "还没有可分享的插件。先安装公共目录里的插件，再回来分享。",
 			shareSelectAll: "全选",
 			shareGenerate: "生成分享码",
@@ -1355,6 +1356,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareInstallAll: "安装 {0} 个",
 			shareInstalling: "正在安装（{0}/{1}）：{2}",
 			shareInstallDone: "已安装 {0} 个插件。",
+			shareInstallRefresh: "「{0}」已安装。刷新页面或重启后，再继续安装剩下的 {1} 个。",
+			shareInstallRefreshSingle: "「{0}」已安装。刷新页面或重启后生效。",
 			shareInstallQueued: "「{0}」已交给后台排队，后面还有 {1} 个没开始。请到右上角「任务」里查看。",
 			shareInstallStopped: "「{0}」需要你处理，后面还有 {1} 个没开始。处理后可在这里继续安装。",
 			shareClose: "关闭",
@@ -2500,6 +2503,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareSendTab: "Share with a friend",
 			shareReceiveTab: "Install from a code",
 			shareSendDesc: "Pick up to 32 plugins and make a code for a friend. They won't have to search for each one.",
+			shareSelected: "Selected {0} of {1} max.",
 			shareCandidatesEmpty: "No plugins to share yet. Install one from the public catalog, then come back.",
 			shareSelectAll: "Select all",
 			shareGenerate: "Create code",
@@ -2521,6 +2525,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareInstallAll: "Install {0}",
 			shareInstalling: "Installing ({0}/{1}): {2}",
 			shareInstallDone: "Installed {0} plugin(s).",
+			shareInstallRefresh: "\"{0}\" is installed. Refresh or restart, then install the remaining {1}.",
+			shareInstallRefreshSingle: "\"{0}\" is installed. Refresh or restart to use it.",
 			shareInstallQueued: "\"{0}\" is queued in the background, with {1} more not started yet. Check Tasks at the top right for progress.",
 			shareInstallStopped: "\"{0}\" needs your attention, with {1} more not started yet. You can continue installing here afterward.",
 			shareClose: "Close",
@@ -3664,6 +3670,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareSendTab: "友だちに共有",
 			shareReceiveTab: "共有コードからインストール",
 			shareSendDesc: "最大 32 個まで選べます。共有コードを作れば、相手はひとつずつ探さなくて済みます。",
+			shareSelected: "選択中：{0} 件（最大 {1} 件）",
 			shareCandidatesEmpty: "まだ共有できるプラグインがありません。公開カタログからインストールしてから戻ってきてください。",
 			shareSelectAll: "すべて選択",
 			shareGenerate: "コードを作成",
@@ -3685,6 +3692,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareInstallAll: "{0} 個をインストール",
 			shareInstalling: "インストール中（{0}/{1}）：{2}",
 			shareInstallDone: "{0} 個のプラグインをインストールしました。",
+			shareInstallRefresh: "「{0}」をインストールしました。ページを更新または再起動してから、残りの {1} 個をインストールしてください。",
+			shareInstallRefreshSingle: "「{0}」をインストールしました。ページを更新または再起動すると有効になります。",
 			shareInstallQueued: "「{0}」はバックグラウンドの待ち行列に入りました。残り {1} 個は未着手です。右上の「タスク」で進み具合を確認してください。",
 			shareInstallStopped: "「{0}」に対応が必要です。残り {1} 個は未着手です。対応後、ここからインストールを続けられます。",
 			shareClose: "閉じる",
@@ -4828,6 +4837,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareSendTab: "Поделиться с другом",
 			shareReceiveTab: "Установить по коду",
 			shareSendDesc: "Выберите до 32 плагинов и создайте код для друга. Ему не придётся искать каждый по отдельности.",
+			shareSelected: "Выбрано: {0} (максимум {1})",
 			shareCandidatesEmpty: "Пока нечем поделиться. Установите плагин из общего каталога и вернитесь.",
 			shareSelectAll: "Выбрать все",
 			shareGenerate: "Создать код",
@@ -4849,6 +4859,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			shareInstallAll: "Установить {0}",
 			shareInstalling: "Установка ({0}/{1}): {2}",
 			shareInstallDone: "Установлено плагинов: {0}.",
+			shareInstallRefresh: "«{0}» установлен. Обновите страницу или перезапустите приложение, затем установите оставшиеся: {1}.",
+			shareInstallRefreshSingle: "«{0}» установлен. Обновите страницу или перезапустите приложение, чтобы он заработал.",
 			shareInstallQueued: "«{0}» поставлен в очередь в фоне, ещё {1} не начаты. Следите за прогрессом в разделе «Задачи» справа вверху.",
 			shareInstallStopped: "С «{0}» нужно разобраться, ещё {1} не начаты. После этого установку можно продолжить здесь.",
 			shareClose: "Закрыть",
@@ -16735,7 +16747,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						sessionStorage.setItem("dshm-toast", JSON.stringify([plugin.name]));
 						sessionStorage.setItem("dshm-tab", "themes");
 						location.reload();
-						return "done";
+						return "refresh";
 					}
 					if (body.cancelled === true) {
 						if (lostRows.length > 0) {
@@ -16782,7 +16794,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						}));
 						if (lostRows.length > 0) setOperationsOpen(true);
 						refreshInstalled();
-						return "done";
+						return body.hot === true ? "done" : "refresh";
 					} else {
 						if (body.unsupported === true) {
 							setRecords((list) => drop(list, recordId));
@@ -28872,7 +28884,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				repoIdentities,
 				repoHints
 			]);
-			const [selected, setSelected] = (0, react.useState)(() => new Set(shareable.map((plugin) => plugin.url)));
+			const [selected, setSelected] = (0, react.useState)(() => new Set(shareable.slice(0, SHARE_PLUGIN_LIMIT).map((plugin) => plugin.url)));
 			const [code, setCode] = (0, react.useState)("");
 			const [generating, setGenerating] = (0, react.useState)(false);
 			const [createError, setCreateError] = (0, react.useState)(null);
@@ -28888,7 +28900,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const [installStop, setInstallStop] = (0, react.useState)(null);
 			const [locallyDone, setLocallyDone] = (0, react.useState)(() => /* @__PURE__ */ new Set());
 			const selectedUrls = shareable.filter((plugin) => selected.has(plugin.url)).map((plugin) => plugin.url);
-			const allSelected = shareable.length > 0 && selectedUrls.length === shareable.length;
+			const selectableCount = Math.min(shareable.length, SHARE_PLUGIN_LIMIT);
+			const allSelected = selectableCount > 0 && selectedUrls.length === selectableCount;
 			const isHere = (plugin) => locallyDone.has(plugin.url) || isInstalled(plugin, installed, repoIdentities, plugins, repoHints);
 			const pending = (resolved ?? []).filter((plugin) => !isHere(plugin));
 			const clearGenerated = () => {
@@ -28994,7 +29007,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					setResolveError(shareErrorText(t, failureCode));
 				}).finally(() => setResolving(false));
 			};
-			/** Install in order, stopping at the first request that needs the user. */
+			/** Install in order, stopping at the first request that needs the user or a refresh. */
 			const installMany = async (list) => {
 				if (installBusy || list.length === 0) return;
 				setInstallBusy(true);
@@ -29014,14 +29027,14 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					} catch {
 						outcome = "stopped";
 					}
-					if (outcome === "done") {
+					if (outcome === "done" || outcome === "refresh") {
 						done += 1;
 						setLocallyDone((prev) => {
 							const next = new Set(prev);
 							next.add(plugin.url);
 							return next;
 						});
-						continue;
+						if (outcome === "done") continue;
 					}
 					setInstallStop({
 						plugin,
@@ -29041,7 +29054,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const foundAllRendered = resolved !== null && resolved.length === 0 && missing > 0;
 			const installLocked = installBusy || busy;
 			const stoppedQueued = installStop?.outcome === "queued";
-			const stoppedRemaining = installStop ? Math.max(0, installStop.total - installStop.done - 1) : 0;
+			const stoppedRemaining = installStop ? installStop.outcome === "refresh" ? Math.max(0, installStop.total - installStop.done) : Math.max(0, installStop.total - installStop.done - 1) : 0;
+			const stoppedRefresh = installStop?.outcome === "refresh";
 			const requestClose = () => {
 				if (!installBusy) onClose();
 			};
@@ -29095,6 +29109,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 									className: Market_module_css_default.nm,
 									children: t("shareSelectAll")
 								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: Market_module_css_default.shareMuted,
+								role: "status",
+								children: t("shareSelected").replace("{0}", String(selectedUrls.length)).replace("{1}", String(SHARE_PLUGIN_LIMIT))
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: Market_module_css_default.shareList,
@@ -29235,11 +29254,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							role: "status",
 							children: installNotice
 						}),
-						installStop !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						installStop !== null && (stoppedRefresh ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: Market_module_css_default.shareSuccess,
+							role: "status",
+							children: t(stoppedRemaining > 0 ? "shareInstallRefresh" : "shareInstallRefreshSingle").replace("{0}", pluginName(installStop.plugin.name, installStop.plugin.npm)).replace("{1}", String(stoppedRemaining))
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 							className: Market_module_css_default.shareError,
 							role: "status",
 							children: t(stoppedQueued ? "shareInstallQueued" : "shareInstallStopped").replace("{0}", pluginName(installStop.plugin.name, installStop.plugin.npm)).replace("{1}", String(stoppedRemaining))
-						})
+						}))
 					] })]
 				})
 			});

@@ -57,7 +57,7 @@ export function ShareDialog(props: Props) {
     [plugins, installed, repoIdentities, repoHints],
   )
 
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(shareable.map(plugin => plugin.url)))
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(shareable.slice(0, SHARE_PLUGIN_LIMIT).map(plugin => plugin.url)))
   const [code, setCode] = useState('')
   const [generating, setGenerating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -76,7 +76,8 @@ export function ShareDialog(props: Props) {
   const [locallyDone, setLocallyDone] = useState<Set<string>>(() => new Set())
 
   const selectedUrls = shareable.filter(plugin => selected.has(plugin.url)).map(plugin => plugin.url)
-  const allSelected = shareable.length > 0 && selectedUrls.length === shareable.length
+  const selectableCount = Math.min(shareable.length, SHARE_PLUGIN_LIMIT)
+  const allSelected = selectableCount > 0 && selectedUrls.length === selectableCount
   const isHere = (plugin: RegistryPlugin) => locallyDone.has(plugin.url)
     || isInstalled(plugin, installed, repoIdentities, plugins, repoHints)
   const pending = (resolved ?? []).filter(plugin => !isHere(plugin))
@@ -199,7 +200,7 @@ export function ShareDialog(props: Props) {
       .finally(() => setResolving(false))
   }
 
-  /** Install in order, stopping at the first request that needs the user. */
+  /** Install in order, stopping at the first request that needs the user or a refresh. */
   const installMany = async (list: RegistryPlugin[]) => {
     if (installBusy || list.length === 0) return
     setInstallBusy(true)
@@ -215,14 +216,14 @@ export function ShareDialog(props: Props) {
       } catch {
         outcome = 'stopped'
       }
-      if (outcome === 'done') {
+      if (outcome === 'done' || outcome === 'refresh') {
         done += 1
         setLocallyDone(prev => {
           const next = new Set(prev)
           next.add(plugin.url)
           return next
         })
-        continue
+        if (outcome === 'done') continue
       }
       setInstallStop({ plugin, outcome, done, total })
       setInstallProgress(null)
@@ -238,7 +239,12 @@ export function ShareDialog(props: Props) {
   const foundAllRendered = resolved !== null && resolved.length === 0 && missing > 0
   const installLocked = installBusy || busy
   const stoppedQueued = installStop?.outcome === 'queued'
-  const stoppedRemaining = installStop ? Math.max(0, installStop.total - installStop.done - 1) : 0
+  const stoppedRemaining = installStop
+    ? installStop.outcome === 'refresh'
+      ? Math.max(0, installStop.total - installStop.done)
+      : Math.max(0, installStop.total - installStop.done - 1)
+    : 0
+  const stoppedRefresh = installStop?.outcome === 'refresh'
   const requestClose = () => { if (!installBusy) onClose() }
 
   return (
@@ -269,6 +275,9 @@ export function ShareDialog(props: Props) {
                   <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={generating} />
                   <span className={css.nm}>{t('shareSelectAll')}</span>
                 </label>
+                <p className={css.shareMuted} role="status">
+                  {t('shareSelected').replace('{0}', String(selectedUrls.length)).replace('{1}', String(SHARE_PLUGIN_LIMIT))}
+                </p>
                 <div className={css.shareList}>
                   {shareable.map(plugin => (
                     <label key={plugin.url} className={css.groupAddPick}>
@@ -362,11 +371,19 @@ export function ShareDialog(props: Props) {
             )}
             {installNotice !== null && <p className={css.shareSuccess} role="status">{installNotice}</p>}
             {installStop !== null && (
-              <p className={css.shareError} role="status">
-                {t(stoppedQueued ? 'shareInstallQueued' : 'shareInstallStopped')
-                  .replace('{0}', pluginName(installStop.plugin.name, installStop.plugin.npm))
-                  .replace('{1}', String(stoppedRemaining))}
-              </p>
+              stoppedRefresh ? (
+                <p className={css.shareSuccess} role="status">
+                  {t(stoppedRemaining > 0 ? 'shareInstallRefresh' : 'shareInstallRefreshSingle')
+                    .replace('{0}', pluginName(installStop.plugin.name, installStop.plugin.npm))
+                    .replace('{1}', String(stoppedRemaining))}
+                </p>
+              ) : (
+                <p className={css.shareError} role="status">
+                  {t(stoppedQueued ? 'shareInstallQueued' : 'shareInstallStopped')
+                    .replace('{0}', pluginName(installStop.plugin.name, installStop.plugin.npm))
+                    .replace('{1}', String(stoppedRemaining))}
+                </p>
+              )
             )}
           </>
         )}

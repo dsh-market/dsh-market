@@ -45,9 +45,10 @@ export function useCompatibilityDemand(data: MarketStateCtx['data'], keys: reado
   }, [])
 }
 
-/** What one install request settled to. `queued` may still finish in the
- * background, so a caller must not treat it as a failure. */
-export type InstallOutcome = 'done' | 'queued' | 'stopped'
+/** What one install request settled to. `refresh` is installed but needs a
+ * page refresh or restart before the caller may continue. `queued` may still
+ * finish in the background, so a caller must not treat it as a failure. */
+export type InstallOutcome = 'done' | 'refresh' | 'queued' | 'stopped'
 
 type MarketInstallIn = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
@@ -413,7 +414,7 @@ export function useMarketInstall(c: MarketInstallIn) {
           sessionStorage.setItem('dshm-toast', JSON.stringify([plugin.name]))
           sessionStorage.setItem('dshm-tab', 'themes')
           location.reload()
-          return 'done'
+          return 'refresh'
         }
         if (body.cancelled === true) {
           if (lostRows.length > 0) {
@@ -480,7 +481,7 @@ export function useMarketInstall(c: MarketInstallIn) {
             : { state: 'done', needsRefresh: body.hot !== true }))
           if (lostRows.length > 0) setOperationsOpen(true)
           refreshInstalled()
-          return 'done'
+          return body.hot === true ? 'done' : 'refresh'
         } else {
           // The Host lost the drain capability between the status sample and
           // this request. Fall back to the ordinary reject path once, which

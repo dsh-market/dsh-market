@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ShareDialog } from '../../src/client/ShareDialog.tsx'
 import { en } from '../../src/client/locales.ts'
 import type { RegistryPlugin } from '../../src/client/market-data.ts'
+import type { InstallOutcome } from '../../src/client/market-install.ts'
 
 const t = (key: string) => en[key as keyof typeof en] ?? key
 
@@ -24,13 +25,13 @@ const alpha = plugin('Alpha', 'alpha')
 const beta = plugin('Beta', 'beta')
 const hidden = plugin('Gamma', 'gamma', { source: { id: 'private', label: 'Private catalog' } })
 
-function open(options: { installed?: Record<string, string>; doInstall?: (p: RegistryPlugin) => Promise<'done' | 'queued' | 'stopped'> } = {}) {
+function open(options: { plugins?: RegistryPlugin[]; installed?: Record<string, string>; doInstall?: (p: RegistryPlugin) => Promise<InstallOutcome> } = {}) {
   const doInstall = vi.fn(options.doInstall ?? (async () => 'done' as const))
   render(
     <ShareDialog
       open
       onClose={() => {}}
-      plugins={[alpha, beta, hidden]}
+      plugins={options.plugins ?? [alpha, beta, hidden]}
       installed={options.installed ?? {}}
       repoIdentities={{}}
       repoHints={{}}
@@ -65,6 +66,32 @@ describe('ShareDialog', () => {
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toEqual({ action: 'create', urls: [alpha.url, beta.url] })
     await waitFor(() => expect((screen.getByLabelText(en.shareCodeLabel) as HTMLTextAreaElement).value).toBe('DSHM1:ABC'))
+  })
+
+  it('caps the initial selection and select-all at 32 and shows the selected count', async () => {
+    const many = Array.from({ length: 33 }, (_, index) => plugin(`Plugin ${String(index).padStart(2, '0')}`, `plugin-${index}`))
+    const installed = Object.fromEntries(many.map(item => [item.name, '1.0.0']))
+    const fetchMock = vi.fn(async () => Response.json({ ok: true, code: 'DSHM1:CAPPED' }))
+    vi.stubGlobal('fetch', fetchMock)
+    open({ plugins: many, installed })
+
+    const [selectAll, ...items] = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(items).toHaveLength(33)
+    expect(selectAll.checked).toBe(true)
+    expect(items.filter(item => item.checked)).toHaveLength(32)
+    expect(screen.getByText(en.shareSelected.replace('{0}', '32').replace('{1}', '32'))).toBeTruthy()
+
+    fireEvent.click(selectAll)
+    expect(items.filter(item => item.checked)).toHaveLength(0)
+    expect(screen.getByText(en.shareSelected.replace('{0}', '0').replace('{1}', '32'))).toBeTruthy()
+
+    fireEvent.click(selectAll)
+    expect(items.filter(item => item.checked)).toHaveLength(32)
+    expect(screen.getByText(en.shareErrTooMany)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.shareGenerate }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect((JSON.parse(String(init.body)) as { urls: string[] }).urls).toHaveLength(32)
   })
 
   it('resolves a pasted code, skips what is already here, and installs the rest', async () => {
@@ -108,6 +135,26 @@ describe('ShareDialog', () => {
     expect(screen.queryAllByText(en.shareAlreadyInstalled)).toHaveLength(0)
     // The stopped plugin is still uninstalled, so the remaining work stays available.
     expect(screen.getByRole('button', { name: en.shareInstallAll.replace('{0}', '2') })).toBeTruthy()
+  })
+
+  it('stops a two-plugin batch after the first plugin needs a refresh and counts it as installed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ok: true, plugins: [alpha, beta], total: 2, missing: 0,
+    })))
+    const { doInstall } = open({ doInstall: async () => 'refresh' })
+
+    fireEvent.click(screen.getByRole('tab', { name: en.shareReceiveTab }))
+    fireEvent.change(screen.getByLabelText(en.shareCodeLabel), { target: { value: 'DSHM1:NEEDSREFRESH' } })
+    fireEvent.click(screen.getByRole('button', { name: en.shareResolve }))
+    fireEvent.click(await screen.findByRole('button', { name: en.shareInstallAll.replace('{0}', '2') }))
+
+    await waitFor(() => expect(screen.getByText(
+      en.shareInstallRefresh.replace('{0}', 'Alpha').replace('{1}', '1'),
+    )).toBeTruthy())
+    expect(doInstall).toHaveBeenCalledTimes(1)
+    expect(doInstall).toHaveBeenCalledWith(alpha)
+    expect(screen.getAllByText(en.shareAlreadyInstalled)).toHaveLength(1)
+    expect(screen.queryByText(en.shareInstallStopped.replace('{0}', 'Alpha').replace('{1}', '1'))).toBeNull()
   })
 
   it('explains a damaged code and keeps the paste box so it can be retried', async () => {
